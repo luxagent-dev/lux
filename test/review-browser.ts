@@ -58,14 +58,17 @@ const reset = () => {
       "```patch-review\n" +
       JSON.stringify({
         commit: sha,
-        kind: i === 1 ? "video" : "image",
+        kind: i === 1 || i === 2 ? "video" : "image",
         before:
-          "https://media.example.test/before." + (i === 1 ? "mp4" : "png"),
-        after: "https://media.example.test/after." + (i === 1 ? "mp4" : "png"),
+          "https://media.example.test/before." +
+          (i === 1 || i === 2 ? "mp4" : "png"),
+        after:
+          "https://media.example.test/after." +
+          (i === 1 || i === 2 ? "mp4" : "png"),
         summary:
           "Choose a saved palette. Removal has its own action so it is harder to select by mistake.",
         steps: ["Open saved palettes", "Open the palette actions"],
-        ...(i === 1 ? {} : { focus }),
+        ...(i < 2 ? {} : { focus }),
       }) +
       "\n```",
   }));
@@ -267,7 +270,9 @@ try {
     const deadline = Date.now() + 180000;
     for (const viewport of policy.viewports ?? auditViewports) {
       const probe = await browser.newPage({ viewport });
-      await probe.goto(app.origin + "/#reviews");
+      await probe.goto(
+        app.origin + "/reviews/" + headingRepository + "/pull/1",
+      );
       await probe.locator("[data-review-ready]").waitFor();
       const resolved = await onPage(probe, policy);
       await probe.close();
@@ -293,7 +298,11 @@ try {
             "--json",
           ],
           {
-            env: { ...process.env, LUX_UI_URL: app.origin + "/#reviews" },
+            env: {
+              ...process.env,
+              LUX_UI_URL:
+                app.origin + "/reviews/" + headingRepository + "/pull/1",
+            },
             timeout: Math.max(1, deadline - Date.now()),
             stdio: ["ignore", outputFile.fd, "inherit"],
           },
@@ -479,8 +488,24 @@ try {
     await page.getByRole("tab", { name: "Both", exact: true }).click();
     assert.equal(await page.locator(".image-surface img").count(), 2);
     await capture("image-review");
-    await action("Fullscreen");
-    await page.waitForFunction(() => document.fullscreenElement !== null);
+    const checkImageActions = async (view: Page) => {
+      assert.equal(
+        await view.locator(".comparison-toolbar, .change-outline").count(),
+        0,
+      );
+      const offset = await view
+        .locator(".review-navigation")
+        .evaluate(
+          (nav) =>
+            nav.getBoundingClientRect().top -
+            nav.closest(".review-actions")!.getBoundingClientRect().top,
+        );
+      assert.ok(
+        offset <= 1,
+        `Empty space above review navigation: ${offset}px`,
+      );
+    };
+    await checkImageActions(page);
     const closeQueue = page.getByRole("button", {
       name: "Close queue",
       exact: true,
@@ -489,16 +514,6 @@ try {
       name: "Close queue",
       exact: true,
     });
-    await closeQueue.hover();
-    await queueHelp.waitFor();
-    assert.equal(
-      await queueHelp.evaluate((help) =>
-        document.fullscreenElement?.contains(help),
-      ),
-      true,
-    );
-    await action("Exit fullscreen");
-    await page.waitForFunction(() => document.fullscreenElement === null);
     await closeQueue.hover();
     await queueHelp.waitFor();
     assert.equal(
@@ -659,8 +674,6 @@ try {
       "Toggle review queue",
       "More review actions",
       "Description",
-      "Show change outlines",
-      "Fullscreen",
       "Previous review",
       "Next review",
       "Request changes",
@@ -713,6 +726,7 @@ try {
     small.on("pageerror", (error) => errors.push(error.message));
     await small.goto(`${app.origin}/reviews/${headingRepository}/pull/1`);
     await small.locator('[data-recording-ready="true"]').waitFor();
+    await checkImageActions(small);
     await small.getByRole("button", { name: "Toggle review queue" }).click();
     const phoneLast = small
       .locator("#review-queue-dialog .review-queue-entry")
@@ -813,13 +827,52 @@ try {
       "true",
     );
     await page.getByRole("tab", { name: "After", exact: true }).click();
-    await action("Play video");
-    await page.waitForFunction(() =>
-      [...document.querySelectorAll("video[aria-label]")].some(
-        (video) => !(video as HTMLVideoElement).paused,
-      ),
+    assert.equal(
+      await page.getByRole("button", { name: "Fullscreen" }).count(),
+      0,
     );
-    await action("Pause video");
+    const recording = page.locator('video[aria-label="After fix recording"]');
+    const checkPlayback = async () => {
+      await action("Play video");
+      await page.waitForFunction(() => {
+        const video = document.querySelector<HTMLVideoElement>(
+          'video[aria-label="After fix recording"]',
+        );
+        return video && !video.paused && video.currentTime > 0;
+      });
+      await action("Pause video");
+      assert(
+        await recording.evaluate((video: HTMLVideoElement) => video.paused),
+      );
+    };
+    await action("Recording view");
+    await page.getByRole("group", { name: "Zoom controls" }).waitFor();
+    assert.equal(
+      await page
+        .getByRole("button", { name: /Show (full recording|change area)/ })
+        .count(),
+      0,
+    );
+    await page.keyboard.press("Escape");
+    await checkPlayback();
+    await page.getByRole("heading", { level: 1 }).click();
+    await page.keyboard.press("ArrowRight");
+    await page.waitForURL(`**/reviews/${headingRepository}/pull/3`);
+    await page.locator('[data-recording-ready="true"]').waitFor();
+    const width = () =>
+      recording.evaluate((video) => video.getBoundingClientRect().width);
+    const cropped = await width();
+    await action("Recording view");
+    await action("Show full recording");
+    const full = await width();
+    assert(cropped > full);
+    await action("Show change area");
+    assert.equal(await width(), cropped);
+    await page.keyboard.press("Escape");
+    await checkPlayback();
+    await page.getByRole("heading", { level: 1 }).click();
+    await page.keyboard.press("ArrowLeft");
+    await page.waitForURL(`**/reviews/${headingRepository}/pull/2`);
     await action("Request changes");
     await page
       .getByLabel("What should change?")

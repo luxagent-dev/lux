@@ -279,7 +279,7 @@ async function shot(page: Page, name: string, fullPage = false) {
   await page.screenshot({ path: file, fullPage });
   receipt.screenshots.push(file);
 }
-const headline = (page: Page) => page.locator(".overview-status h1");
+const headline = (page: Page) => page.locator(".overview-status h2");
 
 try {
   const failure = await startup;
@@ -301,6 +301,12 @@ try {
   assert.equal(overview.window, "1h");
   assert.equal(overview.bucketSeconds, 60);
   assert.equal(overview.traffic.data.length, 60);
+  assert.equal(
+    Date.parse(overview.generatedAt) - Date.parse(overview.start),
+    Date.parse(overview.comparison.end) - Date.parse(overview.comparison.start),
+  );
+  assert.equal(overview.comparison.traffic.data.length, 60);
+  assert.equal(overview.failures.data.length, 60);
   assert.equal(overview.status.level, "ok", JSON.stringify(overview.status));
   assert.equal(overview.status.headline, HEALTHY);
   // Most reports of the full check only say it is waiting for a deployment.
@@ -369,6 +375,15 @@ try {
       .getAttribute("aria-current"),
     "page",
   );
+  // The entire timeline must render before any interaction.
+  for (const chart of [
+    ".overview-requests .overview-bar",
+    ".overview-line.overview-p95 line",
+    ".overview-bar.overview-runs",
+    ".overview-cell",
+  ]) {
+    await page.locator(chart).first().waitFor({ state: "visible" });
+  }
   const bars = page.locator(".overview-requests .overview-bar");
   // The chart draws once it has measured its width, after the headline shows.
   await bars.first().waitFor();
@@ -413,7 +428,7 @@ try {
     );
   const totals = await vitals();
   await page.mouse.move(box.x + box.width * 0.62, box.y + box.height * 0.5);
-  const tooltip = page.locator(".overview-timeline .overview-tooltip");
+  const tooltip = page.locator(".overview-timeline .admin-interactive");
   await tooltip.waitFor();
   const bands = await page
     .locator(".overview-hover")
@@ -425,8 +440,13 @@ try {
     Math.max(...bands) - Math.min(...bands) <= 1,
     `Crosshair positions differ: ${bands.join(", ")}`,
   );
-  // The window totals stay put while the pointer explores.
-  assert.equal(await vitals(), totals);
+  // Headlines and the timeline inspect the same minute.
+  assert.notEqual(await vitals(), totals);
+  assert.equal(await page.locator(".admin-crosshair").count(), 8);
+  assert.match(
+    await tooltip.innerText(),
+    /UTC.*requests.*Automated.*p50.*p95.*p99/s,
+  );
   // Other buckets fade so the hovered one stands out.
   await page.waitForFunction(
     () =>
@@ -440,26 +460,85 @@ try {
   );
   // The readout covers every track at that minute.
   const readout = (await tooltip.textContent())!;
-  for (const name of ["People", "p95", "Runs started", "Every minute"])
+  for (const name of ["People", "p95", "Runs started", "Website + services"])
     assert(readout.includes(name), `Readout lacks ${name}: ${readout}`);
   const file = resolve(artifacts, "desktop-dark-hover.png");
   await page.screenshot({ path: file });
   receipt.screenshots.push(file);
   passed(
     "shared crosshair",
-    "4 tracks highlight the same minute at the same x; totals stay put",
+    "4 tracks and headline values follow the same minute",
   );
   await page.mouse.move(0, 0);
 
+  await tooltip.waitFor({ state: "hidden" });
+  await page.waitForFunction(
+    () => !document.querySelector(".overview-vitals [data-face]"),
+  );
+  assert.equal(await vitals(), totals);
   // Keyboard reaches the same crosshair.
   await chart.focus();
   await page.keyboard.press("End");
   await page.locator(".overview-hover").nth(3).waitFor();
+  await page.keyboard.press("Enter");
+  await page.mouse.move(0, 0);
+  await page.getByRole("button", { name: "Clear selection" }).waitFor();
+  await page.keyboard.press("Tab");
+  assert.equal(await page.locator(".admin-interactive a:focus").count(), 1);
+  const bounds = new URL(
+    await page
+      .locator(".admin-interactive a")
+      .evaluate((node: HTMLAnchorElement) => node.href),
+  );
+  assert.equal(
+    bounds.searchParams.get("end"),
+    await page.locator("main.overview").getAttribute("data-generated-at"),
+  );
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => !document.querySelector(".overview-hover"));
   passed(
     "keyboard crosshair",
     "End selects the newest bucket; Escape clears it",
+  );
+
+  // A check is one tier in one exact UTC bucket. Empty full checks are
+  // common between deployments, even when the site is healthy.
+  const site = page.getByRole("slider", {
+    name: "Website checks",
+    exact: true,
+  });
+  const fullLane = page.getByRole("slider", {
+    name: "Website + services checks",
+    exact: true,
+  });
+  const checkTip = page.locator(".overview-check-tip");
+  await site.locator("i").first().hover();
+  await checkTip.waitFor();
+  assert.match(
+    await checkTip.innerText(),
+    /Website · Passed.*UTC.*1 passed · 0 failed/s,
+  );
+  assert.equal(await page.locator(".overview-hover").count(), 4);
+  assert.equal(await page.locator(".overview-cell[data-selected]").count(), 2);
+  await page.mouse.move(0, 0);
+  await checkTip.waitFor({ state: "hidden" });
+  await page.locator(".overview-queue .admin-trigger").last().focus();
+  await page.keyboard.press("Tab");
+  await checkTip.waitFor();
+  await page.keyboard.press("Home");
+  assert.equal(await site.getAttribute("aria-valuenow"), "1");
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await site.getAttribute("aria-valuenow"), "2");
+  assert.match((await site.getAttribute("aria-valuetext"))!, /UTC/);
+  await page.keyboard.press("Escape");
+  await checkTip.waitFor({ state: "hidden" });
+  await fullLane.locator("[data-empty]").first().hover();
+  assert.match(await checkTip.innerText(), /No checks/);
+  assert.doesNotMatch(await checkTip.innerText(), /passed|failed/i);
+  await page.mouse.move(0, 0);
+  passed(
+    "check inspection",
+    "hover, keyboard, missing data and linked chart selection",
   );
 
   // Automated traffic is off by default and can be shown.
@@ -472,19 +551,69 @@ try {
   await automated.click();
   passed("automated traffic toggle", "hidden by default, shown on request");
 
-  // Pause and resume live updates.
-  await page.getByRole("button", { name: "Pause live updates" }).click();
+  // The header has no pause control. A notice shows only when refreshes stop.
+  const quiet = await desktop.newPage();
+  watch(quiet);
+  await quiet.clock.install();
+  await quiet.goto(`${origin}/admin`);
+  await headline(quiet).filter({ hasText: HEALTHY }).waitFor();
+  const heading = quiet.locator(".admin-heading");
+  const notice = heading.getByRole("status");
+  assert.equal(await heading.getByText("Live", { exact: true }).count(), 0);
   assert.equal(
-    await page.locator(".overview-live").getAttribute("data-state"),
-    "paused",
+    await heading.getByRole("button", { name: /pause|resume/i }).count(),
+    0,
   );
-  await page.getByRole("button", { name: "Resume live updates" }).click();
-  await page.waitForFunction(
-    () =>
-      document.querySelector(".overview-live")?.getAttribute("data-state") ===
-      "live",
-  );
-  passed("pause and resume", "paused, then live again");
+  assert.equal(await notice.count(), 0);
+  const refreshes: string[] = [];
+  quiet.on("request", (request) => {
+    if (request.url().includes("/api/operator/overview"))
+      refreshes.push(request.url());
+  });
+  await quiet.clock.fastForward("31:00");
+  await notice
+    .filter({ hasText: "Paused after 30 minutes without activity" })
+    .waitFor();
+  const whileIdle = refreshes.length;
+  await quiet.clock.fastForward("05:00");
+  assert.equal(refreshes.length, whileIdle, "An idle page kept refreshing.");
+  await Promise.all([
+    quiet.waitForResponse(/\/api\/operator\/overview/),
+    quiet.mouse.move(200, 200, { steps: 5 }),
+  ]);
+  await notice.waitFor({ state: "detached" });
+  assert.equal(refreshes.length, whileIdle + 1, "Activity refreshed twice.");
+  passed("idle notice", "refreshes stop, and one resumes on activity");
+
+  // A failed or limited refresh says so, retries, and clears when one works.
+  for (const status of [500, 429]) {
+    await quiet.route("**/api/operator/overview?*", (route) =>
+      route.fulfill({ status, json: { error: "Synthetic refresh failure." } }),
+    );
+    await quiet.clock.fastForward("02:00");
+    await notice.filter({ hasText: /^Refresh failed · Updated / }).waitFor();
+    await quiet
+      .getByRole("alert")
+      .filter({ hasText: "Synthetic refresh failure." })
+      .waitFor();
+    if (status === 500)
+      for (const width of [320, 390, 1440]) {
+        await quiet.setViewportSize({ width, height: 900 });
+        await quiet.waitForTimeout(800);
+        const over = await quiet.evaluate(
+          () =>
+            document.documentElement.scrollWidth -
+            document.documentElement.clientWidth,
+        );
+        assert(over <= 0, `The notice overflows by ${over}px at ${width}px.`);
+        await shot(quiet, `refresh-failed-${width}`);
+      }
+    await quiet.unroute("**/api/operator/overview?*");
+    await quiet.clock.fastForward("02:00");
+    await notice.waitFor({ state: "detached" });
+  }
+  await quiet.close();
+  passed("refresh failure notice", "shown for 500 and 429, then cleared");
 
   // Another window keeps the address and re-buckets every chart.
   await page.getByRole("button", { name: "15m", exact: true }).click();
@@ -497,7 +626,7 @@ try {
   passed("15 minute window", "URL updated and charts re-bucketed");
 
   // A problem row opens the matching log search.
-  await page.locator(".overview-problems a").first().click();
+  await page.locator(".overview-problems li a").first().click();
   await page.waitForURL(/\/admin\/logs\?text=/);
   await page
     .getByRole("status")
@@ -542,15 +671,15 @@ try {
     .waitForFunction(
       () =>
         /Synthetic check failing: health|server error/.test(
-          document.querySelector(".overview-status h1")?.textContent || "",
+          document.querySelector(".overview-status h2")?.textContent || "",
         ),
       undefined,
       { timeout: 45000 },
     )
     .catch(async (error) => {
       console.error(
-        "live:",
-        await page.locator(".overview-live").textContent(),
+        "last refresh:",
+        await page.locator("main.overview").getAttribute("data-generated-at"),
       );
       console.error("headline:", await headline(page).textContent());
       throw error;
@@ -561,6 +690,14 @@ try {
   );
   assert((await page.locator(".overview-failures li").count()) > 0);
   await page.waitForTimeout(900);
+  await site.locator("[data-failed]").last().hover();
+  await checkTip.waitFor();
+  assert.match(
+    await checkTip.innerText(),
+    /Website · Failed.*GET .api.health returned 500/s,
+  );
+  await fullLane.locator("[data-empty]").last().hover();
+  assert.doesNotMatch(await checkTip.innerText(), /returned 500/);
   await shot(page, "desktop-dark-failing", true);
   passed("failure appears live", (await headline(page).textContent())!);
   await desktop.unrouteAll({ behavior: "ignoreErrors" });
@@ -598,8 +735,10 @@ try {
         await headline(lightPage).textContent(),
       );
       console.error(
-        "recovery live:",
-        await lightPage.locator(".overview-live").textContent(),
+        "recovery last refresh:",
+        await lightPage
+          .locator("main.overview")
+          .getAttribute("data-generated-at"),
       );
       throw error;
     });
@@ -614,6 +753,7 @@ try {
     deviceScaleFactor: 3,
     isMobile: true,
     hasTouch: true,
+    reducedMotion: "reduce",
   });
   const phonePage = await phone.newPage();
   watch(phonePage);
@@ -630,6 +770,29 @@ try {
   await phonePage.waitForTimeout(800);
   await shot(phonePage, "phone-dark", true);
   passed("phone layout", "no horizontal overflow");
+  const phoneTip = phonePage.locator(".overview-check-tip");
+  const strip = phonePage.getByRole("slider", {
+    name: "Website checks",
+    exact: true,
+  });
+  for (const cell of [strip.locator("i").first(), strip.locator("i").last()]) {
+    await cell.tap();
+    const bounds = (await phoneTip.boundingBox())!;
+    assert(
+      bounds.x >= 0 &&
+        bounds.x + bounds.width <= 390 &&
+        bounds.y >= 0 &&
+        bounds.y + bounds.height <= 844,
+    );
+    assert.equal(await phonePage.locator(".overview-hover").count(), 4);
+    assert.equal(
+      await phonePage.locator(".admin-value [data-face]").count(),
+      0,
+    );
+    await phonePage.locator("h1").tap();
+    await phoneTip.waitFor({ state: "hidden" });
+  }
+  passed("phone checks", "both edges, reduced motion and outside dismissal");
 
   // Runs Lux could not finish change the headline, even though nothing else
   // is wrong. The longest reason must still fit a phone.

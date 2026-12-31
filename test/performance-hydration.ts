@@ -147,7 +147,7 @@ try {
             );
           }, run.createdAt);
           assert.equal(
-            await row.locator(".agent-list-detail").innerText(),
+            await row.locator(".agent-list-outcome").getAttribute("title"),
             local,
           );
           assert.equal(

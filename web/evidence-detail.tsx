@@ -117,9 +117,11 @@ export function EvidenceBody({ loaded }: { loaded: Evidence }) {
 export function EvidenceRecord({
   id,
   request,
+  children,
 }: {
   id: string;
   request: RequestFn;
+  children?: (loaded: Evidence) => React.ReactNode;
 }) {
   const [state, setState] = useState<
     | { state: "loading" }
@@ -148,7 +150,12 @@ export function EvidenceRecord({
       current = false;
     };
   }, [id, request, attempt]);
-  if (state.state === "ready") return <EvidenceBody loaded={state.evidence} />;
+  if (state.state === "ready")
+    return children ? (
+      children(state.evidence)
+    ) : (
+      <EvidenceBody loaded={state.evidence} />
+    );
   if (state.state === "failed")
     return (
       <div role="alert">

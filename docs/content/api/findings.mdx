@@ -313,3 +313,107 @@ with urlopen(request) as response:
 </Operation>
 
 [Draft fixes](/draft-fixes) have to be on for the project. The answer is the run that writes the fix. `GET /projects/{id}/repairs` has the link to the pull request when it's ready.
+
+To narrow automatic drafting, read `GET /projects/{id}/repairs`, edit the returned `settings` and send the full settings object to `PUT /projects/{id}/repairs`. Send the returned `revision` in `If-Match` to guard against intervening edits. For example, these changes keep the current repository and build settings.
+
+```ts
+const restricted = {
+  ...settings,
+  minimumSeverity: "high",
+  dailyLimit: 2,
+  dailyBudgetCents: 200,
+  agentRules: { ...settings.agentRules, [agentId]: "manual" },
+};
+```
+
+The daily limits count attempts and their projected costs in the last 24 hours. They control whether Lux starts another automatic draft. Set `manualOnly` to allow only requested fixes, or `findingType` to `new` or `regression` to restrict automatic drafts. The optional `revisionLimit` counts the first attempt and can be 1, 2 or 3.
+
+## Review a published fix
+
+Use `POST /reviews/search` with the installation, repository and pull request number from the published fix. For example, send `{"installationId":42,"repository":"owner/repo","number":7}`. Only pull requests created by Lux in this workspace qualify. Without a comparison for the published commit, `evidence` is null. Each fix includes the linked finding’s severity and project name in `publication.severity` and `publication.project` when available. A direct lookup can report a closed or merged pull request. If the commit has changed since publication, the response includes `stale` with the pull request ID, draft status, finding ID and reason. No comparison is returned.
+
+To read code, include `"changes":{"sha":"<published commit>","page":1}` in the lookup, replacing the placeholder with the returned `sha`. The direct lookup includes the PR description, requested reviewers, commit count and checks when GitHub provides them. The first page adds comments and reviews in `changes.thread` and up to 100 commit summaries in `changes.commits`. Missing lists mean the data was unavailable. Compare list lengths with `commits` and `checks.total` for partial results. The matching fix includes `changes.files` (20 per page), `hasMore` and `limited` under `changes`. Follow pages while `hasMore` is true. Open GitHub if `limited` is true, a file has no patch or the first page's `changes.thread.incomplete` is true.
+
+For an open, non-draft fix, `mergeBlocker` explains why Lux cannot merge. When available, `mergeIssue` identifies `checks_running`, `checks_failed` or `conflicts`. Other blockers, including unavailable checks, have a reason only. Always check `mergeReady` and your review permissions before requesting a merge.
+
+To mark a draft ready, send the same fields to `POST /reviews/decision` with `"action":"ready"`, the returned `sha` and a new UUID in `requestId`. You need the `review` scope and GitHub write access. Use `"action":"comment"` with `feedback` to post a comment. For a line comment, also include `"location":{"path":"src/cart.ts","line":24,"side":"RIGHT"}`. Use `LEFT` for a deleted line. Set `targetBranch` to the reviewed default branch. Use `"action":"approve"` or `"action":"request_changes"` (with feedback) to submit a review on another author’s non-draft PR. Use `"action":"changes"` with feedback to ask Lux for a revision. Reuse the same request ID only to retry the same action. Confirm a merge separately with `"action":"merge"` and a new request ID. The `run` scope and available budget are required for automatic verification. Check the [finding](/check-fixes) for the outcome.
+
+## Project issue settings
+
+<Operation
+  id="GET /projects/{id}/issue-tracking"
+  explain={{
+    id: "The project whose destination and rules you want to read.",
+  }}
+/>
+
+The response includes the destination, creation rule and up to 50 recent reported findings, with unlinked findings first. The counts cover confirmed, eligible unlinked findings created in the last 30 days. Use them to estimate volume. Saving a rule never sends past findings.
+
+## Preview an issue
+
+<Operation
+  id="POST /projects/{id}/issue-preview"
+  explain={{
+    id: "The project that owns the finding.",
+    findingId: "An open finding reported in that project.",
+  }}
+>
+
+<Samples>
+
+```bash
+curl https://luxagent.dev/api/v1/projects/$PROJECT_ID/issue-preview \
+  -H "Authorization: Bearer $LUX_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{\"findingId\":\"$FINDING_ID\"}"
+```
+
+```ts
+const url = `https://luxagent.dev/api/v1/projects/${process.env.PROJECT_ID}/issue-preview`;
+const response = await fetch(url, {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${process.env.LUX_TOKEN}`,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({ findingId: process.env.FINDING_ID }),
+});
+console.log(await response.json());
+```
+
+```python
+import json
+import os
+from urllib.request import Request, urlopen
+
+request = Request(
+    f"https://luxagent.dev/api/v1/projects/{os.environ['PROJECT_ID']}/issue-preview",
+    headers={
+        "Authorization": f"Bearer {os.environ['LUX_TOKEN']}",
+        "Content-Type": "application/json",
+    },
+    data=json.dumps({"findingId": os.environ["FINDING_ID"]}).encode(),
+)
+with urlopen(request) as response:
+    print(json.load(response))
+```
+
+</Samples>
+
+</Operation>
+
+Check `route`, `issue`, `link` and `pending` before requesting approval. The preview uses saved data and sends nothing to the tracker.
+
+## Create or link an issue
+
+<Operation
+  id="POST /projects/{id}/issue"
+  explain={{
+    id: "The same project you previewed.",
+    findingId: "The same finding you previewed.",
+    preview: "The preview value returned by the previous operation.",
+    issueId: "The UUID of an existing Linear issue in the selected team. Omit it to create an issue.",
+  }}
+/>
+
+The project needs a saved Linear team or Jira space. The client needs [issue access and one-time approval](/mcp#work-with-issues). Repeat the same request after approval. If the destination or issue contents change, start with a new preview. Check for an existing link after a lost response.

@@ -15,6 +15,7 @@ import { DEFAULT_MODEL, type ModelId } from "../../src/models.ts";
 import { defaultWorkflow } from "../../src/finding-workflow.ts";
 import { pageFor, type DemoPage } from "./demo-pages.ts";
 import type { RepairSettings } from "../../src/repair-plan.ts";
+import type { PersonalProfile } from "../../src/workspace-inputs.ts";
 
 // The demo keeps one workspace in memory. Every record uses the same
 // shapes as the hosted API, so the real dashboard renders it unchanged.
@@ -81,6 +82,7 @@ export type DeploymentRule = {
 };
 
 export type Db = {
+  profile?: PersonalProfile;
   revision: number;
   sequence: number;
   projects: Project[];

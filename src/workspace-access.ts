@@ -46,6 +46,8 @@ export function workspaceAccess(
 // POST /api/worker/store shouldRedactTraceEmails is for the authorized run
 // worker only. It reads the run owner's email policy, with no user role.
 
+// Dashboard-only PUT /api/workspace/profile acts for the signed-in person.
+// No workspace role, token, service account or workspace policy may edit it.
 // Infrastructure POST /api/release/discord allows no personal or company role.
 // It acts for the exact deployment through production release GitHub OIDC;
 // no workspace or workspace policy applies.
@@ -130,7 +132,11 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "POST /workspace/transfer": { roles: ["admin"] },
   "GET /integrations/linear": { roles: ["admin", "operator", "viewer"] },
   "GET /integrations/linear/teams": { roles: ["admin", "operator", "viewer"] },
-  "GET /integrations/linear/issues": { roles: ["admin", "operator", "viewer"] },
+  // Issues are searched only to link one, so these take the roles that link.
+  "GET /integrations/linear/issues": {
+    roles: ["admin", "operator"],
+    policy: "export",
+  },
   "GET /deployments/github": { roles: ["admin", "operator", "viewer"] },
   "GET /deployments/github/preview-checks": {
     roles: ["admin", "operator", "viewer"],
@@ -184,15 +190,43 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   // the credentials policy. Approval without values uses the roles below.
   "POST /quickstart/approve": { roles: ["admin", "operator"] },
   "GET /reviews/media": { roles: ["admin", "operator", "viewer"] },
+  "GET /issue-access": { roles: ["admin"], policy: "credentials" },
+  "PUT /projects/{id}/issue-access": {
+    roles: ["admin"],
+    policy: "credentials",
+  },
+  "GET /issue-tracking": { roles: ["admin", "operator", "viewer"] },
+  "GET /issue-tracking/destinations": {
+    roles: ["admin"],
+    policy: "credentials",
+  },
+  "GET /projects/{id}/issue-tracking": {
+    roles: ["admin", "operator", "viewer"],
+  },
+  "PUT /projects/{id}/issue-tracking": {
+    roles: ["admin"],
+    policy: "credentials",
+  },
+  "POST /projects/{id}/issue-preview": {
+    roles: ["admin", "operator", "viewer"],
+  },
+  "POST /projects/{id}/issue": {
+    roles: ["admin", "operator"],
+    policy: "export",
+  },
   "GET /findings/{id}/linear/context": {
     roles: ["admin", "operator", "viewer"],
   },
   "GET /findings/{id}/linear": { roles: ["admin", "operator", "viewer"] },
   "GET /findings/{id}/linear/teams": { roles: ["admin", "operator", "viewer"] },
   "POST /findings/{id}/linear/search": {
-    roles: ["admin", "operator", "viewer"],
+    roles: ["admin", "operator"],
+    policy: "export",
   },
-  "POST /findings/{id}/linear": { roles: ["admin", "operator"] },
+  "POST /findings/{id}/linear": {
+    roles: ["admin", "operator"],
+    policy: "export",
+  },
   "GET /projects/{id}/linear": { roles: ["admin", "operator", "viewer"] },
   "PUT /projects/{id}/linear": { roles: ["admin"], policy: "credentials" },
   "POST /diagnostics/browser": { roles: ["admin", "operator"] },
@@ -238,8 +272,13 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "PUT /account/launch-defaults": { roles: ["admin"] },
   "GET /reviews": { roles: ["admin", "operator", "viewer"] },
   "POST /reviews/repositories": { roles: ["admin", "operator", "viewer"] },
+  // Queue, finding context and direct status use the open workspace and its GitHub installation.
+  // Comments, commits, checks, merge reasons, reviewers and files follow the workspace publication, including read-only members.
   "POST /reviews/search": { roles: ["admin", "operator", "viewer"] },
+  // Merge verification also requires run access. Deferred checks use deployment admission.
+  // Comments and approvals use the connected account, just like merge and ready.
   "POST /reviews/decision": { roles: ["admin"] },
+  // The open project owns agent restrictions. Editing any of them requires the same credentials policy as changing the repository.
   "GET /projects/{id}/repairs": { roles: ["admin", "operator", "viewer"] },
   "PUT /projects/{id}/repairs": { roles: ["admin"], policy: "credentials" },
   "POST /findings/{id}/repair": {
@@ -333,7 +372,10 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "PUT /integrations/jira": { roles: ["admin"], policy: "credentials" },
   "DELETE /integrations/jira": { roles: ["admin"], policy: "credentials" },
   "GET /findings/{id}/jira": { roles: ["admin", "operator", "viewer"] },
-  "POST /findings/{id}/jira": { roles: ["admin", "operator"] },
+  "POST /findings/{id}/jira": {
+    roles: ["admin", "operator"],
+    policy: "export",
+  },
   "GET /account/webhook/recipients": {
     roles: ["admin"],
     policy: "credentials",
@@ -375,6 +417,7 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "POST /agents": { roles: ["admin", "operator"] },
   "PUT /agents/{id}": { roles: ["admin", "operator"] },
   "DELETE /agents/{id}": { roles: ["admin", "operator"] },
+  // A run may further restrict automatic drafting, including after queue admission.
   "POST /agents/{id}/runs": {
     roles: ["admin", "operator"],
     policy: "spending",
@@ -405,6 +448,7 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "PUT /findings/{id}/read": { roles: ["admin", "operator"] },
   "GET /findings/{id}/reproduction": { roles: ["admin", "operator", "viewer"] },
   "GET /findings/{id}/recording": { roles: ["admin", "operator", "viewer"] },
+  // Includes the latest repair state, without GitHub write or run access.
   "POST /findings/search": { roles: ["admin", "operator", "viewer"] },
   "POST /findings/export": {
     roles: ["admin", "operator", "viewer"],

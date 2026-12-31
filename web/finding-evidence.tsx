@@ -28,10 +28,12 @@ export function findingEvidenceItem(
 export function FindingEvidence({
   finding,
   evidence,
+  caption,
   expired = false,
 }: {
   finding: Pick<Finding, "title" | "evidenceIds">;
   evidence: Evidence[];
+  caption?: string;
   expired?: boolean;
 }) {
   const item = findingEvidenceItem(finding, evidence);
@@ -41,10 +43,25 @@ export function FindingEvidence({
         {expired ? "Evidence expired." : "No saved evidence."}
       </p>
     );
-  return <EvidencePreview key={item.id} item={item} title={finding.title} />;
+  return (
+    <EvidencePreview
+      caption={caption}
+      key={item.id}
+      item={item}
+      title={finding.title}
+    />
+  );
 }
 
-function EvidencePreview({ item, title }: { item: Evidence; title: string }) {
+function EvidencePreview({
+  item,
+  title,
+  caption,
+}: {
+  item: Evidence;
+  title: string;
+  caption?: string;
+}) {
   const [unavailable, setUnavailable] = useState(false);
   const screenshot =
     item.observation.hasScreenshot || item.observation.screenshot;
@@ -54,13 +71,13 @@ function EvidencePreview({ item, title }: { item: Evidence; title: string }) {
       {screenshot ? (
         <>
           <figcaption className="finding-evidence-caption">
-            <span>Saved screenshot</span>
+            <span>{caption ?? "Saved screenshot"}</span>
             <Link
               href={workspaceApi(`/api/evidence/${item.id}/screenshot`)}
               target="_blank"
               rel="noopener"
             >
-              View capture
+              {caption ? `Open ${caption.toLowerCase()}` : "View capture"}
             </Link>
           </figcaption>
           <div className="finding-evidence-ground">

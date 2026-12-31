@@ -81,6 +81,8 @@ try {
     );
     await page.route("**/api/tests", (route) => route.fulfill({ json: [] }));
     await page.route("**/api/account/launch-defaults", async (route) => {
+      if (route.request().method() === "GET")
+        return route.fulfill({ json: { model: savedModel } });
       assert.equal(route.request().method(), "PATCH");
       const body = route.request().postDataJSON();
       assert(MODEL_IDS.includes(body.model));
@@ -109,7 +111,7 @@ try {
       await page.locator("#workspace-dialog").waitFor();
       await page
         .getByText(
-          `${centsText(0)} spent and ${centsText(0)} held for active runs of your ${centsText(300)} monthly limit.`,
+          `${centsText(0)} spent · ${centsText(0)} held for active runs`,
           { exact: true },
         )
         .waitFor();
@@ -124,40 +126,27 @@ try {
       theme,
     );
     await openWorkspace();
-    const control = page.getByRole("combobox", {
-      name: "Default model",
-      exact: true,
-    });
-    const list = page.getByRole("listbox");
+    const control = page.getByRole("button", { name: /^Default model:/ });
+    const list = page.getByRole("dialog", { name: "Choose model" });
     const save = page.getByRole("button", {
-      name: "Save default model",
+      name: "Save changes",
       exact: true,
     });
-    // The popup sits in a portal. Check the actual tab stops on both
-    // sides of it, including when a keyboard is used on a phone.
-    for (const [key, destination] of [
-      ["Escape", control],
-      ["Tab", save],
-      ["Shift+Tab", control],
-    ] as const) {
-      await control.focus();
-      await page.keyboard.press("Enter");
-      await list.waitFor();
-      const focused = list.getByRole("option").and(page.locator(":focus"));
-      const initial = await focused.textContent();
-      await page.keyboard.press("ArrowDown");
-      assert.notEqual(await focused.textContent(), initial);
-      await page.keyboard.press(key);
-      await list.waitFor({ state: "hidden" });
-      await destination.and(page.locator(":focus")).waitFor();
-      if (key === "Shift+Tab") {
-        await page.keyboard.press("Shift+Tab");
-        await page
-          .getByRole("button", { name: "Save limits", exact: true })
-          .and(page.locator(":focus"))
-          .waitFor();
-      }
-    }
+    await control.press("Enter");
+    await list.waitFor();
+    await list.locator("input:focus").waitFor();
+    await page.keyboard.press("ArrowDown");
+    const focused = list.locator(".mp-options button:focus");
+    const initial = await focused.textContent();
+    await page.keyboard.press("ArrowDown");
+    assert.notEqual(await focused.textContent(), initial);
+    await page.keyboard.press("Escape");
+    await list.waitFor({ state: "hidden" });
+    await control.and(page.locator(":focus")).waitFor();
+    await page.keyboard.press("Tab");
+    await page.locator("#general-retention:focus").waitFor();
+    await page.keyboard.press("Shift+Tab");
+    await control.and(page.locator(":focus")).waitFor();
     for (const model of examples) {
       const label = `${MODELS[model].name} (${PROVIDERS[modelProvider(model)]})`;
       await control.scrollIntoViewIfNeeded();
@@ -166,10 +155,10 @@ try {
         await control.focus();
         await page.keyboard.press("Enter");
       }
-      const option = page.getByRole("option", { name: label, exact: true });
+      const option = list.getByRole("button", { name: label, exact: true });
       await option.scrollIntoViewIfNeeded();
       assert.equal(
-        await page.getByRole("listbox").getByRole("option").count(),
+        await list.locator(".mp-options button").count(),
         MODEL_IDS.length,
       );
       if (!before) {
@@ -214,7 +203,10 @@ try {
           ) {
             assert(
               await target.evaluate(
-                (el) => !!el.closest("[role=option] .model-label"),
+                (el) =>
+                  !!el.closest(
+                    ".mp-options button .model-label, .arc-sections a",
+                  ),
               ),
               name,
             );
@@ -257,7 +249,7 @@ try {
         await page.keyboard.type(MODELS[model].name);
         await page.keyboard.press("Enter");
       }
-      await page.getByRole("listbox").waitFor({ state: "hidden" });
+      await list.waitFor({ state: "hidden" });
       assert.equal((await control.textContent())?.trim(), label);
       if (!before) {
         await control.locator("img:visible").evaluateAll(async (images) => {
@@ -276,16 +268,16 @@ try {
       const saved = page.waitForResponse("**/api/account/launch-defaults");
       if (phone) await save.tap();
       else {
-        await page.keyboard.press("Tab");
+        await save.focus();
         await save.and(page.locator(":focus")).waitFor();
         await page.keyboard.press("Enter");
       }
       await saved;
-      await page.getByText("Default model saved.", { exact: true }).waitFor();
+      await page.getByText("Changes saved", { exact: true }).waitFor();
       assert.equal(savedModel, model);
-      const form = page.locator(".workspace-model-form");
+      const form = page.locator(".mp-wrap");
       const edges = await form
-        .locator("h3, .field-row")
+        .locator(":scope > span, .mp-trigger")
         .evaluateAll((nodes) =>
           nodes.map((node) => node.getBoundingClientRect().left),
         );
@@ -293,11 +285,16 @@ try {
       assert.equal(edges[0], edges[1]);
       await form.scrollIntoViewIfNeeded();
       // Move focus off the field without altering the app's appearance.
-      await form.getByRole("heading").click();
+      await form.locator(":scope > span").click();
       await page.mouse.move(0, 0);
       const name = `${before ? "before" : "after"}-${width}-${theme}-${modelProvider(model)}`;
       const report = await checkPage(page, policy);
-      reports.push({ name, model, ...report });
+      const contrast = await reviewUnmeasuredContrast(
+        page,
+        report.findings,
+        "nearest",
+      );
+      reports.push({ name, model, ...report, contrast });
       await writeFile(
         `${output}/${name}.json`,
         JSON.stringify(report, null, 2),
@@ -310,16 +307,36 @@ try {
         path: `${output}/${name}.png`,
         animations: "disabled",
       });
-      await form.locator(".field-row").screenshot({
+      await form.locator(".mp-trigger").screenshot({
         path: `${output}/${name}-control.png`,
         animations: "disabled",
       });
-      assert.deepEqual(report.findings, [], name);
+      // Verify each horizontally scrolled section label in view.
+      assert.equal(contrast.length, report.findings.length, name);
+      for (const { selector } of contrast) {
+        assert(
+          await page
+            .locator(selector)
+            .evaluate((el) => el.matches(".arc-sections a")),
+          name,
+        );
+      }
+      verified += contrast.length;
+      uiFindingCount += report.findings.length;
       // Saving and reopening must keep the model name and provider mark together.
+      if (phone)
+        await navigation
+          .getByRole("link", { name: "Findings", exact: true })
+          .click();
+      else
+        await page
+          .getByRole("link", { name: "Back to Findings", exact: true })
+          .click();
+      await form.waitFor({ state: "detached" });
       await navigation
         .getByRole("link", { name: "Findings", exact: true })
-        .click();
-      await form.waitFor({ state: "detached" });
+        .and(page.locator('[aria-current="page"]'))
+        .waitFor();
       await openWorkspace();
       assert.equal((await control.textContent())?.trim(), label);
     }

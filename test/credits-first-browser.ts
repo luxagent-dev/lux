@@ -708,10 +708,10 @@ try {
         }
         const picker = first
           ? page.locator(".first-investigation")
-          : page.getByRole("dialog", { name: "New investigation" });
+          : page.locator("#new-investigation");
         await picker.getByRole("textbox").fill(REPOSITORY);
         await picker.getByRole("button", { name: "Continue" }).click();
-        const form = page.getByRole("dialog", { name: "New investigation" });
+        const form = page.locator("#new-investigation");
         await form.getByLabel("Branch").waitFor();
         return form;
       };
@@ -747,9 +747,7 @@ try {
 
       // On a schedule, credits are chosen in plain sight.
       form = await open();
-      await form
-        .getByRole("button", { name: "On a schedule", exact: true })
-        .click();
+      await form.getByLabel("Run on", { exact: true }).selectOption("schedule");
       const pay = form.getByLabel("Pay with", { exact: true });
       assert.equal(await pay.inputValue(), "prepaid");
       await form
@@ -951,6 +949,7 @@ try {
       );
       await page.goto("about:blank");
       form = await open();
+      await form.getByLabel("Run on", { exact: true }).selectOption("now");
       const create = form.getByRole("button", { name: "Start investigation" });
       await form.getByText("Gemini 4 Carbon needs a Google key.").waitFor();
       assert.equal(await create.isDisabled(), true);

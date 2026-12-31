@@ -336,7 +336,9 @@ try {
     assert.match(await pending.innerText(), /Operator/);
     if (width === 390) {
       for (const control of [
-        page.getByLabel("Settings section", { exact: true }),
+        page
+          .getByRole("navigation", { name: "Workspace settings" })
+          .getByRole("combobox", { name: "Settings page", exact: true }),
         page.getByRole("button", { name: "Invite people", exact: true }),
         pending.getByRole("button", {
           name: `Actions for ${teammate.email}`,
@@ -392,6 +394,10 @@ try {
           .getByRole("button", { name: `Actions for ${email}` })
           .click();
         await page.getByRole("menuitem", { name: "Cancel invitation" }).click();
+        await page
+          .getByRole("alertdialog")
+          .getByRole("button", { name: "Cancel invitation", exact: true })
+          .click();
         await pending.filter({ hasText: email }).waitFor({ state: "detached" });
       }
     }

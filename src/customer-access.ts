@@ -109,6 +109,12 @@ export function requiredScope(
   if (path === "/workspace/invitations/accept") return "write";
   // Only someone who may save an investigation needs to look up its branches.
   if (path === "/repositories/branches") return "write";
+  // Only someone who may link an issue needs to search the tracker for one.
+  if (
+    path === "/integrations/linear/issues" ||
+    /^\/findings\/[^/]+\/linear\/search$/.test(path)
+  )
+    return "write";
   // A private repository shows its code to the workspace, so adding one takes the
   // same permission as connecting GitHub.
   if (/^\/repositories\/private(?:\/|$)/.test(path)) return "credentials";
@@ -134,8 +140,15 @@ export function requiredScope(
   if (/\/reviews\/(?:search|repositories)$/.test(path)) return "read";
   if (method === "POST" && /^\/findings\/[^/]+\/github-issue$/.test(path))
     return "read";
-  if (method === "POST" && /^\/findings\/[^/]+\/linear\/search$/.test(path))
+  if (method === "POST" && /^\/projects\/[^/]+\/issue-preview$/.test(path))
     return "read";
+  if (
+    path === "/issue-access" ||
+    path === "/issue-tracking/destinations" ||
+    (method === "PUT" &&
+      /^\/projects\/[^/]+\/issue-(?:access|tracking)$/.test(path))
+  )
+    return "credentials";
   if (method === "PUT" && /^\/projects\/[^/]+\/linear$/.test(path))
     return "credentials";
   if (path.endsWith("/reviews/decision")) return "review";

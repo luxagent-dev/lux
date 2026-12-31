@@ -1,3 +1,4 @@
+import { fixChoices, type FixChoice } from "./repair-rules.ts";
 import { modelInput } from "./model-input.ts";
 import { base64Bytes, LEGACY_SCREENSHOT_BYTES } from "./screenshot-budget.ts";
 import { normalizeTotpSecret } from "./totp.ts";
@@ -295,6 +296,7 @@ export const paymentMethodSchema = z.enum(["prepaid", "customer_key"]);
 export type PaymentMethod = z.infer<typeof paymentMethodSchema>;
 export const runStartSchema = z
   .object({
+    fixPreference: z.enum(fixChoices).optional(),
     paymentMethod: paymentMethodSchema.optional(),
     providerKeyId: providerKeyIdSchema.optional(),
     providerKeyRevision: z
@@ -722,6 +724,7 @@ export type Agent = AgentInput &
   };
 // A manual start saved while another agent's run overlaps this scope.
 export interface QueuedStart {
+  fixPreference?: FixChoice;
   requestedAt: string;
   source?: "web" | "api" | "slack" | "discord" | "deployment";
   paymentMethod?: PaymentMethod;
@@ -792,6 +795,7 @@ export const runsUntrustedCode = (
 ) =>
   !!(run.repair || run.pullRequest || projectRepository(run.snapshot.project));
 export interface Run extends RecordBase {
+  fixPreference?: FixChoice;
   budgetCents?: number;
   budgetPause?: { at: string; maxCostCents: number; expiresAt: string };
   budgetResume?: { requestId: string; requestedAt: string };
@@ -828,6 +832,7 @@ export interface Run extends RecordBase {
   // Verified at request time, separate from the plan sent to the model.
   repairRequesterId?: number;
   repairResult?: RepairResult;
+  mergeVerification?: "started" | "waiting_for_deploy" | "unavailable";
   repairPublishing?: boolean;
   // The commit Lux made for this fix, saved before any branch points at it.
   repairCommit?: string;
@@ -1272,6 +1277,12 @@ export interface FixRequest {
   requestedBy: string;
   // The one automatic check a deploy may start for this request.
   autoCheckedAt?: string;
+  mergedRevision?: string;
+  mergedRepository?: string;
+  mergedRepositoryId?: number;
+  mergedAt?: string;
+  mergeCommit?: string;
+  checkUnavailable?: boolean;
   deploymentId?: string;
   settledAt?: string;
   outcome?: "passed" | "still_broken" | "check_failed";

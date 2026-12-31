@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Button } from "@cloudflare/kumo/components/button";
-import { Input } from "@cloudflare/kumo/components/input";
+import { Button, LinkButton } from "./arc/button.tsx";
+import { Select } from "./arc/select.tsx";
+import { FilterIcon, OpenIcon, SearchIcon } from "./icons.tsx";
+import { Input } from "./arc/field.tsx";
 import { Disclosure, NativeSelect } from "./ui.tsx";
 import { logSearchSchema } from "../src/operational-log-inputs.ts";
 import type {
@@ -41,18 +43,26 @@ export default function Admin({
   const [state, setState] = useState<SearchState>({ phase: "idle" });
   const [filters, setFilters] = useState(false);
   const [range, setRange] = useState("15");
+  const [level, setLevel] = useState("");
   const pending = useRef<AbortController | null>(null);
   const form = useRef<HTMLFormElement>(null);
   const text = useRef<HTMLInputElement>(null);
   useEffect(() => () => pending.current?.abort(), []);
   // Search once when the page opens. The overview links a problem here as
-  // ?text=...&minutes=...; use them when they are present.
+  // ?text=...&minutes=... or &start=...&end=...; use them when present.
+  const [bounds, setBounds] = useState<{ start: string; end: string }>();
   const [linked, setLinked] = useState<string | null>(null);
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const minutes = params.get("minutes");
     if (minutes && ["15", "60", "360", "1440"].includes(minutes))
       setRange(minutes);
+    const start = params.get("start"),
+      end = params.get("end");
+    if (start && end && logSearchSchema.safeParse({ start, end }).success) {
+      setRange("custom");
+      setBounds({ start, end });
+    }
     setLinked((params.get("text") || "").slice(0, 200));
   }, []);
   useEffect(() => {
@@ -61,17 +71,26 @@ export default function Admin({
     if (logs.searchConfigured) form.current?.requestSubmit();
     setLinked(null);
   }, [linked, range, logs.searchConfigured]);
+  function localDate(iso?: string) {
+    if (!iso) return "";
+    const date = new Date(iso);
+    return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+      .toISOString()
+      .slice(0, -1);
+  }
   // Idle/ready/failed -> submit -> loading; one request at a time.
   // Loading -> response -> ready, rejection -> failed. Unmount aborts it.
   async function search(form: HTMLFormElement) {
     if (pending.current) return;
     const values = new FormData(form);
     const end =
-      range === "custom" ? new Date(String(values.get("end"))) : new Date();
+      range === "custom"
+        ? new Date(bounds?.end ?? String(values.get("end")))
+        : new Date();
     const start =
       range === "custom"
-        ? new Date(String(values.get("start")))
-        : new Date(end.getTime() - Number(values.get("minutes")) * 60000);
+        ? new Date(bounds?.start ?? String(values.get("start")))
+        : new Date(end.getTime() - Number(range) * 60000);
     if (
       !Number.isFinite(start.getTime()) ||
       !Number.isFinite(end.getTime()) ||
@@ -89,15 +108,9 @@ export default function Admin({
       end: end.toISOString(),
       limit: Number(values.get("limit") || 100),
     };
-    for (const name of [
-      "text",
-      "level",
-      "runId",
-      "requestId",
-      "service",
-      "environment",
-    ])
+    for (const name of ["text", "runId", "requestId", "service", "environment"])
       if (values.get(name)) input[name] = String(values.get(name)).trim();
+    if (level) input.level = level;
     const parsed = logSearchSchema.safeParse(input);
     if (!parsed.success) {
       setState({
@@ -136,13 +149,14 @@ export default function Admin({
     <main className="admin-main">
       <div className="admin-heading">
         <h1>Logs</h1>
-        <a
+        <LinkButton
+          icon={<OpenIcon />}
           href="/api/operator/logs/open"
           target="_blank"
           rel="noopener noreferrer"
         >
           Open Axiom
-        </a>
+        </LinkButton>
       </div>
       {!logs.searchConfigured && (
         <p role="status">
@@ -157,62 +171,81 @@ export default function Admin({
         }}
       >
         <div className="admin-search">
-          <label className="admin-text">
-            Search text
-            <Input ref={text} name="text" type="search" maxLength={200} />
-          </label>
-          <label>
-            Time range
-            <NativeSelect
-              name="minutes"
-              value={range}
-              onChange={(event) => setRange(event.target.value)}
-            >
-              <option value="15">Last 15 minutes</option>
-              <option value="60">Last hour</option>
-              <option value="360">Last 6 hours</option>
-              <option value="1440">Last 24 hours</option>
-              <option value="custom">Custom range</option>
-            </NativeSelect>
-          </label>
-          <label>
-            Level
-            <NativeSelect name="level" defaultValue="">
-              <option value="">All levels</option>
-              {["debug", "info", "warn", "error"].map((level) => (
-                <option key={level} value={level}>
-                  {level === "warn"
-                    ? "Warning"
-                    : level[0]!.toUpperCase() + level.slice(1)}
-                </option>
-              ))}
-            </NativeSelect>
-          </label>
+          <div className="arc-search">
+            <SearchIcon />
+            <Input
+              ref={text}
+              name="text"
+              aria-label="Search text"
+              placeholder="Search logs"
+              type="search"
+              maxLength={200}
+            />
+          </div>
+          <Select
+            aria-label="Time range"
+            value={range}
+            items={{
+              "15": "Last 15 minutes",
+              "60": "Last hour",
+              "360": "Last 6 hours",
+              "1440": "Last 24 hours",
+              custom: "Custom range",
+            }}
+            onValueChange={(next) => next && setRange(next)}
+          />
+          <Select
+            aria-label="Level"
+            value={level}
+            items={{
+              "": "All levels",
+              debug: "Debug",
+              info: "Info",
+              warn: "Warning",
+              error: "Error",
+            }}
+            onValueChange={(next) => setLevel(next ?? "")}
+          />
           <Button
-            type="submit"
-            disabled={!logs.searchConfigured || state.phase === "loading"}
-          >
-            {state.phase === "loading" ? "Searching…" : "Search logs"}
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
+            icon={<FilterIcon />}
             aria-expanded={filters}
             aria-controls="admin-filters"
             onClick={() => setFilters(!filters)}
           >
             Filters
           </Button>
+          <Button
+            variant="primary"
+            type="submit"
+            disabled={!logs.searchConfigured || state.phase === "loading"}
+          >
+            {state.phase === "loading" ? "Searching…" : "Search logs"}
+          </Button>
         </div>
         {range === "custom" && (
-          <div className="admin-filters admin-time-range">
+          <div
+            className="admin-filters admin-time-range"
+            onChange={() => setBounds(undefined)}
+          >
             <label>
               Start time
-              <Input name="start" type="datetime-local" required />
+              <Input
+                name="start"
+                defaultValue={localDate(bounds?.start)}
+                step="any"
+                type="datetime-local"
+                required
+              />
             </label>
             <label>
               End time
-              <Input name="end" type="datetime-local" required />
+              <Input
+                name="end"
+                defaultValue={localDate(bounds?.end)}
+                step="any"
+                type="datetime-local"
+                required
+              />
             </label>
           </div>
         )}
@@ -260,7 +293,16 @@ export default function Admin({
         {state.phase === "failed" && <p role="alert">{state.message}</p>}
         {state.phase === "ready" && (
           <>
-            <p role="status">
+            <p
+              role="status"
+              className={
+                state.result.events.length &&
+                !state.result.partial &&
+                !state.result.limitReached
+                  ? "admin-sr"
+                  : undefined
+              }
+            >
               {state.result.partial
                 ? "Results are incomplete. Narrow the search or open Axiom."
                 : state.result.limitReached
@@ -269,29 +311,64 @@ export default function Admin({
                     ? "No logs found."
                     : `${state.result.events.length} ${state.result.events.length === 1 ? "event" : "events"}`}
             </p>
-            {state.result.events.map((raw, index) => {
-              const event = eventMessage(raw);
-              const message =
-                typeof event.message === "string" ? event.message : "Log event";
-              return (
-                <Disclosure
-                  key={`${index}-${String(raw._time || "")}`}
-                  className="admin-event"
-                  label={
-                    <>
-                      <span className="admin-event-message">{message}</span>
-                      <span className="admin-event-meta">
-                        {[event.level, event.service, raw._time]
-                          .filter((value) => typeof value === "string")
-                          .join(" · ")}
-                      </span>
-                    </>
-                  }
-                >
-                  <pre>{JSON.stringify(event, null, 2)}</pre>
-                </Disclosure>
-              );
-            })}
+            {state.result.events.length > 0 && (
+              <div className="admin-list">
+                <div className="log-row admin-labels">
+                  <span>Time (UTC)</span>
+                  <span>Level</span>
+                  <span>Message</span>
+                  <span>Service</span>
+                </div>
+                {state.result.events.map((raw, index) => {
+                  const event = eventMessage(raw);
+                  const message =
+                    typeof event.message === "string"
+                      ? event.message
+                      : "Log event";
+                  const severity =
+                    typeof event.level === "string"
+                      ? event.level.toLowerCase()
+                      : "";
+                  const time = Date.parse(String(raw._time));
+                  return (
+                    <Disclosure
+                      defaultOpen={index === 0}
+                      key={`${index}-${String(raw._time || "")}`}
+                      className="admin-event"
+                      label={
+                        <>
+                          <time
+                            title={
+                              Number.isFinite(time)
+                                ? new Date(time).toUTCString()
+                                : undefined
+                            }
+                          >
+                            {Number.isFinite(time)
+                              ? new Date(time).toISOString().slice(11, 19)
+                              : "–"}
+                          </time>
+                          <span className="log-level" data-level={severity}>
+                            {severity === "warn"
+                              ? "Warning"
+                              : severity.charAt(0).toUpperCase() +
+                                  severity.slice(1) || "–"}
+                          </span>
+                          <b>{message}</b>
+                          <span>
+                            {typeof event.service === "string"
+                              ? event.service
+                              : "–"}
+                          </span>
+                        </>
+                      }
+                    >
+                      <pre>{JSON.stringify(event, null, 2)}</pre>
+                    </Disclosure>
+                  );
+                })}
+              </div>
+            )}
           </>
         )}
       </section>

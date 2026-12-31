@@ -3,16 +3,19 @@ title: Get a draft fix
 description: Let Lux write the fix, test it, and open a draft pull request for you to review.
 ---
 
-Lux writes a fix only after a test shows the bug. The same test has to pass with the fix, and so do your project's own checks. Then you get [a draft pull request](/github#review-draft-fixes). Lux never merges.
+Lux writes a fix only after a test shows the bug. The same test has to pass with the fix, and so do your project's own checks. Then you get [a draft pull request](/github#review-draft-fixes). You decide whether to mark it ready and whether to merge it.
 
 ## Turn on fixes
 
-1. On your web app’s agent, open **Automatic fixes**. If GitHub isn't connected, select **Connect GitHub** and give Lux write access to contents and pull requests.
-2. Choose the repository and turn on **Draft fixes**.
-3. Set the limits for each fix. They start at 10 minutes and $1.
-4. Your `test` script has to pass, and Lux may change files in `src`. If your project is different, change the checks and the folders.
+1. Open **Settings**, then **Automatic fixes**. Choose the project. In a company workspace, an administrator with permission to manage credentials can change these settings.
+2. Choose a public repository. If GitHub isn't connected, select **Connect GitHub** and give Lux write access to contents and pull requests.
+3. Turn on **Draft fixes automatically** or leave it off and turn on **Allow manual requests**. For automatic drafts, choose a minimum severity and whether to include new bugs, returning bugs or both.
+4. Set the limits for each fix. They start at 10 minutes and $1. Select **Save**, review the limits and confirm.
+5. Open **Code and checks** to change which checks must pass and which folders Lux can edit. By default, the `test` script must pass and Lux can edit files in `src`.
 
-Lux starts up to three fixes a day for a project. To ask for one yourself, open a finding and select **Create draft fix**.
+Lux waits for the workspace to be idle before starting an automatic draft. The daily limit allows up to three attempts per project. You can also set a daily budget for automatic drafts. Lux counts all fix attempts in the last 24 hours, including manual requests, at their full projected cost. These limits stop new automatic drafts. You can still request a fix from a finding with **Create draft fix**.
+
+To narrow the rule for one agent, open **Fix preferences** and choose **Critical only** or **Manual only**. For one run, use **Run now** and choose **Automatic fixes for this run**. Neither choice can expand what the project allows.
 
 When you request a fix in the dashboard, Lux lists you as the author and itself as co-author. It uses your GitHub no-reply address. In a personal workspace, it uses the GitHub account you connected. In a company workspace, it uses the GitHub account linked to your sign-in.
 
@@ -22,15 +25,21 @@ Automatic fixes credit Lux alone. So do fixes you request if Lux can't verify yo
 
 ## Review it
 
-The pull request has the fix, the new test, and what each check showed. It branches from your default branch.
+The draft branches from your default branch. It shows what changed for the user, compares screenshots or recordings and lists the files in the fix. For a request that returned a different status after the fix, Lux can show the method and both status codes without the request data.
+
+**Verification** shows the regression before and after the fix and the project checks Lux ran. These results come from the sandbox. They don’t tell you whether the fix works on your deployed site.
+
+When available, expand **How to reproduce**, **Test output** or **Technical walkthrough** on GitHub. Test output only includes assertion types and test counts.
 
 A fix can't change the test, other tests, mocks, configuration, `package.json` or the lockfile. If the bug needs such a change, the finding and the pull request say so.
 
-To ask for something else, open **Reviews**, select **Request changes** and describe it. Lux updates the same pull request, up to three versions in all.
+In **Findings**, the row shows **Drafting fix** while Lux works. When it says **Ready for review**, open the finding and select **Review fix**. If the evidence has expired, review the pull request on GitHub.
+
+To ask Lux for a revision, select **Request changes** and describe it. Lux updates the same pull request. In **Review and merge**, you can lower the three-version limit. The first draft and retries count toward it. Merging is always manual. A merge can start a [paid check](/check-fixes).
 
 ## Fix a bug in a running web app
 
-For a finding from [a running app](/running-apps), Lux starts your app and tests the fix in a browser. The pull request then has a recording from before and after.
+For a finding from [a running app](/running-apps), Lux starts your app and tests the fix in a browser. The pull request shows before and after screenshots or recordings.
 
 Open **Automatic fixes** from that app's agent, and choose the repository that holds the app's code. Under **Build and checks**, tell Lux how to run it:
 

@@ -5,6 +5,7 @@ import type { IconName } from "../icons.tsx";
 export type SettingsPage =
   | "workspace"
   | "usage"
+  | "members"
   | "connections"
   | "credentials"
   | "keys"
@@ -14,13 +15,36 @@ export const settingsPages: {
   id: SettingsPage;
   name: string;
   icon: IconName;
+  /** The heading it stands under. */
+  group: "Workspace" | "Access and security" | "Integrations";
 }[] = [
-  { id: "usage", name: "Usage and billing", icon: "card" },
-  { id: "workspace", name: "Workspace settings", icon: "settings" },
-  { id: "agents", name: "Agent access", icon: "terminal" },
-  { id: "keys", name: "AI provider keys", icon: "key" },
-  { id: "credentials", name: "Credentials", icon: "user" },
-  { id: "connections", name: "Connections", icon: "plug" },
+  { id: "workspace", name: "General", icon: "settings", group: "Workspace" },
+  { id: "usage", name: "Usage and billing", icon: "card", group: "Workspace" },
+  { id: "members", name: "Members", icon: "user", group: "Workspace" },
+  {
+    id: "agents",
+    name: "Agent access",
+    icon: "terminal",
+    group: "Access and security",
+  },
+  {
+    id: "keys",
+    name: "AI provider keys",
+    icon: "key",
+    group: "Access and security",
+  },
+  {
+    id: "credentials",
+    name: "Credentials",
+    icon: "key",
+    group: "Access and security",
+  },
+  {
+    id: "connections",
+    name: "Connections",
+    icon: "plug",
+    group: "Integrations",
+  },
 ];
 
 /** The most a workspace spends in a month, in dollars, and how many tests run at once. */
@@ -73,11 +97,13 @@ export const integrations: {
   id: string;
   name: string;
   does: string;
+  group: "Bug alerts" | "Issue trackers" | "Deployment runs";
   on: boolean;
   where: string;
   places?: string[];
 }[] = [
   {
+    group: "Deployment runs",
     id: "github",
     name: "GitHub",
     does: "Tests pull requests and opens draft fixes",
@@ -85,6 +111,7 @@ export const integrations: {
     where: "3 repositories",
   },
   {
+    group: "Bug alerts",
     id: "slack",
     name: "Slack",
     does: "New bugs, posted to a channel",
@@ -93,6 +120,7 @@ export const integrations: {
     places: ["#checkout", "#bugs", "#releases"],
   },
   {
+    group: "Bug alerts",
     id: "discord",
     name: "Discord",
     does: "New bugs, posted to a channel",
@@ -101,6 +129,7 @@ export const integrations: {
     places: ["#bugs", "#general"],
   },
   {
+    group: "Issue trackers",
     id: "linear",
     name: "Linear",
     does: "Issues from findings, with their status in sync",
@@ -109,6 +138,7 @@ export const integrations: {
     places: ["Shop team", "Platform team"],
   },
   {
+    group: "Issue trackers",
     id: "jira",
     name: "Jira",
     does: "Issues from findings",
@@ -117,8 +147,9 @@ export const integrations: {
     places: ["SHOP", "HELP"],
   },
   {
+    group: "Bug alerts",
     id: "webhooks",
-    name: "Signed webhooks",
+    name: "Webhook",
     does: "New bugs, sent to your own server",
     on: false,
     where: "1 address",

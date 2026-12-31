@@ -30,7 +30,7 @@ try {
   const viewer = await invite("viewer"),
     operator = await invite("operator");
   for (const workspace of [company, ""]) {
-    const users = workspace ? [viewer, operator] : [owner];
+    const users = workspace ? [viewer, operator, owner] : [owner];
     async function check(
       path: string,
       ready: string,
@@ -180,26 +180,114 @@ try {
               );
             }
           }
-          if (controls.includes("Copy agent") && visible) {
-            await main
-              .getByRole("button", { name: /^Automatic fixes/ })
-              .click();
-            const dialog = page.getByRole("dialog", {
-              name: "Automatic fixes",
-            });
-            if (user === operator) {
+          if (controls.includes("Copy agent")) {
+            const agentUrl = page.url();
+            assert.equal(new URL(agentUrl).hash, "#" + agentPath);
+            const [session, state] = await page.evaluate(async () =>
+              Promise.all(
+                ["/api/workspaces", "/api/state"].map(async (path) => {
+                  const response = await fetch(path);
+                  if (!response.ok)
+                    throw new Error(path + " " + response.status);
+                  return response.json();
+                }),
+              ),
+            );
+            const role =
+              user === viewer
+                ? "viewer"
+                : user === operator
+                  ? "operator"
+                  : "admin";
+            assert.equal(session.actor, "clerk:" + user);
+            assert.equal(session.current, workspace || session.actor);
+            assert.equal(
+              session.workspaces.find(
+                (item: { owner: string }) => item.owner === session.current,
+              )?.role,
+              role,
+            );
+            assert.equal(state.hosted, true);
+            assert.equal(
+              state.agents.find((item: { id: string }) => item.id === agent.id)
+                ?.projectId,
+              project.id,
+            );
+            for (const permission of ["admin", "credentials"])
+              assert.equal(
+                state.permissions?.includes(permission) ?? !workspace,
+                user === owner,
+                permission,
+              );
+            if (visible) {
+              await main
+                .getByRole("button", { name: /^Automatic fixes/ })
+                .click();
+              await page.waitForURL(
+                new URL(
+                  "#workspace/automatic-fixes?detail=" + project.id,
+                  agentUrl,
+                ).href,
+              );
+              const settings = main.locator(".scoped-settings");
+              assert.equal(
+                await settings
+                  .getByRole("combobox", { name: "Project", exact: true })
+                  .inputValue(),
+                project.id,
+              );
               for (const label of ["Repository", "Time limit", "Cost limit"])
-                await dialog
+                await settings
                   .getByText(label, { exact: true })
                   .waitFor({ timeout: 5000 });
               assert.equal(
-                await dialog.getByRole("button", { name: "Save" }).count(),
+                await page
+                  .getByRole("dialog", { name: "Automatic fixes" })
+                  .count(),
                 0,
               );
-            } else
-              await dialog
-                .getByRole("button", { name: "Save", exact: true })
+              const save = settings.getByRole("button", {
+                name: "Save",
+                exact: true,
+              });
+              const automatic = settings.getByRole("switch", {
+                name: "Draft fixes automatically",
+                exact: true,
+              });
+              const hint = settings.getByText(
+                "You have read-only access to these settings.",
+                { exact: true },
+              );
+              assert.equal(await save.count(), 0);
+              assert.equal(
+                await settings
+                  .locator("fieldset.fix-settings")
+                  .evaluate((field) => field.matches(":disabled")),
+                user === operator,
+              );
+              assert.equal(await automatic.isDisabled(), user === operator);
+              if (user === operator) {
+                await hint.waitFor({ timeout: 5000 });
+              } else {
+                assert.equal(await hint.count(), 0);
+                assert.equal(await automatic.isChecked(), false);
+                await automatic.click();
+                assert(await automatic.isChecked());
+                await save.waitFor({ timeout: 5000 });
+                assert(await save.isEnabled());
+                await settings
+                  .getByRole("button", { name: "Discard", exact: true })
+                  .click();
+                assert.equal(await automatic.isChecked(), false);
+                assert.equal(await save.count(), 0);
+              }
+              await page.goBack();
+              await page.waitForURL(agentUrl);
+              await main.locator(ready).waitFor({ timeout: 5000 });
+              await main
+                .getByRole("button", { name: /^Automatic fixes\s*Off$/ })
                 .waitFor({ timeout: 5000 });
+            }
           }
           if (controls.includes("Send"))
             assert.equal(
@@ -373,7 +461,7 @@ try {
           "Stop and clean up",
         ]);
       else
-        await check("run/" + current.id, ".run-outcome-heading h2", [
+        await check("run/" + current.id, ".run-outcome", [
           "Pause",
           "Stop and clean up",
           "Send",

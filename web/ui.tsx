@@ -1,3 +1,6 @@
+import { Readout } from "./uiarc/animated-counter/animated-counter";
+import Switch from "./uiarc/switch/switch";
+import Tooltip from "./uiarc/tooltip/tooltip";
 import {
   cloneElement,
   createContext,
@@ -251,7 +254,20 @@ export function IconLabelButton({
   );
 }
 
-export function ControlTooltip({
+export function ControlTooltip(props: Parameters<typeof LegacyTooltip>[0]) {
+  return props.onlyWhenClipped || props.portal ? (
+    <LegacyTooltip {...props} />
+  ) : (
+    <Tooltip
+      content={props.label}
+      descriptionId={props.children.props["data-ui-tooltip"]}
+      side={props.placement === "below" ? "bottom" : "top"}
+    >
+      {props.children}
+    </Tooltip>
+  );
+}
+function LegacyTooltip({
   label,
   children,
   portal = false,
@@ -603,6 +619,8 @@ export function containTabFocus(
 }
 
 /** True inside a settings page, where settings surfaces render inline. */
+export const InlineId = createContext("");
+export const VisibleSidebarProject = createContext("");
 export const SettingsPageContext = createContext(false);
 
 /**
@@ -656,6 +674,19 @@ type DialogFrameProps = {
 };
 
 export function DialogFrame({ wide, container, ...frame }: DialogFrameProps) {
+  if (useContext(InlineId) === frame.id)
+    return (
+      <InlineId.Provider value="">
+        <div id={frame.id} className="settings-surface connected-panel">
+          {frame.headingAction}
+          {frame.description && <p className="hint">{frame.description}</p>}
+          {frame.children}
+          {frame.footer && (
+            <div className="connected-footer">{frame.footer}</div>
+          )}
+        </div>
+      </InlineId.Provider>
+    );
   return (
     <Dialog
       size={wide ? "xl" : "lg"}
@@ -799,6 +830,7 @@ export function RunButton({
   agentId,
   progress,
   onClick,
+  quiet = false,
   compact = false,
   disabled = false,
   children = "Run now",
@@ -806,6 +838,7 @@ export function RunButton({
   agentId: string;
   progress?: RunStartProgress;
   onClick: () => void;
+  quiet?: boolean;
   compact?: boolean;
   disabled?: boolean;
   children?: string;
@@ -836,7 +869,7 @@ export function RunButton({
     );
   return (
     <Button
-      className={compact ? undefined : "primary-action"}
+      className={compact || quiet ? undefined : "primary-action"}
       aria-label={label}
       variant="secondary"
       icon={pending ? <Loader /> : <PlayIcon />}
@@ -863,17 +896,13 @@ export function SettingsSwitch({
   disabled?: boolean;
 }) {
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      className="settings-row settings-row-action settings-switch"
+    <Switch
+      className="settings-row arc-switch"
+      label={label}
+      checked={checked}
       disabled={disabled}
-      onClick={() => onCheckedChange(!checked)}
-    >
-      <span className="settings-row-label">{label}</span>
-      <span className="settings-switch-track" aria-hidden="true" />
-    </button>
+      onCheckedChange={onCheckedChange}
+    />
   );
 }
 
@@ -947,6 +976,7 @@ export function SettingsList({
 }
 
 export function SettingsRow({
+  returnKey,
   label,
   value,
   onClick,
@@ -955,8 +985,9 @@ export function SettingsRow({
   disabled,
   className,
 }: {
-  label: string;
+  label: ReactNode;
   value?: ReactNode;
+  returnKey?: string;
   onClick?: () => void;
   icon?: ReactNode;
   tone?: "danger";
@@ -990,6 +1021,7 @@ export function SettingsRow({
     <button
       type="button"
       className={classes}
+      data-return={returnKey}
       disabled={disabled}
       onClick={onClick}
     >
@@ -1046,6 +1078,7 @@ export function SpendMeter({
 }) {
   const id = useId();
   const { percent, level } = spendMeterFill(spent, limit);
+  const [amount, separator, maximum] = value.split(/ (of|\/) /);
   return (
     <div
       className={className ? `spend-meter ${className}` : "spend-meter"}
@@ -1059,7 +1092,16 @@ export function SpendMeter({
     >
       <div className="spend-meter-text">
         <span id={id}>{label}</span>
-        <span>{value}</span>
+        <span>
+          {amount && maximum ? (
+            <>
+              <Readout value={spent} text={amount} /> {separator}{" "}
+              <Readout value={limit} text={maximum} />
+            </>
+          ) : (
+            value
+          )}
+        </span>
       </div>
       <div className="spend-meter-track">
         <div
@@ -1069,5 +1111,16 @@ export function SpendMeter({
         />
       </div>
     </div>
+  );
+}
+
+export function SettingRoot({
+  children,
+  ...props
+}: ComponentProps<typeof Dialog.Root>) {
+  return useContext(InlineId) ? (
+    <>{children}</>
+  ) : (
+    <Dialog.Root {...props}>{children}</Dialog.Root>
   );
 }

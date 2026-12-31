@@ -1,6 +1,5 @@
 import { auditWorkspaceDenial } from "./workspace-audit-events.ts";
 import { log } from "./operational-logs.ts";
-import { UserError } from "./domain.ts";
 import {
   actsForPerson,
   normalizeApiPath,
@@ -13,7 +12,7 @@ import { database } from "./postgres.ts";
 import type { PostgresStore } from "./postgres.ts";
 import type { CustomerAccess } from "./customer-access.ts";
 import { scopes } from "./customer-permissions.ts";
-import { ensure } from "./domain.ts";
+import { ensure, UserError } from "./domain.ts";
 import {
   DIRECTORY_POLICY_SQL,
   TOKEN_CREATOR_ACTIVE,
@@ -37,6 +36,15 @@ export type WorkspaceRequest = {
   serviceAccountId?: string;
   serviceTokenId?: string;
 };
+// Work without a signed-in person, such as automatic filing, always gets this.
+export class CompanySignInRequired extends UserError {
+  constructor() {
+    super(
+      "Sign in through company SSO to access this workspace. Use a workspace service account for automation.",
+      403,
+    );
+  }
+}
 const requests = new AsyncLocalStorage<WorkspaceRequest>();
 export const currentWorkspaceRequest = () => requests.getStore();
 

@@ -9,10 +9,10 @@ import { settings, type Investigation } from "./investigation-draft.ts";
 import { describeSchedule } from "./schedule/schedule-form.ts";
 
 function describe(
-  { schedule, zone }: ReturnType<typeof settings>,
+  { schedule, zone, manual }: ReturnType<typeof settings>,
   fullZone: boolean,
 ) {
-  if (!schedule || !zone) return { days: "Now", time: "" };
+  if (!schedule || !zone) return { days: manual ? "Manual" : "Now", time: "" };
   const [days, time] = describeSchedule(schedule).split(" at ");
   const label = fullZone
     ? zone.replaceAll("_", " ")
@@ -52,6 +52,7 @@ export function recoveryRows(original: Investigation, current: Investigation) {
     y = describe(b, a.zone !== b.zone);
   const schedule = (s: typeof x) =>
     s.time ? s.days + " at " + s.time : s.days;
+  changed("Agent name", a.name ?? "", b.name ?? "");
   changed("Branch", branch(a), branch(b));
   changed("Running app", app(a), app(b));
   changed(COST_LIMIT_SHORT_FIELD, a.cost, b.cost);
@@ -72,10 +73,13 @@ export function InvestigationRecovery({
   original,
   current,
   saved,
+  inline,
 }: {
   original: Investigation;
   current: Investigation;
   saved: boolean;
+  /** On a page, where no window title says that it was saved. */
+  inline: boolean;
 }) {
   const rows = recoveryRows(original, saved ? current : original);
   const edited = rows[0]!.length === 3;
@@ -92,6 +96,7 @@ export function InvestigationRecovery({
           We can't reach Lux to check if this was saved. We kept your draft.
         </div>
       )}
+      {inline && saved && <h2>Investigation saved</h2>}
       <strong>{original.repository}</strong>
       <div className={edited ? "recovery-rows edited" : "recovery-rows"}>
         {edited && (

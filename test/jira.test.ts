@@ -54,6 +54,11 @@ test(
           });
         return reply(200, { issues: issues.slice(-1), isLast: true });
       }
+      if (
+        req.method === "GET" &&
+        req.url === "/rest/api/3/issue/FW-99?fields=project"
+      )
+        return reply(200, { key: "FW-99", fields: { project: { key: "FW" } } });
       if (req.method === "POST" && req.url === "/rest/api/3/issue") {
         assert.equal(JSON.parse(body).fields.project.key, "FW");
         if (mode === "rejected") return reply(400, {});
@@ -211,7 +216,7 @@ test(
         },
       );
       await t.test(
-        `${context} waits for indexing and retries an unfinished request after a search`,
+        `${context} never repeats an uncertain write after an empty search`,
         async () => {
           const id = await finding();
           const before = issues.length;
@@ -224,7 +229,7 @@ test(
           assert.equal(waiting.status, 409);
           assert.equal(
             waiting.data.error,
-            "Jira may have created this issue already. Try again in a minute.",
+            "Jira has not confirmed this request. Check Jira and link the issue by key.",
           );
           assert.equal(issues.length, before);
           await f.pool.query(
@@ -235,10 +240,21 @@ test(
           assert.equal((await create(id)).status, 502);
           assert.equal(issues.length, before);
           searchStatus = 200;
-          assert.equal((await create(id)).status, 200);
+          assert.equal((await create(id)).status, 409);
           visible = true;
           assert.equal(searches, count + 3);
-          assert.equal(issues.length, before + 1);
+          const link = (jiraKey: string) =>
+            f.call(
+              workspace ? operator : admin,
+              `/findings/${id}/jira`,
+              "POST",
+              { jiraKey },
+              workspace,
+            );
+          assert.equal((await link("OTHER-99")).status, 409);
+          assert.equal((await link("FW-99")).data.key, "FW-99");
+          assert.equal((await create(id)).data.key, "FW-99");
+          assert.equal(issues.length, before);
         },
       );
       for (const project of ["OLD", "FW"]) {
@@ -257,13 +273,17 @@ test(
               searchStatus = status;
               const result = await create(id);
               searchStatus = 200;
-              const proceed =
+              const missingOldSpace =
                 project === "OLD" && (status === 400 || status === 404);
               assert.equal(
                 result.status,
-                proceed ? 200 : [401, 403, 404].includes(status) ? 400 : 502,
+                missingOldSpace
+                  ? 409
+                  : [401, 403, 404].includes(status)
+                    ? 400
+                    : 502,
               );
-              assert.equal(issues.length, before + Number(proceed));
+              assert.equal(issues.length, before);
             },
           );
         }

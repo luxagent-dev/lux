@@ -108,15 +108,29 @@ test("review evidence is bound to the current commit and rejects unsafe media", 
       ),
       null,
     );
-  assert.equal(
+});
+
+test("reviews accept optional change areas and older recordings without a kind", () => {
+  const parse = (kind: string | undefined, focus?: unknown) =>
     reviewEvidence(
       "```patch-review\n" +
-        JSON.stringify({ ...evidence, focus: undefined }) +
+        JSON.stringify({ ...evidence, kind, focus }) +
         "\n```",
       sha,
-    ),
-    null,
-  );
+    );
+  assert.equal(parse(undefined)?.kind, "video");
+  for (const kind of ["image", "video"]) {
+    assert.equal(parse(kind)?.kind, kind);
+    assert.deepEqual(parse(kind, evidence.focus)?.focus, evidence.focus);
+    assert.equal(parse(kind, { before: evidence.focus.before }), null);
+    assert.equal(
+      parse(kind, {
+        ...evidence.focus,
+        before: { ...evidence.focus.before, height: 100 },
+      }),
+      null,
+    );
+  }
 });
 test("review descriptions retain Markdown code blocks", async () => {
   const description = "Copy this CSS:\n\n```css\ncolor: red;\n```";
@@ -395,4 +409,88 @@ test("GitHub merge refusals explain the branch and access rules", async () => {
   } finally {
     globalThis.fetch = original;
   }
+});
+
+test("unified patches keep both line numbers and reject incomplete comparisons", async () => {
+  const { reviewPatch } = await import("../src/review-patch.ts");
+  const file = {
+    additions: 2,
+    deletions: 1,
+    patch:
+      "@@ -0,0 +1 @@\n+first\n@@ -11,2 +12,2 @@ work\n context\n-before\n+after\n\\ No newline at end of file",
+  };
+  const rows = reviewPatch(file);
+  assert.deepEqual(
+    rows
+      ?.filter((row) => typeof row !== "string")
+      .map((row) => [row.was, row.now]),
+    [
+      [undefined, 1],
+      [11, 12],
+      [12, undefined],
+      [undefined, 13],
+    ],
+  );
+  assert.equal(
+    reviewPatch({ ...file, patch: file.patch.split("\n+after")[0] }),
+    undefined,
+  );
+  assert.equal(reviewPatch({ ...file, additions: 3 }), undefined);
+  assert.equal(reviewPatch({ ...file, patch: undefined }), undefined);
+});
+
+test("file pages flag GitHub limits, missing patches and partial discussion", async () => {
+  const { readChanges } = await import("../src/review-changes.ts");
+  const pr = { ...fixture().pr, id: 70, changed_files: 3001 };
+  const files = Array.from({ length: 20 }, (_, i) => ({
+    filename: i + ".txt",
+    status: "added",
+    additions: 1,
+    deletions: 0,
+    patch: i ? "+ok" : "x".repeat(64001),
+  }));
+  const api = async (path: string) => {
+    if (path.endsWith("/pulls/7")) return pr;
+    if (path.includes("/files?")) return files;
+    throw new Error("discussion unavailable");
+  };
+  const first = await readChanges(api, "/repos/owner/repo", pr, 1);
+  assert(first.hasMore && first.thread?.incomplete);
+  assert.equal(first.commits, undefined);
+  assert.equal(first.files[0]?.patch, undefined);
+  const last = await readChanges(api, "/repos/owner/repo", pr, 150);
+  assert(last.limited && !last.hasMore);
+  assert.equal(last.files.length, 20);
+});
+
+test("a line comment has one card and an approval needs no text", async () => {
+  const { readChanges } = await import("../src/review-changes.ts");
+  const pr = { ...fixture().pr, id: 70, changed_files: 1 };
+  const api = async (path: string) => {
+    if (path.endsWith("/pulls/7")) return pr;
+    if (path.includes("/pulls/7/comments?"))
+      return [{ user: null, body: "Check this", line: 1 }];
+    if (path.includes("/reviews?"))
+      return [
+        { user: null, state: "COMMENTED", body: null },
+        { user: null, state: "COMMENTED", body: "  " },
+        {
+          user: null,
+          state: "COMMENTED",
+          body: "<!-- lux-review:" + "a".repeat(64) + " -->",
+        },
+        { user: null, state: "COMMENTED", body: "Looks good" },
+        { user: null, state: "APPROVED", body: null },
+      ];
+    return [];
+  };
+  const result = await readChanges(api, "/repos/owner/repo", pr, 1);
+  assert.deepEqual(
+    result.thread?.comments.map((note) => [note.state, note.body]),
+    [
+      [undefined, "Check this"],
+      ["COMMENTED", "Looks good"],
+      ["APPROVED", ""],
+    ],
+  );
 });
