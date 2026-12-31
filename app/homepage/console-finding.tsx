@@ -3,18 +3,9 @@ import { FindingOutcome } from "../../web/finding-outcome.tsx";
 import { FindingStateMark } from "../../web/finding-state-mark.tsx";
 import { SeverityMark } from "../../web/severity-mark.tsx";
 import { levelOf } from "./severity-level.ts";
-import type { Finding, Fixed, Run, ShotBlock } from "./content/types.ts";
-import {
-  Counts,
-  FixMark,
-  fixName,
-  Log,
-  pending,
-  stateOf,
-  sum,
-  type ConsoleState,
-} from "./console-parts.tsx";
-import { FindingActions, FixActions } from "./console-decision.tsx";
+import type { Finding, Run, ShotBlock } from "./content/types.ts";
+import { Log, pending, stateOf, type ConsoleState } from "./console-parts.tsx";
+import { FindingActions } from "./console-decision.tsx";
 import { Icon } from "./icons.tsx";
 
 export function Jump({
@@ -138,10 +129,10 @@ function Head({ children, note }: { children: ReactNode; note?: ReactNode }) {
   );
 }
 
-const title =
+export const title =
   "font-sans text-[1.625rem] font-[650] leading-[2rem] tracking-[-0.01em] text-ink outline-none";
 /** What can be done stays in reach, however long the page is. */
-const actions =
+export const actions =
   "sticky bottom-16 z-10 lg:bottom-0 -mx-4 mt-6 border-t border-line bg-card px-4 py-[0.6875rem] lg:-mx-6 lg:px-6";
 
 function BeforeAndNow({ shot: s }: { shot: NonNullable<Finding["shot"]> }) {
@@ -258,77 +249,6 @@ export function FindingPane({
       <div className={actions}>
         {app.notice && <div className="mb-2 lg:hidden">{app.notice}</div>}
         <FindingActions finding={f} app={app} />
-      </div>
-    </article>
-  );
-}
-
-/** A draft fix, as its pull request shows it: the cause, what was checked, every changed line. */
-export function FixPane({
-  finding: f,
-  app,
-}: {
-  finding: Fixed;
-  app: ConsoleState;
-}) {
-  const { files, checks, state } = f.fix;
-  return (
-    <article className="px-4 pt-5 lg:px-7 lg:pt-6">
-      <h3 data-title tabIndex={-1} className={title}>
-        {f.fix.title}
-      </h3>
-      <p className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-[#a8a8a6]">
-        <span className="inline-flex items-center gap-[0.4375rem]">
-          <FixMark state={state} />
-          {fixName(state)}
-        </span>
-        <span>
-          {app.projects.find((x) => x.name === f.project)?.repo} {f.fix.pr}
-        </span>
-        <Jump quiet onClick={() => app.go(`findings/${f.id}`)}>
-          {f.title}
-        </Jump>
-      </p>
-      <p className="mt-3 max-w-[44rem] leading-[1.5] text-[#b4b4b2]">
-        {f.fix.cause}
-      </p>
-
-      <section className="mt-7">
-        <Head>Checks</Head>
-        <ul>
-          {checks.map((c) => (
-            <li
-              key={c.text}
-              className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 border-t border-white/[0.05] py-[0.5rem]"
-            >
-              <span className="text-[#dcdcda]">{c.text}</span>
-              <span className="text-[#858585]">{c.was}</span>
-              <span className="flex min-w-[6rem] items-center justify-end gap-[0.375rem] text-right font-medium text-[#ededeb]">
-                {c.now}
-                <Icon
-                  name="check"
-                  className="size-4 shrink-0 text-success"
-                  stroke={2.2}
-                />
-              </span>
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      <section className="mt-7">
-        <Head note={<Counts {...sum(f)} />}>{files.length} files changed</Head>
-        {app.Diffs ? (
-          <app.Diffs finding={f} />
-        ) : (
-          // the place of the button that shows the code on small screens
-          <div className="mt-3 h-11 lg:hidden" />
-        )}
-      </section>
-
-      <div className={actions}>
-        {app.notice && <div className="mb-2 lg:hidden">{app.notice}</div>}
-        <FixActions finding={f} app={app} />
       </div>
     </article>
   );

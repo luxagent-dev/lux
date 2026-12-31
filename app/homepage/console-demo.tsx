@@ -30,7 +30,8 @@ import type {
 } from "./content/types.ts";
 import { takeAskedView, VIEW_EVENT } from "./action-link.tsx";
 import { Chips, Filter, type FilterGroup } from "./console-filter.tsx";
-import { FindingPane, FixPane } from "./console-finding.tsx";
+import type { ReviewTab } from "./console-review.tsx";
+import { FindingPane } from "./console-finding.tsx";
 import {
   Menu,
   MenuChoices,
@@ -40,11 +41,8 @@ import {
 } from "./console-menu.tsx";
 import {
   Button,
-  FixRow,
-  Group,
   outcome,
   pending,
-  RunRow,
   stateOf,
   type ConsoleState,
   type Place,
@@ -148,6 +146,7 @@ export function ConsoleDemo() {
   const [now, setNow] = useState(0);
   /** Chosen in the filter menu of the inbox, or of the runs. */
   const [picked, setPicked] = useState<string[]>([]);
+  const [reviewTab, setReviewTab] = useState<ReviewTab>("Fixes");
   const [runQuery, setRunQuery] = useState("");
   const [runProject, setRunProject] = useState("");
   const [projects, setProjects] = useState<Project[]>(consoleDemo.projects);
@@ -367,10 +366,14 @@ export function ConsoleDemo() {
         ? agentViews().then(setCrew)
         : to === "settings"
           ? settings().then(setSetup)
-          : to === "runs" && place.includes("/")
+          : to === "runs" || to === "reviews"
             ? details().then(setInner)
             : null;
-    if (load) void load.then(() => requestAnimationFrame(arrive));
+    if (load)
+      void load.then(() => {
+        setNow((at) => at || Date.now());
+        requestAnimationFrame(arrive);
+      });
     else arrive();
   }, [place, trail]);
 
@@ -545,7 +548,9 @@ export function ConsoleDemo() {
           ? `Merged pull request ${pr} to main`
           : to === "closed"
             ? `Closed pull request ${pr}`
-            : "Changes requested",
+            : to === "ready"
+              ? `Pull request ${pr} is ready for review`
+              : "Changes requested",
       );
       catchFocus();
     },
@@ -609,7 +614,6 @@ export function ConsoleDemo() {
     days.set(day, [...(days.get(day) ?? []), r]);
   }
   const run = runs.find((r) => r.id === id);
-  const viewName = navigationItems.find((v) => v.path === view)?.label ?? "";
 
   const search = () => {
     if (searching)
@@ -1058,8 +1062,8 @@ export function ConsoleDemo() {
     let rows: ReactNode = null; // the inner screens may still be on their way
     if (id) {
       const fix = drafts.find((f) => f.id === id);
-      if (view === "reviews" && fix)
-        rows = <FixPane key={id} finding={fix} app={app} />;
+      if (inner && view === "reviews" && fix)
+        rows = <inner.FixPane key={id} finding={fix} app={app} />;
       else if (inner && run)
         rows = <inner.RunView key={id} run={run} app={app} />;
       else if (crew && view === "agents")
@@ -1085,55 +1089,22 @@ export function ConsoleDemo() {
           ])}
         />
       );
-    else {
-      // a pull request stands where its latest commit does
-      const pulls = runs.filter(
-        (r, i) => r.pr && runs.findIndex((x) => x.pr === r.pr) === i,
+    else
+      rows = inner && (
+        <inner.ReviewsView app={app} tab={reviewTab} onTab={setReviewTab} />
       );
-      rows = (
-        <>
-          <Group title="Fixes" count={drafts.length}>
-            {drafts.map((f) => (
-              <FixRow key={f.id} finding={f} go={go} />
-            ))}
-          </Group>
-          <Group title="Tests" count={pulls.length}>
-            {pulls.map((r) => (
-              <RunRow
-                key={r.id}
-                run={r}
-                findings={findings}
-                running={running(r)}
-                time={r.when}
-                go={go}
-              />
-            ))}
-          </Group>
-        </>
-      );
-    }
     body = (
       <>
-        {(id || view === "reviews") && (
-          <div className={`${bar} ${id ? "lg:pl-6" : ""}`}>
-            {id ? (
-              <button
-                type="button"
-                onClick={back}
-                className="flex h-11 cursor-pointer items-center gap-1 text-[#a4a4a2] transition-colors hover:text-white lg:h-8"
-              >
-                <Icon name="back" className="size-4" />
-                All {view}
-              </button>
-            ) : (
-              <h3
-                data-title
-                tabIndex={-1}
-                className="font-ui font-medium text-[#ededeb] outline-none"
-              >
-                {viewName}
-              </h3>
-            )}
+        {id && (
+          <div className={`${bar} lg:pl-6`}>
+            <button
+              type="button"
+              onClick={back}
+              className="flex h-11 cursor-pointer items-center gap-1 text-[#a4a4a2] transition-colors hover:text-white lg:h-8"
+            >
+              <Icon name="back" className="size-4" />
+              All {view}
+            </button>
           </div>
         )}
         <div

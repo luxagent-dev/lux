@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ComponentType } from "react";
 import { VIEW_EVENT } from "./action-link.tsx";
-import { FixPane } from "./console-finding.tsx";
+import { FixPane } from "./console-review.tsx";
 import {
   Counts,
   FixMark,
@@ -111,7 +111,7 @@ export function FixesDemo() {
         </ul>
       </div>
       <div className="console-main min-h-0 min-w-0 lg:overflow-y-auto">
-        <FixPane key={id} finding={open} app={app} />
+        <FixPane key={id} finding={open} app={app} start="Files changed" />
       </div>
     </div>
   );

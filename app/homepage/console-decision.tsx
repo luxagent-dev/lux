@@ -146,9 +146,6 @@ export function FixActions({
           <FixMark state={state} />
           {fixName(state)} {state === "revising" ? "" : pr}
         </p>
-        {state === "revising" && app.notes[f.id] && (
-          <p className="text-[#a4a4a2]">“{app.notes[f.id]}”</p>
-        )}
       </div>
     );
 
@@ -202,13 +199,15 @@ export function FixActions({
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Button
-        strong
-        disabled={state === "draft"}
-        onClick={() => confirm("Merge")}
-      >
-        Merge to main
-      </Button>
+      {state === "draft" ? (
+        <Button strong onClick={() => app.decide(f.id, "ready")}>
+          Mark ready for review
+        </Button>
+      ) : (
+        <Button strong onClick={() => confirm("Merge")}>
+          Merge to main
+        </Button>
+      )}
       <span className="max-sm:hidden">
         <Button onClick={() => setAsking(true)}>Request changes</Button>
       </span>
@@ -218,11 +217,6 @@ export function FixActions({
         </MenuItem>
         <MenuItem onSelect={() => confirm("Close")}>Close PR</MenuItem>
       </Menu>
-      {state === "draft" && (
-        <span className="px-1 text-[#858585]">
-          Still a draft. Mark it ready on GitHub first.
-        </span>
-      )}
       {dialog}
     </div>
   );

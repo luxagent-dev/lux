@@ -1,4 +1,3 @@
-import { Counts } from "./diff-line.tsx";
 export { Counts, DIFF_LOOK } from "./diff-line.tsx";
 import type { ComponentProps, ComponentType, ReactNode } from "react";
 import {
@@ -226,19 +225,7 @@ export function Author({ name }: { name: string }) {
   );
 }
 
-/*
- * One grid for every list, so the columns line up from group to group: mark, number, title,
- * three facts, age. It is sized in em, because the text stops shrinking before the page does.
- */
-const row =
-  "grid w-full cursor-pointer items-center gap-x-[0.75em] border-b border-white/[0.045] px-4 text-left transition-colors duration-100 hover:bg-white/[0.045] focus-visible:-outline-offset-2 active:bg-white/[0.07] max-lg:grid-cols-[1rem_minmax(0,1fr)_auto] max-lg:py-[0.6875rem] lg:h-[2.5rem] lg:whitespace-nowrap";
-const cols = "lg:grid-cols-[1.35em_3.9em_minmax(0,1fr)_9em_9.5em_2.4em]";
-const colsRun =
-  "lg:grid-cols-[1.35em_2.7em_8.6em_minmax(0,1fr)_3.6em_5.3em] min-[73.75rem]:grid-cols-[1.35em_2.7em_8.6em_minmax(0,1fr)_3.6em_5.4em_5.3em]";
 const small = "text-[#858585]";
-const wide = `max-lg:hidden ${small}`;
-const under = `max-lg:col-start-2 max-lg:row-start-2 ${small}`;
-const age = `text-right tabular-nums ${small}`;
 
 /** The fix's own pull request follows the decision on it. */
 const FIX: Record<FixState, { mark: PullState; name: string }> = {
@@ -260,126 +247,6 @@ export const sum = (f: Fixed) =>
     (all, x) => ({ add: all.add + x.add, del: all.del + x.del }),
     { add: 0, del: 0 },
   );
-
-export function FixRow({ finding: f, go }: { finding: Fixed; go: Go }) {
-  const files = f.fix.files.length;
-  return (
-    <button
-      type="button"
-      data-row={f.id}
-      onClick={() => go(`reviews/${f.id}`)}
-      className={`${row} ${cols}`}
-    >
-      <FixMark state={f.fix.state} />
-      <span className={`tabular-nums ${wide}`}>{f.fix.pr}</span>
-      <span className="font-medium text-[#f2f2f0]">{f.fix.title}</span>
-      <span className={under}>
-        <span className="lg:hidden">{f.fix.pr} · </span>
-        {files} {files === 1 ? "file" : "files"} <Counts {...sum(f)} quiet />
-      </span>
-      <span className={wide}>{fixName(f.fix.state)}</span>
-      <span className={`max-lg:col-start-3 max-lg:row-start-2 ${age}`}>
-        {f.age}
-      </span>
-    </button>
-  );
-}
-
-export function RunRow({
-  run: r,
-  findings,
-  running,
-  time,
-  go,
-}: {
-  run: Run;
-  findings: Finding[];
-  running: boolean;
-  time: string;
-  go: Go;
-}) {
-  const { text, more, loud } = outcome(r, findings, running);
-  return (
-    <button
-      type="button"
-      data-row={r.id}
-      onClick={() => go(`runs/${r.id}`)}
-      className={`${row} ${colsRun}`}
-    >
-      <RunMark run={r} running={running} />
-      <span className={`tabular-nums ${wide}`}>{r.pr}</span>
-      <span className="font-medium text-[#f2f2f0]">{r.tested}</span>
-      <span
-        className={`max-lg:col-start-2 max-lg:col-end-4 max-lg:row-start-2 lg:truncate ${loud ? "text-[#e6e6e4]" : "text-[#858585]"}`}
-      >
-        {r.stopped && (
-          <Icon
-            name="alert"
-            className="mr-[0.4em] inline size-[1.1em] align-[-0.15em] text-warning"
-          />
-        )}
-        {text}
-        {more > 0 && <span className="text-[#858585]"> · {more} more</span>}
-      </span>
-      <span className={`text-right tabular-nums ${wide}`}>
-        {running ? "" : `${r.minutes} min`}
-      </span>
-      <span className={`text-right tabular-nums max-[1179px]:hidden ${small}`}>
-        {running ? "" : `${r.actions} actions`}
-      </span>
-      <span className={`max-lg:col-start-3 max-lg:row-start-1 ${age}`}>
-        {time}
-      </span>
-    </button>
-  );
-}
-
-/** A group of rows with its name and count. With `onToggle` it can be folded away. */
-export function Group({
-  title,
-  count,
-  open = true,
-  onToggle,
-  children,
-}: {
-  title: string;
-  count?: number;
-  open?: boolean;
-  onToggle?: () => void;
-  children: ReactNode;
-}) {
-  const name = (
-    <>
-      <span className="text-[#9a9a98]">{title}</span>
-      {count !== undefined && (
-        <span className="tabular-nums text-[#767676]">{count}</span>
-      )}
-    </>
-  );
-  return (
-    <section>
-      <h4 className="flex h-[2.25rem] items-center border-b border-white/[0.045] px-4 pt-1 font-ui font-normal max-lg:h-10">
-        {onToggle ? (
-          <button
-            type="button"
-            aria-expanded={open}
-            onClick={onToggle}
-            className="-ml-1 flex cursor-pointer items-center gap-2 rounded-[0.25rem] px-1 transition-opacity hover:opacity-80"
-          >
-            {name}
-            <Icon
-              name="open"
-              className={`size-[0.875rem] text-[#858585] transition-transform ${open ? "" : "-rotate-90"}`}
-            />
-          </button>
-        ) : (
-          <span className="flex items-center gap-2">{name}</span>
-        )}
-      </h4>
-      {open && children}
-    </section>
-  );
-}
 
 export function Button({
   children,

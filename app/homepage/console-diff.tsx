@@ -86,7 +86,7 @@ function FileDiff({
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="sticky top-[4.25rem] z-[1] -mx-4 flex w-[calc(100%+2rem)] cursor-pointer items-center gap-2 bg-card px-4 py-[0.5625rem] text-left transition-colors hover:text-white lg:top-0 lg:-mx-7 lg:w-[calc(100%+3.5rem)] lg:px-7"
+        className="sticky top-[4.25rem] z-[1] -mx-4 flex w-[calc(100%+2rem)] cursor-pointer items-center gap-2 bg-card px-4 py-[0.5625rem] text-left transition-colors hover:text-white lg:top-0 lg:-mx-6 lg:w-[calc(100%+3rem)] lg:px-6"
       >
         <Icon
           name="open"
@@ -107,8 +107,8 @@ function FileDiff({
         <DiffLines
           lines={lines}
           plain={plain}
-          className="-mx-4 pb-3 text-[1em] lg:-mx-7"
-          line="px-4 lg:px-7"
+          className="-mx-4 pb-3 text-[1em] lg:-mx-6"
+          line="px-4 lg:px-6"
         />
       )}
     </li>

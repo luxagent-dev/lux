@@ -33,6 +33,7 @@ import {
   typeOf,
 } from "./console-table.tsx";
 export { outcomeOf, typeOf } from "./console-table.tsx";
+export { FixPane, ReviewsView } from "./console-review.tsx";
 import { Icon, type IconName } from "./icons.tsx";
 
 /* The console's inner screens. Fetched the first time someone reaches for the console. */
