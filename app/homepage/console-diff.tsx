@@ -1,20 +1,12 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { diffs } from "./content/fixes.ts";
 import type { Fixed } from "./content/types.ts";
-import { Counts, DIFF_LOOK } from "./console-parts.tsx";
+import { Counts, DiffLine, type Row } from "./diff-line.tsx";
 import { Icon } from "./icons.tsx";
 
 /* The diffs of the draft fixes. They are heavy, so they arrive after the rest of the console. */
-
-type Row = {
-  was?: number;
-  now?: number;
-  sign: " " | "+" | "-";
-  text: string;
-  gap?: boolean;
-};
 
 /** Numbers the lines of a diff in the old file and in the new one. */
 function numbered(lines: string[]): Row[] {
@@ -45,27 +37,6 @@ function numbered(lines: string[]): Row[] {
   return rows;
 }
 
-const TOKENS =
-  /(\/\/.*$|\/\*\*?.*?\*\/)|("(?:[^"\\]|\\.)*"|`[^`]*`?|'[^']*')|\b(import|from|export|const|let|function|async|await|return|if|else|for|of|try|catch|new|type|as|throw|insert|into|values|returning|select|where|order|by|alter|table|add|column|set|not|null|update|create|unique|index|on|conflict|do|or|is)\b|\b(\d+(?:\.\d+)?)\b/g;
-
-/** Just enough weight to read the shape of the code. Color is left to what was added and removed. */
-function Code({ text }: { text: string }) {
-  const out: ReactNode[] = [];
-  let last = 0;
-  for (const m of text.matchAll(TOKENS)) {
-    if (m.index > last) out.push(text.slice(last, m.index));
-    const look = m[1] ? "opacity-60" : m[3] ? "font-medium text-white" : "";
-    out.push(
-      <span key={m.index} className={look}>
-        {m[0]}
-      </span>,
-    );
-    last = m.index + m[0].length;
-  }
-  out.push(text.slice(last));
-  return out;
-}
-
 /** The changed lines of one file, with their numbers. */
 export function DiffLines({
   lines,
@@ -82,27 +53,7 @@ export function DiffLines({
   return (
     <pre className={`font-mono leading-[1.6] ${className}`}>
       {numbered(lines).map((r, i) => (
-        <code
-          key={i}
-          className={`grid grid-cols-[2.4em_0.9em_minmax(0,1fr)] gap-x-[0.6em] lg:grid-cols-[2em_2em_0.9em_minmax(0,1fr)] ${line} ${DIFF_LOOK[r.sign]} ${r.gap ? "mt-3" : ""}`}
-        >
-          <span className="text-right text-[#a4a4a2] max-lg:hidden">
-            {r.was}
-          </span>
-          <span className="text-right text-[#a4a4a2]">
-            {r.now}
-            <span className="lg:hidden">{r.now ? "" : r.was}</span>
-          </span>
-          <span>
-            {r.sign === "-" ? "−" : r.sign}
-            <span className="sr-only">
-              {r.sign === "-" ? "removed" : r.sign === "+" ? "added" : ""}
-            </span>
-          </span>
-          <span className="whitespace-pre-wrap break-words">
-            {plain || r.sign === "-" ? r.text : <Code text={r.text} />}
-          </span>
-        </code>
+        <DiffLine key={i} row={r} line={line} plain={plain} />
       ))}
     </pre>
   );

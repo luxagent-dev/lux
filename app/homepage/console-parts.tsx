@@ -1,3 +1,5 @@
+import { Counts } from "./diff-line.tsx";
+export { Counts, DIFF_LOOK } from "./diff-line.tsx";
 import type { ComponentProps, ComponentType, ReactNode } from "react";
 import {
   CHECKING_FIX,
@@ -241,31 +243,6 @@ export const sum = (f: Fixed) =>
     (all, x) => ({ add: all.add + x.add, del: all.del + x.del }),
     { add: 0, del: 0 },
   );
-
-/** Lines added and removed. Quiet in a list, in color where the code itself is shown. */
-export function Counts({
-  add,
-  del,
-  quiet,
-}: {
-  add: number;
-  del: number;
-  quiet?: boolean;
-}) {
-  return (
-    <span className="whitespace-nowrap tabular-nums">
-      <span className={quiet ? "" : "text-success"}>+{add}</span>
-      {del > 0 && <span className={quiet ? "" : "text-danger"}> −{del}</span>}
-    </span>
-  );
-}
-
-/** One line of a diff: removed is red, added is green, and the sign says it too. */
-export const DIFF_LOOK = {
-  "-": "bg-danger/[0.1] text-[#e3b6b8]",
-  "+": "bg-success/[0.12] text-[#c9e6cf]",
-  " ": "text-[#8f8f8d]",
-};
 
 export function FixRow({ finding: f, go }: { finding: Fixed; go: Go }) {
   const files = f.fix.files.length;
