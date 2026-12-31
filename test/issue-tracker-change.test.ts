@@ -21,6 +21,7 @@ test(
     t.after(linear.restore);
     let space = "FW",
       outage = false,
+      searchOutage = false,
       found: { key: string; href: string } | undefined;
     const sent: unknown[] = [];
     const server = createServer(async (req, res) => {
@@ -45,6 +46,8 @@ test(
           key: req.url!.split("/").at(-1)!.split("?")[0],
           fields: { project: { key: issue[1] } },
         });
+      if (req.url === "/rest/api/3/search/jql" && searchOutage)
+        return reply({}, 503);
       if (req.url === "/rest/api/3/search/jql")
         return reply({
           isLast: true,
@@ -213,6 +216,9 @@ test(
     hideIssue();
     const nowhere = await both();
     hideIssue();
+    const inBoth = await both(),
+      bothIssue = linear.created.at(-1)!;
+    const inBothUnderJira = await both();
     const counts = () => [linear.created.length, sent.length];
     Object.assign(linear.otherTeam, { private: true });
     await t.test(
@@ -265,6 +271,92 @@ test(
         assert.equal(key.status, 200, JSON.stringify(key.data));
         assert.equal(key.data.key, "FW-43");
         assert.equal((await file(nowhere)).status, 409);
+        assert.deepEqual(counts(), before);
+        await choose("linear");
+      },
+    );
+    await t.test(
+      "one tracker's failure never links the other tracker's issue",
+      async () => {
+        const before = counts();
+        const source = async (findingId: string) =>
+          (await call(base + "-preview", "POST", { findingId })).data.issue
+            .sourceUrl;
+        const transport = globalThis.fetch;
+        const linearAnswers = (reply?: () => Response) => {
+          globalThis.fetch = async (input, init) => {
+            const { hostname } = new URL(
+              input instanceof Request ? input.url : input,
+            );
+            return reply && hostname === "api.linear.app"
+              ? reply()
+              : transport(input, init);
+          };
+        };
+        const unlinked = async (id: string) => {
+          const refused = await file(id);
+          assert(refused.status >= 400, JSON.stringify(refused.data));
+          const shown = await call(base + "-preview", "POST", {
+            findingId: id,
+          });
+          assert.equal(shown.data.link, null);
+          assert.equal(shown.data.pending, true);
+        };
+        const failures = [
+          () => new Response("{}", { status: 503 }),
+          () => new Response("{}", { status: 429 }),
+          () => new Response("{}", { status: 401 }),
+          () => Response.json({ errors: [{ message: "Not signed in" }] }),
+          () => {
+            throw new DOMException("Too slow", "TimeoutError");
+          },
+        ];
+        try {
+          // Jira has the issue and Linear, the project's tracker, fails.
+          found = { key: "FW-51", href: await source(inBoth) };
+          for (const reply of failures) {
+            linearAnswers(reply);
+            await unlinked(inBoth);
+          }
+          linearAnswers();
+          // Linear has it and Jira fails.
+          searchOutage = true;
+          await unlinked(inBoth);
+          searchOutage = false;
+          // Agents still can't pick one of two unconfirmed requests.
+          const { preview } = (
+            await call(base + "-preview", "POST", { findingId: inBoth })
+          ).data;
+          await assert.rejects(
+            runIssueAction(
+              new PostgresStore(owner, f.pool),
+              project,
+              { findingId: inBoth, preview },
+              async () => {},
+            ),
+            { status: 409 },
+          );
+          // Both answer, so the project's tracker wins.
+          const linked = await file(inBoth);
+          assert.equal(linked.status, 200, JSON.stringify(linked.data));
+          assert.equal(linked.data.id, bothIssue.id);
+
+          await choose("jira");
+          found = { key: "FW-52", href: await source(inBothUnderJira) };
+          searchOutage = true;
+          await unlinked(inBothUnderJira);
+          searchOutage = false;
+          linearAnswers(failures[0]);
+          await unlinked(inBothUnderJira);
+          linearAnswers();
+          const jira = await file(inBothUnderJira);
+          assert.equal(jira.status, 200, JSON.stringify(jira.data));
+          assert.equal(jira.data.key, "FW-52");
+        } finally {
+          globalThis.fetch = transport;
+          searchOutage = false;
+          found = undefined;
+        }
         assert.deepEqual(counts(), before);
         await choose("linear");
       },
@@ -323,7 +415,8 @@ test(
         assert.equal(shared.data.id, issueId);
 
         assert.equal((await file(hidden)).status, 409);
-        assert((await search(hidden)).includes(hiddenIssue.id));
+        // The search never opens the old team. A person can name the issue.
+        assert(!(await search(hidden)).includes(hiddenIssue.id));
         const linked = await file(hidden, actor, { issueId: hiddenIssue.id });
         assert.equal(linked.status, 200, JSON.stringify(linked.data));
         assert.equal(linked.data.id, hiddenIssue.id);

@@ -78,31 +78,30 @@ export async function installLinearFixture(
       data = { teams: { nodes: [team, otherTeam] } };
     else if (query.includes("issueSearch"))
       data = { issueSearch: { nodes: [existing] } };
-    else if (query.includes("issues("))
+    else if (query.includes("issues(")) {
+      const { id, team, title, description } = variables.filter;
       data = {
         issues: {
-          nodes: variables.filter?.description
-            ? created
-                .filter(
-                  (issue) =>
-                    issue.team.id === variables.filter.team.id.eq &&
-                    issue.description.includes(
-                      variables.filter.description.contains,
-                    ),
-                )
-                .slice(0, 1)
-            : [existing, privateIssue, ...created].filter(
-                (item) =>
-                  !variables.filter?.team ||
-                  variables.filter.team.id.in.includes(item.team.id),
-              ),
+          nodes: [existing, privateIssue, ...created].filter(
+            (issue) =>
+              (!id || issue.id === id.eq) &&
+              (!team || (team.id.in ?? [team.id.eq]).includes(issue.team.id)) &&
+              (!title ||
+                issue.title
+                  .toLowerCase()
+                  .includes(title.containsIgnoreCase.toLowerCase())) &&
+              (!description ||
+                ("description" in issue &&
+                  issue.description.includes(description.contains))),
+          ),
         },
       };
-    else if (query.includes("issue(id:"))
+    } else if (query.includes("issue(id:"))
       data = {
         issue:
-          created.find((issue) => issue.id === variables.id) ??
-          (variables.id === privateIssue.id ? privateIssue : existing),
+          [existing, privateIssue, ...created].find(
+            (issue) => issue.id === variables.id,
+          ) ?? null,
       };
     else throw new Error(`Unexpected mock query: ${query}`);
     return Response.json({ data });
