@@ -48718,7 +48718,7 @@
       "number": 2132,
       "head": "7c26ca501165abf1025f76905dddc90bf86d6327",
       "devSha": "7c26ca501165abf1025f76905dddc90bf86d6327",
-      "phase": "merged",
+      "phase": "releasing",
       "queuedAt": "2026-12-31T23:24:16.429Z",
       "requestedAt": "2026-12-31T23:24:03.000Z",
       "separateRelease": false,
@@ -48737,7 +48737,26 @@
       "mergedAt": "2026-12-31T23:29:33.796Z"
     }
   ],
-  "release": null,
+  "release": {
+    "requestedAt": "2026-12-31T23:24:03.000Z",
+    "requestTimeSource": "release-request",
+    "owner": "53055618504",
+    "sha": "c952940c4415cac382625f66498a8d6cfd658259",
+    "mainSha": "70c0d710be22653ce61ad0c5f0e7d2c54f441fe1",
+    "tree": "c3eabe3bd662d63a386d99b4a6b5546adbd4ec59",
+    "integrationRunId": 53055066192,
+    "liveAcceptance": false,
+    "devSha": "7c26ca501165abf1025f76905dddc90bf86d6327",
+    "acceptanceReservedMicros": 0,
+    "prs": [
+      2132
+    ],
+    "heads": [
+      "7c26ca501165abf1025f76905dddc90bf86d6327"
+    ],
+    "selectedAt": "2026-12-31T23:29:51.406Z",
+    "phase": "selected"
+  },
   "deployed": {
     "requestedAt": "2026-12-31T22:54:38.000Z",
     "requestTimeSource": "release-request",
