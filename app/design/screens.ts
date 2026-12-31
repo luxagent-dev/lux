@@ -81,7 +81,7 @@ export const screens: readonly Screen[] = [
     group: "Details",
     route: "run/{run}",
     states: ["populated"],
-    ready: ".run-outcome-heading",
+    ready: ".run-metadata",
   },
   {
     id: "finding",

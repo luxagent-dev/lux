@@ -313,7 +313,6 @@ import {
   Pending,
   Placeholder,
   PlaceholderButton,
-  PlaceholderChip,
   PlaceholderRows,
   SlowNotice,
   handOver,
@@ -4391,60 +4390,18 @@ function SearchPlaceholder() {
   );
 }
 
-const FINDING_FIELDS = [
-  ["Expected behavior", "58%"],
-  ["Observed behavior", "52%"],
-  ["Steps to reproduce", "74%"],
-] as const;
-
-function FindingFieldsPlaceholder() {
-  return (
-    <div className="placeholder-fields">
-      {FINDING_FIELDS.map(([label, width]) => (
-        <div key={label}>
-          <h3>{label}</h3>
-          <Placeholder width={width} />
-        </div>
-      ))}
-    </div>
-  );
-}
-
 function RunPlaceholder() {
   return (
     <Pending label="Loading run" className="run-placeholder">
-      <div className="detail-head">
-        <div>
-          <div className="run-outcome-heading">
-            <Placeholder width={150} size="heading" />
-            <PlaceholderChip />
-          </div>
-          <Placeholder width={140} />
-        </div>
-        <div className="actions">
-          <PlaceholderButton width={72} />
-          <PlaceholderButton width={70} />
-          <PlaceholderButton width={32} />
-        </div>
-      </div>
+      <Placeholder width="48%" />
       <div className="placeholder-tabs">
         <span>Findings</span>
         <span>Activity</span>
         <span>Details</span>
       </div>
-      <div className="placeholder-split">
-        <div className="placeholder-card">
-          <Placeholder width="82%" />
-          <Placeholder width="54%" />
-        </div>
-        <div>
-          <Placeholder width="40%" size="heading" />
-          <div className="placeholder-chips">
-            <PlaceholderChip width={46} />
-            <PlaceholderChip width={40} />
-          </div>
-          <FindingFieldsPlaceholder />
-        </div>
+      <div className="tab-panel">
+        <Placeholder width="40%" size="heading" />
+        <Placeholder width="64%" />
       </div>
     </Pending>
   );

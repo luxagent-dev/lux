@@ -155,15 +155,6 @@ export function Waiting({
   );
 }
 
-/** A status chip whose value is not known yet. */
-export function PlaceholderChip({ width = 52 }: { width?: Width }) {
-  return (
-    <span className="placeholder-chip" aria-hidden="true">
-      <span style={{ width }} />
-    </span>
-  );
-}
-
 /** Rows for a list whose length is unknown. Later rows fade out. */
 export function PlaceholderRows({
   label,
