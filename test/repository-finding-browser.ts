@@ -412,7 +412,10 @@ try {
       await page.evaluate((hash) => {
         location.hash = hash;
       }, `#agent/${ids.branched}`);
-      const copy = page.getByRole("button", { name: "Copy agent", exact: true });
+      const copy = page.getByRole("button", {
+        name: "Copy agent",
+        exact: true,
+      });
       await copy.waitFor();
       assert.equal(new URL(page.url()).hash, `#agent/${ids.branched}`);
       assert(await copy.isEnabled());
