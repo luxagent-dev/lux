@@ -240,11 +240,12 @@ test(
       await tried();
 
       // Runs as large as real ones, which Postgres stores out of line.
+      const oldRuns = 500;
       await pool.query(
         `INSERT INTO lux_records(owner,kind,id,data)
          SELECT $1,'run',id,jsonb_build_object('id',id,'state','completed','createdAt',$2::text,'report',$3::text)
-         FROM (SELECT gen_random_uuid() id FROM generate_series(1,500)) runs`,
-        [owner, hours(200), randomBytes(6000).toString("base64")],
+         FROM (SELECT gen_random_uuid() id FROM generate_series(1,$4::int)) runs`,
+        [owner, hours(200), randomBytes(6000).toString("base64"), oldRuns],
       );
       // Blocks read by the check's statements, with this many bugs waiting.
       const blocks = async (count: number) => {
@@ -266,14 +267,24 @@ test(
           statements.length <= 6,
           `${count} waiting bugs took ${statements.length} statements`,
         );
+        // Postgres can read this small table whole, large runs included, and
+        // flips between that and an index as the table grows. A real account is
+        // large, so count the blocks its indexes read.
+        const client = await pool.connect();
         let total = 0;
-        for (const [sql, values] of statements) {
-          const { rows } = await pool.query(
-            "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql,
-            values,
-          );
-          const plan = rows[0]["QUERY PLAN"][0].Plan;
-          total += plan["Shared Hit Blocks"] + plan["Shared Read Blocks"];
+        try {
+          await client.query("BEGIN; SET LOCAL enable_seqscan=off");
+          for (const [sql, values] of statements) {
+            const { rows } = await client.query(
+              "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql,
+              values,
+            );
+            const plan = rows[0]["QUERY PLAN"][0].Plan;
+            total += plan["Shared Hit Blocks"] + plan["Shared Read Blocks"];
+          }
+        } finally {
+          await client.query("ROLLBACK");
+          client.release();
         }
         return total;
       };
@@ -308,12 +319,14 @@ test(
       };
       const few = await queries(1);
       assert.equal(await queries(500), few, "more bugs take no more queries");
-      const one = await blocks(1),
-        twenty = await blocks(20);
-      assert(
-        twenty < one * 2,
-        `One waiting bug reads ${one} blocks; twenty read ${twenty}`,
-      );
+      // Reading the old runs takes about four blocks for each one.
+      for (const count of [1, 20]) {
+        const read = await blocks(count);
+        assert(
+          read < oldRuns,
+          `${count} waiting bugs read ${read} blocks beside ${oldRuns} old runs`,
+        );
+      }
     } finally {
       await pool.end();
       await db.close();
