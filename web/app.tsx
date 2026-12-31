@@ -30,6 +30,7 @@ import {
   dashboardHash,
   hasPageHash,
   replaceAddress,
+  runEntry,
 } from "./address.ts";
 import { findingHref } from "./finding-address.ts";
 import { readFindingTeam } from "./finding-team.ts";
@@ -8076,7 +8077,7 @@ function RunView(
   const canEdit = allowed(state, "write");
   const [showContinue, setShowContinue] = useState(false);
   const [selectedFindingId, setSelectedFindingId] = useState(
-    () => history.state?.runFinding ?? props.returnFindingId ?? "",
+    () => runEntry().runFinding ?? props.returnFindingId ?? "",
   );
   useEffect(() => {
     const restore = () => {
@@ -8084,7 +8085,7 @@ function RunView(
       // in place until workspace navigation has saved the return position.
       const next = routeFromLocation(window.location);
       if (next.name === "run" && next.id === run.id)
-        setSelectedFindingId(history.state?.runFinding ?? "");
+        setSelectedFindingId(runEntry().runFinding ?? "");
     };
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);

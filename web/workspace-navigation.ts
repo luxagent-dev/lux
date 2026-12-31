@@ -48,7 +48,8 @@ export function useWorkspaceNavigation(
         origins.current.delete(origins.current.keys().next().value!);
     }
     const selected = document.querySelector<HTMLAnchorElement>(
-      ".run-finding-option[aria-current=true]",
+      // On a phone the first finding is current before anyone opens it.
+      ".run-findings-workspace[data-open] .run-finding-option[aria-current=true]",
     );
     const active =
       document.activeElement?.closest<HTMLElement>("[data-finding-id]");
