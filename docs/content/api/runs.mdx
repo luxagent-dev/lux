@@ -138,6 +138,7 @@ With `202`, the run has to wait, for example because your other runs use every s
   id="POST /agents/{id}/preflight"
   explain={{
     id: "The agent to check.",
+    fixPreference: "`manual` skips automatic drafts for this run. `critical` limits them to critical bugs. Project and agent restrictions still apply.",
     paymentMethod: "The way you plan to pay, as in the start request.",
     providerKeyId: "The saved AI key you plan to use.",
     providerKeyRevision: "The revision of that key you expect.",
