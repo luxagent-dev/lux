@@ -525,6 +525,22 @@ async function dispatchLocked(
   });
 }
 
+// A provider or GitHub can be slow for one customer, so the others don't wait
+// for it. The schedule batch limits how many database connections this holds.
+function eachOwner(
+  owners: string[],
+  deadline: number,
+  work: (owner: string) => Promise<void>,
+) {
+  return runScheduleBatch(
+    owners.map((owner) => ({ owner, id: owner })),
+    deadline,
+    async ({ owner }) => {
+      if (Date.now() <= deadline) await work(owner);
+    },
+  );
+}
+
 async function dispatchCurrent(
   host?: WorkerHost,
   injectedAPI?: AgentsAPI,
@@ -605,14 +621,13 @@ async function dispatchCurrent(
         return [];
       },
     );
-    for (const owner of owners) {
-      if (Date.now() - started > 10000) break;
+    await eachOwner(owners, started + 10000, async (owner) => {
       try {
         await enqueueAutomaticVerification(new PostgresStore(owner));
       } catch (error) {
         log.error("Automatic verification admission needs review.", error);
       }
-    }
+    });
   }
   if (startWork) {
     const tick = Math.floor(started / 60000);
@@ -620,8 +635,7 @@ async function dispatchCurrent(
       log.error("Automatic repair owners need another attempt.", error);
       return [];
     });
-    for (const owner of owners) {
-      if (Date.now() - started > 10000) break;
+    await eachOwner(owners, started + 10000, async (owner) => {
       try {
         const repairStore = new PostgresStore(owner);
         await settleStuckRepair(repairStore, started + 10000).catch((error) =>
@@ -632,7 +646,7 @@ async function dispatchCurrent(
       } catch (error) {
         log.error("Automatic fix admission needs review.", error);
       }
-    }
+    });
   }
   if (startWork)
     await settleFixRequests(20, reportFixCheckToLinear).catch((error) =>
