@@ -16029,7 +16029,7 @@ fieldset.fix-settings {
   }
   .admin-heading h1,
   .admin-shell .overview-status h1 {
-    font-size: var(--text-answer);
+    font-size: var(--text-page);
   }
   .admin-heading .arc-button {
     padding-inline: var(--space-2);
