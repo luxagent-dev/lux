@@ -1,0 +1,19 @@
+Connections
+Bug alerts
+Slack
+Discord
+Webhook
+Issue trackers
+Linear
+Jira
+Deployment runs
+GitHub
+Slack
+New bugs post to qa-alerts in Acme.
+Last delivery: delivered.
+Mention Lux in this channel to run a saved agent.
+Notification choice
+Post in channel
+Choose another channel
+Send test message
+Stop Lux alerts
