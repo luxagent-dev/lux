@@ -96,7 +96,7 @@ export function InvestigationDialog({
   state: State;
   request: RequestFn;
   refresh: () => Promise<void>;
-  start: (agent: Agent) => void;
+  start: (agent: Agent, review?: boolean) => void;
   close: () => void;
   /** Opens the app test form, for a workspace that has a running app. */
   testApp?: () => void;
@@ -287,13 +287,15 @@ export function InvestigationDialog({
     return { input, repository, model, defaultBranch: chosen!.defaultBranch };
   }
 
-  function open(agent: Agent) {
+  function open(agent: Agent, recovered = false) {
     close();
     window.location.hash = `agent/${agent.id}`;
+    // Opening a recovered investigation can show the start step, but must
+    // never start a paid run automatically, even if the account is ready.
+    if (!agent.cronExpression) start(agent, recovered);
   }
 
   async function check(pending: Pending) {
-    setSaving(true);
     try {
       const { agent } = await request<{ agent: Agent | null }>(
         "/api/setup",
@@ -305,6 +307,7 @@ export function InvestigationDialog({
       if (agent === null) {
         setRetry(pending);
         setRecovery(undefined);
+        return pending;
       } else if (agent?.id) {
         await draft!.clear(pending);
         setRetry(undefined);
@@ -318,6 +321,13 @@ export function InvestigationDialog({
         setError((cause as Error).message);
         void refresh();
       } else setRecovery({ pending });
+    }
+  }
+
+  async function tryAgain(pending: Pending) {
+    setSaving(true);
+    try {
+      await check(pending);
     } finally {
       setSaving(false);
     }
@@ -332,6 +342,7 @@ export function InvestigationDialog({
     setError("");
     const current = values();
     let sent: Pending | undefined;
+    let original = retry;
     try {
       if (adding) {
         await request("/api/repositories/private", "POST", adding);
@@ -339,8 +350,14 @@ export function InvestigationDialog({
         await refresh();
       }
       if (draft) {
-        const claim = await draft.claim(current, retry);
-        if (claim.check) return await check(claim.pending);
+        let claim = await draft.claim(current, original);
+        while (claim.check) {
+          original = await check(claim.pending);
+          if (!original || needsKey) return;
+          // Only an explicit form submission may continue after a miss.
+          // Another tab could have claimed a different save during the check.
+          claim = await draft.claim(current, original);
+        }
         sent = claim.pending;
       }
       if (!sent) key.current ||= crypto.randomUUID();
@@ -358,7 +375,6 @@ export function InvestigationDialog({
       sent = undefined;
       await refresh();
       open(agent);
-      if (!scheduled) start(agent);
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "";
       if (sent) {
@@ -374,11 +390,13 @@ export function InvestigationDialog({
           return;
         }
         if (
-          retry &&
+          original &&
           status === 409 &&
           /Idempotency-Key was already used/.test(message)
-        )
-          return await check(retry);
+        ) {
+          await check(original);
+          return;
+        }
         await draft!.clear(sent);
         setRetry(undefined);
         setUnanswered(false);
@@ -422,7 +440,7 @@ export function InvestigationDialog({
                 <Action
                   variant="primary"
                   ref={primary}
-                  onClick={() => open(recovery.agent!)}
+                  onClick={() => open(recovery.agent!, true)}
                 >
                   Open investigation
                 </Action>
@@ -432,7 +450,7 @@ export function InvestigationDialog({
                 ref={primary}
                 variant="primary"
                 loading={saving}
-                onClick={() => void check(recovery.pending)}
+                onClick={() => void tryAgain(recovery.pending)}
               >
                 {saving ? "Checking…" : "Try again"}
               </Action>

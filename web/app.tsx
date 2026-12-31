@@ -1648,7 +1648,8 @@ export function Dashboard({
     setEditor(next);
   };
   // An agent that was just saved is not in this render's workspace yet.
-  const startSaved = (agent: Agent) => start(agent.id, false, agent);
+  const startSaved = (agent: Agent, review = false) =>
+    start(agent.id, review, agent);
   const start = (agentId: string, review = false, saved?: Agent) => {
     const agent = saved ?? state?.agents.find((a) => a.id === agentId);
     const provider = modelProvider(agent?.model);

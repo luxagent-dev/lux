@@ -419,11 +419,61 @@ export async function recoverInvestigation(
     await again().waitFor();
     await page.keyboard.press("Escape");
     await form.waitFor({ state: "detached" });
+    // A deliberate submit on a restored form saves on the first press, even
+    // if the original request never arrived. The lookup alone cannot create.
+    await page.reload();
+    form = await open();
+    loss = "";
+    await save().click();
+    await form.waitFor({ state: "detached" });
+    assert.equal(new Set(keys.slice(-3)).size, 1);
+    await stored(6);
+    assert.deepEqual(await drafts(), []);
+
+    // Opening an unscheduled save resumes the normal confirmation step.
+    // Even a ready account must not start a paid run just by opening it.
+    await page.route("**/api/state*", async (route) => {
+      const state = await f.call(user, "/state", "GET", undefined, workspace);
+      return route.fulfill({
+        json: {
+          ...state.data,
+          providerKeys: { openai: { configured: true, validated: true } },
+        },
+      });
+    });
+    await page.reload();
+    let runs = 0;
+    await page.route("**/api/agents/*/preflight", (route) =>
+      route.fulfill({ json: { ready: true, checks: [] } }),
+    );
+    await page.route("**/api/agents/*/runs", (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      runs++;
+      return route.abort();
+    });
+    loss = "gateway";
+    form = await open();
+    await save().click();
+    await again().click();
+    await openSaved().click();
+    await page.locator("#confirm-start:enabled").waitFor();
+    await page.keyboard.press("Escape");
+    await page.locator("#preflight-dialog").waitFor({ state: "detached" });
+    assert.equal(runs, 0);
+    await stored(7, 6);
+
+    loss = "before";
+    form = await open();
+    await schedule(form);
+    await save().click();
+    await again().waitFor();
+    await page.keyboard.press("Escape");
+    await form.waitFor({ state: "detached" });
     await page.clock.setFixedTime(new Date(Date.now() + 30 * 86400000));
     form = await open();
     assert.equal(await form.locator("#f-scheduleTime").count(), 0);
     assert.deepEqual(await drafts(), []);
-    await stored(5);
+    await stored(7, 6);
     assert.deepEqual(errors, []);
   } finally {
     release();
