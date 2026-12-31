@@ -46380,11 +46380,19 @@
       "number": 2056,
       "head": "ca2505eb4681a828bdf11591b6b594ba57650e17",
       "devSha": "ca2505eb4681a828bdf11591b6b594ba57650e17",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-31T15:48:30.225Z",
       "requestedAt": "2026-12-31T15:48:16.000Z",
       "separateRelease": false,
-      "checkId": 164082437742
+      "checkId": 164082437742,
+      "base": "807b04655b72e1cf8356a15f952c03b8c16e3061",
+      "candidate": {
+        "sha": "bc593ce1a5a9aa860779286fc514e661431d50de",
+        "tree": "e2131baadec81ea5db1df4a6e26609db41597890",
+        "base": "807b04655b72e1cf8356a15f952c03b8c16e3061",
+        "head": "ca2505eb4681a828bdf11591b6b594ba57650e17",
+        "branch": "lux-queue/candidate/2056-ca2505eb4681-807b04655b72"
+      }
     }
   ],
   "release": null,
