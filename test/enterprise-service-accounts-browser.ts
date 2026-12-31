@@ -227,6 +227,14 @@ try {
     const roleSelect = page.getByRole("combobox", {
       name: `Role for ${maya.email}`,
     });
+    const edits: string[] = [];
+    page.on("request", (request) => {
+      if (
+        request.url().includes("/workspace/members/") &&
+        ["PATCH", "DELETE"].includes(request.method())
+      )
+        edits.push(request.method());
+    });
     for (const opener of [actions, roleSelect]) {
       for (const dismiss of ["Escape", "Cancel", "Close"]) {
         await opener.press("Enter");
@@ -281,24 +289,41 @@ try {
       if (hasConnector)
         await staying.getByText("Office network", { exact: true }).waitFor();
     };
-    await unavailable("service-accounts");
-    await remove(maya.email);
-    await warning.waitFor();
-    await staying.getByText("Office network").waitFor();
-    assert.equal(await stopping.count(), 0);
-    await cancel();
-
-    await unavailable("connectors");
-    await remove(maya.email);
-    await warning.waitFor();
-    await checkGroups("Release pipeline", false);
-    await shot("failed");
-    await cancel();
-    await remove(maya.email);
-    await checkGroups("Release pipeline", true);
-    assert.equal(await warning.count(), 0);
-    await shot("remove");
-    await cancel();
+    for (const opener of [roleSelect, actions]) {
+      const removing = opener === actions;
+      const name = removing ? "remove" : "role";
+      for (const failed of ["both", "service-accounts", "connectors", "none"]) {
+        if (failed === "both" || failed === "service-accounts")
+          await unavailable("service-accounts");
+        if (failed === "both" || failed === "connectors")
+          await unavailable("connectors");
+        if (removing) await remove(maya.email);
+        else {
+          await roleSelect.click();
+          await page.getByRole("option", { name: "Operator" }).click();
+          await dialog.or(roleSelect.filter({ hasText: "Operator" })).waitFor();
+          assert.equal(await dialog.isVisible(), true);
+        }
+        if (failed !== "none") await warning.waitFor();
+        if (failed === "both") {
+          assert.equal(await dialog.getByRole("list").count(), 0);
+          await shot(name + "-failed");
+        } else if (failed === "service-accounts") {
+          await staying.getByText("Office network").waitFor();
+          assert.equal(await stopping.count(), 0);
+          await shot(name + "-connector");
+        } else {
+          await checkGroups("Release pipeline", failed === "none");
+          if (failed === "none") assert.equal(await warning.count(), 0);
+          if (removing) await shot(failed === "none" ? "remove" : "failed");
+          else if (failed === "connectors") await shot("role-failed-partial");
+        }
+        await cancel();
+        await opener.and(page.locator(":focus")).waitFor({ timeout: 2000 });
+        assert.match((await roleSelect.textContent())!, /Administrator/);
+        assert.deepEqual(edits, []);
+      }
+    }
 
     let release!: () => void;
     const delayed = new Promise<void>((resolve) => {
@@ -364,6 +389,7 @@ try {
     const denied = page.waitForResponse(memberPath);
     await submit.click();
     assert.equal((await denied).status(), 409);
+    assert.deepEqual(edits, ["DELETE"]);
     await transfer(maya.person, user);
     await page.goto(page.url().split("#")[0]!);
     await app.openSettings(page, width, "Members");
@@ -374,6 +400,7 @@ try {
     await submit.click();
     assert.equal((await removed).status(), 200);
     await page.getByText(maya.email).waitFor({ state: "detached" });
+    assert.deepEqual(edits, ["DELETE", "DELETE"]);
     const heartbeat = await connectorAPI(
       new Request("http://localhost/api/connector", {
         method: "POST",
@@ -406,13 +433,12 @@ try {
       await role.click();
       await page.getByRole("option", { name: "Operator" }).click();
       await checkGroups("Build pipeline", false);
-      assert.equal(await warning.count(), 0);
     };
     await choose();
+    assert.equal(await warning.count(), 0);
     await shot("role");
     await cancel();
     assert.match((await role.textContent())!, /Administrator/);
-    await unavailable("connectors");
     await choose();
     await dialog.getByRole("button", { name: "Change role" }).click();
     await dialog.waitFor({ state: "detached" });
@@ -424,6 +450,7 @@ try {
       `Role for ${lucas.email}`,
     );
 
+    assert.deepEqual(edits, ["DELETE", "DELETE", "PATCH"]);
     await page.goto(page.url().split("#")[0]!);
     await app.openSettings(page, width, "Private connectors");
     await page.getByText(`Token created by ${maya.email}`).waitFor();
@@ -476,7 +503,8 @@ try {
     const connectorRole = page.getByRole("combobox", {
       name: `Role for ${evan.email}`,
     });
-    const change = async (name: string) => {
+    const change = async (name: string, confirm = false) => {
+      const before = edits.length;
       await connectorRole.click();
       const response = page.waitForResponse(
         (r) =>
@@ -485,17 +513,23 @@ try {
       );
       await page.getByRole("option", { name }).click();
       await connectorRole.filter({ hasText: name }).or(dialog).waitFor();
+      if (confirm) {
+        await warning.waitFor();
+        assert.equal(edits.length, before);
+        await dialog.getByRole("button", { name: "Change role" }).click();
+        await connectorRole.filter({ hasText: name }).waitFor();
+      }
       assert.equal(await dialog.isVisible(), false);
       assert.equal((await response).status(), 200);
+      assert.deepEqual(edits.slice(before), ["PATCH"]);
     };
     for (const failed of ["service-accounts", "connectors", "both"] as const) {
       if (failed !== "connectors") await unavailable("service-accounts");
       if (failed !== "service-accounts") await unavailable("connectors");
-      await change("Operator");
+      await change("Operator", true);
       await change("Administrator");
     }
     await change("Operator");
-    await context.close();
     const member = await app.page(nina.person, company, width, theme);
     await app.openSettings(member.page, width, "Members");
     await member.page.getByText(lucas.email).waitFor();
@@ -504,6 +538,26 @@ try {
       0,
     );
     await member.context.close();
+
+    for (const [person, failed] of [
+      [evan, "none"],
+      [lucas, "connectors"],
+      [nina, "both"],
+    ] as const) {
+      const before = edits.length;
+      if (failed === "both") await unavailable("service-accounts");
+      if (failed !== "none") await unavailable("connectors");
+      await remove(person.email);
+      if (failed !== "none") await warning.waitFor();
+      else await staying.getByText("Lab network").waitFor();
+      assert.equal(edits.length, before);
+      await submit.click();
+      await page
+        .getByText(person.email, { exact: true })
+        .waitFor({ state: "detached" });
+      assert.deepEqual(edits.slice(before), ["DELETE"]);
+    }
+    await context.close();
   }
 } finally {
   await app.close();
