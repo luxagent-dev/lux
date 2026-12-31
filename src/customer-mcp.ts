@@ -12,7 +12,12 @@ import {
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import * as z from "zod";
-import { customerGuide, DOCS_INDEX } from "./customer-guide.ts";
+import { privateRepositoriesAvailable } from "./github-deployments.ts";
+import {
+  customerGuide,
+  DOCS_INDEX,
+  privateRepositoryOperation,
+} from "./customer-guide.ts";
 import { customerRequest } from "./customer-requests.ts";
 import { hostedAPI, failure, jsonBody } from "./hosted-api.ts";
 import {
@@ -478,6 +483,7 @@ export async function customerMCP(
     },
   );
   server.setRequestHandler(ListToolsRequestSchema, async () => {
+    const privateRepositories = privateRepositoriesAvailable();
     const acknowledgesCleanup = await canAcknowledgeDeletedAccountCleanup(
       new PostgresStore(access.owner),
       access,
@@ -486,6 +492,7 @@ export async function customerMCP(
       tools: mcpOperations
         .filter(
           (entry) =>
+            (privateRepositories || !privateRepositoryOperation(entry.path)) &&
             access.scopes.includes(
               access.serviceAccountId
                 ? workspacePermission(entry.method, entry.path, access.role)

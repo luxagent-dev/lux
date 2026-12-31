@@ -7,7 +7,7 @@ export const metadata = {
   metadataBase: new URL(siteOrigin),
   title: "Lux",
   description:
-    "Scoped software test agents that find and confirm bugs in web apps, HTTP APIs, MCP tools, and CLIs.",
+    "Lux is an autonomous agent that finds and fixes bugs in your codebase.",
   icons: {
     icon: { url: "/brand/lux-icon.png", type: "image/png", sizes: "96x96" },
     apple: { url: "/brand/lux-avatar.png", sizes: "512x512" },

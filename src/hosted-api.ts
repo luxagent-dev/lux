@@ -267,6 +267,7 @@ import { billingStatus, createCheckout } from "./billing.ts";
 import {
   changeDeploymentRule,
   deploymentSettings,
+  privateRepositoriesAvailable,
   disconnectInstallation,
   installationRepositories,
   saveDeploymentRule,
@@ -320,7 +321,7 @@ import {
 } from "./customer-access.ts";
 import type { CustomerAccess } from "./customer-access.ts";
 import { customerLifecycle, hostedProject } from "./customer-lifecycle.ts";
-import { customerGuide } from "./customer-guide.ts";
+import { publishedGuide } from "./customer-guide.ts";
 import {
   OpenAIKeyError,
   openaiKeyStatus,
@@ -2115,7 +2116,8 @@ async function handleHostedAPI(
       201,
     );
   }
-  if (path === "/api" && method === "GET") return send(customerGuide);
+  if (path === "/api" && method === "GET")
+    return send(publishedGuide(privateRepositoriesAvailable()));
   if (path === "/api/summary" && method === "GET")
     return send(await workspaceSummary(store, operationQuery(request)));
   if (path === "/api/history/search" && method === "POST") {
