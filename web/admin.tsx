@@ -45,15 +45,15 @@ export default function Admin({
   const form = useRef<HTMLFormElement>(null);
   const text = useRef<HTMLInputElement>(null);
   useEffect(() => () => pending.current?.abort(), []);
-  // The overview links a problem here as ?text=...&minutes=...; search it.
+  // Search once when the page opens. The overview links a problem here as
+  // ?text=...&minutes=...; use them when they are present.
   const [linked, setLinked] = useState<string | null>(null);
   useEffect(() => {
     const params = new URLSearchParams(location.search);
-    const value = params.get("text");
     const minutes = params.get("minutes");
     if (minutes && ["15", "60", "360", "1440"].includes(minutes))
       setRange(minutes);
-    if (value) setLinked(value.slice(0, 200));
+    setLinked((params.get("text") || "").slice(0, 200));
   }, []);
   useEffect(() => {
     if (linked === null || !text.current) return;

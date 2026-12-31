@@ -505,6 +505,35 @@ try {
     .waitFor();
   passed("problem opens logs", page.url().replace(origin, ""));
 
+  // The logs page shows the latest logs when it opens, with one search. Each
+  // search counts against a daily limit that all admins share.
+  const searches: Record<string, unknown>[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/operator/logs/search"))
+      searches.push(request.postDataJSON());
+  });
+  await page.goto(`${origin}/admin/logs`);
+  await page
+    .locator(".admin-event")
+    .filter({ hasText: "Log event (fixture 1)" })
+    .waitFor({ timeout: 15000 });
+  for (const [name, width, height, colorScheme] of [
+    ["logs-phone-dark", 390, 844, "dark"],
+    ["logs-phone-light", 390, 844, "light"],
+    ["logs-desktop-light", 1440, 1000, "light"],
+    ["logs-desktop-dark", 1440, 1000, "dark"],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ colorScheme });
+    await page.waitForTimeout(800);
+    await shot(page, name);
+  }
+  assert.equal(searches.length, 1, JSON.stringify(searches));
+  const { start: from, end: to, ...rest } = searches[0]!;
+  assert.deepEqual(rest, { limit: 100 });
+  assert.equal(Date.parse(String(to)) - Date.parse(String(from)), 15 * 60000);
+  passed("logs load on open", "one search for the last 15 minutes");
+
   // A failure shows up live, without reloading.
   await page.goto(`${origin}/admin?window=15m`);
   await headline(page).filter({ hasText: HEALTHY }).waitFor();
