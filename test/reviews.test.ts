@@ -456,6 +456,7 @@ test("file pages flag GitHub limits, missing patches and partial discussion", as
   };
   const first = await readChanges(api, "/repos/owner/repo", pr, 1);
   assert(first.hasMore && first.thread?.incomplete);
+  assert.equal(first.commits, undefined);
   assert.equal(first.files[0]?.patch, undefined);
   const last = await readChanges(api, "/repos/owner/repo", pr, 150);
   assert(last.limited && !last.hasMore);

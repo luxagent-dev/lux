@@ -65,6 +65,29 @@ async function discussion(api: GithubRequest, root: string, number: number) {
   return { comments, incomplete };
 }
 
+const commits = z
+  .array(
+    z.object({
+      sha: z.string().regex(/^[a-f0-9]{40}$/),
+      author: gh.user.nullable(),
+      commit: z.object({
+        message: z.string(),
+        author: z.object({ name: z.string(), date: z.string() }).nullable(),
+      }),
+    }),
+  )
+  .max(100);
+
+async function readCommits(api: GithubRequest, pull: string) {
+  const result = commits.parse(await api(pull + "/commits?per_page=100"));
+  return result.map(({ sha, author, commit }) => ({
+    sha,
+    title: commit.message.split("\n", 1)[0]!.slice(0, 500),
+    author: author?.login ?? commit.author?.name,
+    at: commit.author?.date,
+  }));
+}
+
 type Pull = z.infer<typeof gh.pull>;
 export async function readChanges(
   api: GithubRequest,
@@ -74,11 +97,12 @@ export async function readChanges(
 ) {
   const pull = `${root}/pulls/${pr.number}`;
   const size = 20;
-  const [files, thread] = await Promise.all([
+  const [files, thread, history] = await Promise.all([
     api(`${pull}/files?per_page=${size}&page=${page}`).then((value) =>
       z.array(file).max(size).parse(value),
     ),
     page === 1 ? discussion(api, root, pr.number) : undefined,
+    page === 1 ? readCommits(api, pull).catch(() => undefined) : undefined,
   ]);
   // The files endpoint follows the live pull, not a commit. Discard a page
   // that could have come from a different head or target during the read.
@@ -104,6 +128,7 @@ export async function readChanges(
     hasMore: more && !limited,
     limited,
     thread,
+    commits: history,
     files: files.map(({ patch, ...info }) => ({
       ...info,
       patch:

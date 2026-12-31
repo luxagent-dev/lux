@@ -99,6 +99,10 @@ export type Review = {
   canApprove?: boolean;
   mergeReady?: boolean;
   checksPassed?: boolean;
+  checks?: { total: number; items: { name: string; state: string }[] };
+  description?: string;
+  commits?: number;
+  reviewers?: string[];
   conflicts?: boolean;
   branch?: string;
   files?: number;
@@ -151,7 +155,7 @@ export async function reviewGithub(
   const api = githubClient(token);
   return { api, token };
 }
-async function passingChecks(
+async function readChecks(
   api: GithubRequest,
   root: string,
   input: { sha: string },
@@ -164,7 +168,7 @@ async function passingChecks(
       gh.status.parse(value),
     ),
   ]);
-  return (
+  const passed =
     checks.total_count === checks.check_runs.length &&
     checks.total_count <= 100 &&
     status.total_count <= 100 &&
@@ -177,8 +181,38 @@ async function passingChecks(
         c.status === "completed" &&
         ["success", "neutral", "skipped"].includes(c.conclusion ?? ""),
     ) &&
-    (!status.total_count || status.state === "success")
-  );
+    (!status.total_count || status.state === "success");
+  return {
+    passed,
+    total: checks.total_count + status.total_count,
+    items: [
+      ...checks.check_runs.flatMap((run) =>
+        run.name
+          ? [
+              {
+                name: run.name,
+                state:
+                  run.status === "completed"
+                    ? (run.conclusion ?? "unknown")
+                    : run.status,
+              },
+            ]
+          : [],
+      ),
+      ...(status.statuses ?? []).map(({ context, state }) => ({
+        name: context,
+        state,
+      })),
+    ],
+  };
+}
+
+async function passingChecks(
+  api: GithubRequest,
+  root: string,
+  input: { sha: string },
+) {
+  return (await readChecks(api, root, input)).passed;
 }
 
 function mergeAllowed(pr: z.infer<typeof gh.pull>) {
@@ -291,8 +325,8 @@ export async function listReviews(
     Object.assign(requested, pr);
     const canWrite =
       !!repo.permissions?.push && !repo.archived && !repo.disabled;
-    const [checksPassed, login, changes] = await Promise.all([
-      passingChecks(api, root, pr.head).catch(() => undefined),
+    const [checks, login, changes] = await Promise.all([
+      readChecks(api, root, pr.head).catch(() => undefined),
       canWrite && !pr.draft
         ? api("/user")
             .then((value) => gh.user.parse(value).login)
@@ -302,6 +336,7 @@ export async function listReviews(
         ? readChanges(api, root, pr, input.changes.page)
         : undefined,
     ]);
+    const checksPassed = checks?.passed;
     let mergeBlocker: string | undefined;
     if (!canWrite) mergeBlocker = "GitHub write access is required.";
     else if (!reviewEvidence(pr.body ?? undefined, pr.head.sha))
@@ -325,6 +360,17 @@ export async function listReviews(
       mergeBlocker,
       mergeReady: !pr.draft && !mergeBlocker,
       checksPassed,
+      checks: checks && { total: checks.total, items: checks.items },
+      // Lux appends the visual comparison and private manifest after the PR prose.
+      description: pr.body
+        ?.replace(/<!--[\s\S]*?(?:-->|$)/g, "")
+        .split(/^## Evidence\s*$|^```patch-review/m, 1)[0]
+        ?.trim(),
+      commits: pr.commits,
+      reviewers: pr.requested_reviewers && [
+        ...pr.requested_reviewers.map(({ login }) => login),
+        ...(pr.requested_teams ?? []).map(({ slug }) => "@" + slug),
+      ],
       conflicts: pr.mergeable == null ? undefined : !pr.mergeable,
       branch: pr.head.ref,
       files: pr.changed_files,

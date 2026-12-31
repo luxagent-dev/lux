@@ -12,7 +12,7 @@ import { seal } from "../src/secrets.ts";
 import { openFindingsMenu, openFindingsSubmenu } from "./findings-page.ts";
 
 process.env.LUX_TEST_DATABASE_URL ||= process.env.DATABASE_URL;
-const output = "test-results/published-fix";
+const output = "test-results/pr-conversation";
 await mkdir(output, { recursive: true });
 const f = await enterpriseFixture("published-fix-browser");
 // There is no dispatcher or remote bucket in this fixture.
@@ -45,6 +45,8 @@ const pr = {
   title,
   created_at: new Date().toISOString(),
   head: { sha, ref: "fix/payment-retry" },
+  commits: 2,
+  requested_reviewers: [{ login: "maya-k" }],
   changed_files: 3,
   additions: 3,
   deletions: 1,
@@ -225,6 +227,14 @@ try {
           allow_squash_merge: true,
         });
       if (path === "/user") return Response.json({ login: "reviewer" });
+      if (path.endsWith("/pulls/7/commits"))
+        return Response.json(
+          ["Add a retry test", "Reuse the payment key"].map((message, i) => ({
+            sha: i ? sha : "c".repeat(40),
+            author: pr.user,
+            commit: { message, author: { name: "Lux", date: pr.created_at } },
+          })),
+        );
       if (path.endsWith("/files")) return Response.json(files);
       if (path.endsWith("/reviews")) {
         if (req.method === "GET") return Response.json([]);
@@ -242,6 +252,7 @@ try {
         if (path.includes("/issues/"))
           return Response.json([
             {
+              created_at: pr.created_at,
               body: "Can we reuse the original key?",
               user: { login: "riley" },
             },
@@ -267,6 +278,7 @@ try {
           total_count: 1,
           check_runs: [
             {
+              name: "Checkout retry",
               status: "completed",
               conclusion: checksPass ? "success" : "failure",
             },
@@ -468,9 +480,14 @@ try {
         await shot("finding");
         const refresh = async (status: number) => {
           failure = status === 200 ? 0 : status;
-          const response = page.waitForResponse("**/api/reviews/search", {
-            timeout: 5000,
-          });
+          const response = page.waitForResponse(
+            (response) =>
+              response.url().endsWith("/api/reviews/search") &&
+              !response.request().postDataJSON().changes,
+            {
+              timeout: 5000,
+            },
+          );
           await focusPage();
           assert.equal((await response).status(), status);
         };
@@ -562,8 +579,33 @@ try {
         assert(await link.evaluate((el) => el === document.activeElement));
         await page.goForward();
         await media.waitFor();
-        const code = button(/^Code changes/);
-        await code.press("Enter");
+        const tab = (name: RegExp) => page.getByRole("tab", { name });
+        const code = tab(/^Files changed/);
+        const conversation = tab(/^Conversation/);
+        assert.equal(await conversation.getAttribute("aria-selected"), "true");
+        assert.equal(await tab(/Discussion|Evidence/).count(), 0);
+        assert.equal(await page.locator(".fix-title span").innerText(), "#7");
+        assert.deepEqual(
+          await page.locator(".fix-branches code").allTextContents(),
+          ["fix/payment-retry", "main"],
+        );
+        await page.getByText("maya-k").waitFor();
+        await page.getByText("Can we reuse the original key?").waitFor();
+        await page.locator(".fix-note [data-recording-ready=true]").waitFor();
+        await shot("conversation");
+        const general = page.getByRole("textbox", {
+          name: "Comment",
+          exact: true,
+        });
+        if (personal) await general.fill("Review draft");
+        await conversation.press("ArrowRight");
+        await page.getByText("Add a retry test").waitFor();
+        await shot("commits");
+        await tab(/^Commits/).press("ArrowRight");
+        await page.getByText("Checkout retry", { exact: true }).waitFor();
+        await shot("checks");
+        await tab(/^Checks/).press("ArrowRight");
+        assert.equal(await code.getAttribute("aria-selected"), "true");
         const viewed = page.getByRole("checkbox", { name: /Viewed/ });
         await viewed.nth(0).press("Space");
         await viewed.nth(1).click();
@@ -586,19 +628,39 @@ try {
           await page
             .getByRole("textbox", { name: /Comment on src/ })
             .fill("@riley please verify");
-          await button("Post comment").click();
+          await conversation.click();
+          await code.click();
+          await inline.click();
+          assert.equal(
+            await page
+              .getByRole("textbox", { name: /Comment on src/ })
+              .inputValue(),
+            "@riley please verify",
+          );
+          await button("Comment on GitHub").click();
           await page
             .locator(".fix-note")
             .getByText("@riley please verify", { exact: true })
             .waitFor();
           assert.equal(notes.length, 1);
         } else assert.equal(await inline.count(), 0);
-        await button(/^Discussion/).click();
+        await conversation.click();
         await page.getByText("Can we reuse the original key?").waitFor();
-        assert.equal(await button("Post comment").count(), personal ? 1 : 0);
+        assert.equal(
+          await button("Comment on GitHub").count(),
+          personal ? 1 : 0,
+        );
+        if (personal) {
+          assert.equal(await general.inputValue(), "Review draft");
+          await button(/charge.ts · L23/).click();
+          await page.locator(".fix-note:focus").waitFor();
+          await conversation.click();
+        }
         await fits();
-        await shot("discussion");
-        await button("Evidence").click();
+        await page
+          .getByText("Can we reuse the original key?")
+          .scrollIntoViewIfNeeded();
+        await shot("timeline");
         await media.waitFor();
         if (personal) {
           await button("Request changes").click();
@@ -609,6 +671,9 @@ try {
         } else {
           assert.equal(await button("Request changes").count(), 0);
           await button("More review actions").click();
+          await page
+            .getByRole("menuitem", { name: "Review history" })
+            .waitFor();
           assert.equal(
             await page.getByRole("menuitem", { name: "Close PR" }).count(),
             0,
@@ -641,9 +706,20 @@ try {
           assert.equal(decision.sha, sha);
           assert.equal(decision.action, "ready");
           assert.equal(decision.number, 7);
-          await page.getByText("Ready to merge #7", { exact: true }).waitFor();
+          await page.getByText("Ready to merge", { exact: true }).waitFor();
           assert.equal(readyCalls, calls + 1);
           assert(!(await button("Merge to main").isDisabled()));
+          await page.locator(".fix-breadcrumb").evaluate((el) => {
+            for (
+              let parent = el.parentElement;
+              parent;
+              parent = parent.parentElement
+            )
+              parent.scrollTop = 0;
+            window.scrollTo(0, 0);
+          });
+          await page.locator(".fix-timeline .fix-note").nth(1).waitFor();
+          await shot("pr");
           await code.click();
           await page.locator(".fix-line").first().waitFor();
           await page
@@ -656,6 +732,8 @@ try {
               "Request changes",
               "Merge to main",
             ]) {
+              if (action === "Merge to main")
+                await button(action).scrollIntoViewIfNeeded();
               assert(
                 await button(action).evaluate((el) => {
                   const box = el.getBoundingClientRect();
@@ -683,7 +761,7 @@ try {
             await shot("open-320");
             await page.setViewportSize({ width: 390, height: 844 });
           }
-          await button("Evidence").click();
+          await conversation.click();
           await media.waitFor();
           await button("Request changes").click();
           await dialog.getByLabel("Send request to").selectOption("github");
@@ -712,7 +790,7 @@ try {
           assert.equal(readyCalls, calls + 1);
           const eligible = page.getByText(/Ready to merge/);
           await refresh(503);
-          await page.getByText("Pending #7").waitFor();
+          await page.getByText("Pending").waitFor();
           assert.equal(await eligible.count(), 0);
           assert.equal(await merge.count(), 0);
           checksPass = false;
@@ -749,7 +827,7 @@ try {
         pr.draft = !pr.draft;
         await refresh(200);
         await page
-          .getByText(pr.draft ? "Draft #7" : "Ready for review #7", {
+          .getByText(pr.draft ? "Draft" : "Ready for review", {
             exact: true,
           })
           .waitFor();
@@ -757,8 +835,10 @@ try {
         pr.body = "";
         await refresh(200);
         await page.getByText("No comparison for this commit.").waitFor();
+        assert.equal(await conversation.getAttribute("aria-selected"), "true");
+        await code.click();
         await page.locator(".fix-line").first().waitFor();
-        assert.equal(await button("Evidence").count(), 0);
+        assert.equal(await tab(/Evidence/).count(), 0);
         if (personal) assert(await ready.isDisabled());
         await fits();
         await shot("no-evidence");
@@ -772,8 +852,23 @@ try {
           await fits();
           await shot("narrow");
         }
+        pr.head.sha = "b".repeat(40);
+        await refresh(200);
+        await page
+          .getByText("The commit changed since Lux published this fix.")
+          .waitFor();
+        assert.equal(await code.count(), 0);
+        assert.equal(await page.locator(".fix-line").count(), 0);
+        assert.equal(await ready.count(), 0);
+        assert.equal(await button("Merge to main").count(), 0);
+        await shot("stale");
+        pr.head.sha = sha;
+        pr.body = evidence;
+        await refresh(200);
+        await media.waitFor();
         await refresh(403);
         await page.getByText("Could not load GitHub").waitFor();
+        await shot("denied");
         assert.equal(await media.count(), 0);
         assert.equal(await page.getByText("View finding").count(), 0);
         assert.equal(await page.locator(".review-queue-entry").count(), 0);

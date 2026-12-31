@@ -66,7 +66,10 @@ test(
       title: "Keep blue selected",
       head: { sha },
       base: { ref: "main", repo: { full_name: "owner/repo" } },
-      body: manifest,
+      body: "Keep the selection.\n\n## Evidence\n\n<!--\n" + manifest + "\n-->",
+      commits: 1,
+      requested_reviewers: [{ login: "sam" }],
+      requested_teams: [{ slug: "shop" }],
       user: { login: "lux" },
     };
     let pending = false,
@@ -137,6 +140,21 @@ test(
       if (path === "/repos/owner/repo/pulls/7/merge")
         return Response.json({ merged: true });
       if (path === "/repos/owner/repo/pulls/7") return Response.json(pr);
+      if (path.endsWith("/pulls/7/commits"))
+        return Response.json([
+          {
+            sha,
+            author: { login: "lux" },
+            commit: {
+              message: "Keep blue selected\n\nMore details",
+              author: {
+                name: "Lux",
+                date: pr.created_at,
+                email: "private@example.com",
+              },
+            },
+          },
+        ]);
       if (path.endsWith("/files")) {
         if (moved) pr.head.sha = "b".repeat(40);
         return Response.json([
@@ -171,6 +189,7 @@ test(
           total_count: 1,
           check_runs: [
             {
+              name: "Build",
               status: pending ? "queued" : "completed",
               conclusion: pending ? null : "success",
             },
@@ -343,6 +362,12 @@ test(
       );
       assert.equal(selected.publication.findingId, finding);
       assert.equal(selected.checked, true);
+      assert.equal(selected.description, "Keep the selection.");
+      assert.deepEqual(selected.reviewers, ["sam", "@shop"]);
+      assert.deepEqual(selected.checks, {
+        total: 1,
+        items: [{ name: "Build", state: "success" }],
+      });
       assert.equal(selected.mergeBlocker, undefined);
       const codeRequest = { ...input, number: 7, changes: { sha, page: 1 } };
       const decide = (action: string, extra = {}) =>
@@ -357,6 +382,9 @@ test(
         await (await call("/reviews/search", "POST", codeRequest)).json()
       ).bugs.find((item: { id: string }) => item.id === "7");
       assert.equal(withoutEvidence.evidence, null);
+      assert.deepEqual(withoutEvidence.changes.commits, [
+        { sha, author: "lux", title: "Keep blue selected", at: pr.created_at },
+      ]);
       assert.equal(withoutEvidence.changes.files[0].filename, "app.ts");
       assert.equal(withoutEvidence.mergeReady, false);
       assert.equal((await decide("merge")).status, 409);

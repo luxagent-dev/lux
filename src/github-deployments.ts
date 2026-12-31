@@ -105,6 +105,9 @@ const pull = z.object({
   html_url: z.string(),
   created_at: z.string(),
   comments: z.number().optional(),
+  commits: z.number().int().nonnegative().optional(),
+  requested_reviewers: z.array(login).optional(),
+  requested_teams: z.array(z.object({ slug: z.string() })).optional(),
   changed_files: z.number().int().nonnegative().optional(),
   additions: z.number().int().nonnegative().optional(),
   deletions: z.number().int().nonnegative().optional(),
@@ -177,10 +180,20 @@ export const gh = {
   checkRuns: z.object({
     total_count: z.number(),
     check_runs: z.array(
-      z.object({ status: z.string(), conclusion: z.string().nullable() }),
+      z.object({
+        name: z.string().optional(),
+        status: z.string(),
+        conclusion: z.string().nullable(),
+      }),
     ),
   }),
-  status: z.object({ total_count: z.number(), state: z.string() }),
+  status: z.object({
+    total_count: z.number(),
+    state: z.string(),
+    statuses: z
+      .array(z.object({ context: z.string(), state: z.string() }))
+      .optional(),
+  }),
   comments: z.array(
     z.object({
       id: z.number().optional(),

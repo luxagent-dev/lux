@@ -1,53 +1,54 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  Fragment,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Counts, DiffLine } from "../app/homepage/diff-line.tsx";
 import type { ReviewChanges } from "../src/review-changes.ts";
 import { reviewPatch } from "../src/review-patch.ts";
 import type { Review, ReviewFeed } from "../src/reviews.ts";
 import { Button } from "./arc/button.tsx";
 import { InputArea } from "./arc/field.tsx";
-import { ArrowRightIcon, DownIcon, PlusIcon } from "./icons.tsx";
+import {
+  CommentIcon,
+  CommitIcon,
+  ChecksIcon,
+  FilesIcon,
+  DownIcon,
+  PlusIcon,
+} from "./icons.tsx";
 import type { RequestFn } from "./model.ts";
-import { ReviewMarkdown } from "./review-markdown.tsx";
-import { FilterTabs, NativeSelect } from "./ui.tsx";
+import {
+  Checks,
+  Commits,
+  Conversation,
+  PullBody,
+  Message,
+  type Note,
+} from "./fix-conversation.tsx";
+import { readFailure, transientRead } from "./read-error.tsx";
+import { NativeSelect } from "./ui.tsx";
 import { Checkbox } from "./uiarc/checkbox/checkbox";
 
-type Note = NonNullable<ReviewChanges["thread"]>["comments"][number];
 type Location = { path: string; line: number; side: "LEFT" | "RIGHT" };
 type Comment = (
   text: string,
   requestId: string,
   location?: Location,
 ) => Promise<void>;
-type Tab = "evidence" | "code" | "discussion";
-
-function Message({ note, sha }: { note: Note; sha: string }) {
-  const status =
-    note.state === "APPROVED"
-      ? "Approved"
-      : note.state === "CHANGES_REQUESTED"
-        ? "Requested changes"
-        : note.state === "DISMISSED"
-          ? "Dismissed"
-          : "";
-  return (
-    <article className="fix-note">
-      <div>
-        <strong>@{note.author}</strong> {status}{" "}
-        {note.path && (
-          <code>
-            {note.path}
-            {note.line && ` · ${note.line}`}
-          </code>
-        )}
-        {note.sha && note.sha !== sha && " Earlier commit"}
-        {note.at && (
-          <time dateTime={note.at}>{new Date(note.at).toLocaleString()}</time>
-        )}
-      </div>
-      {note.body && <ReviewMarkdown>{note.body}</ReviewMarkdown>}
-    </article>
-  );
-}
+const sections = [
+  ["conversation", "Conversation", CommentIcon],
+  ["commits", "Commits", CommitIcon],
+  ["checks", "Checks", ChecksIcon],
+  ["files", "Files changed", FilesIcon],
+] as const;
+type Tab = (typeof sections)[number][0];
+type Drafts = Map<string, { text: string; receipt?: string }>;
+const DraftContext = createContext<Drafts | null>(null);
 
 function Composer({
   post,
@@ -58,10 +59,12 @@ function Composer({
   location?: Location;
   cancel?: () => void;
 }) {
-  const [text, setText] = useState("");
+  const drafts = useContext(DraftContext)!;
+  const key = location ? JSON.stringify(location) : "general";
+  const [text, setText] = useState(() => drafts.get(key)?.text ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const receipt = useRef("");
+
   return (
     <form
       className="fix-compose"
@@ -71,9 +74,10 @@ function Composer({
         setBusy(true);
         setError("");
         try {
-          receipt.current ||= crypto.randomUUID();
-          await post(text.trim(), receipt.current, location);
-          receipt.current = "";
+          const receipt = drafts.get(key)?.receipt ?? crypto.randomUUID();
+          drafts.set(key, { text, receipt });
+          await post(text.trim(), receipt, location);
+          if (drafts.get(key)?.receipt === receipt) drafts.delete(key);
           setText("");
           cancel?.();
         } catch (e) {
@@ -89,25 +93,32 @@ function Composer({
             ? `Comment on ${location.path}, line ${location.line}`
             : "Comment"
         }
-        placeholder="Mention someone with @username"
+        autoFocus={!!location}
+        placeholder={location ? "Comment on this line…" : "Add a comment…"}
         required
         maxLength={2000}
         value={text}
         disabled={busy}
         onValueChange={(value) => {
           setText(value);
-          receipt.current = "";
+          drafts.set(key, { text: value });
         }}
       />
       {error && <p role="alert">{error}</p>}
       <div>
         {cancel && (
-          <Button disabled={busy} onClick={cancel}>
+          <Button
+            disabled={busy}
+            onClick={() => {
+              drafts.delete(key);
+              cancel();
+            }}
+          >
             Cancel
           </Button>
         )}
         <Button type="submit" loading={busy} disabled={!text.trim()}>
-          Post comment
+          Comment on GitHub
         </Button>
       </div>
     </form>
@@ -117,15 +128,18 @@ function Composer({
 function Patch({
   file,
   post,
-  notes,
+  comments,
   review,
 }: {
   file: ReviewChanges["files"][number];
   post?: Comment;
-  notes: Note[];
+  comments: Note[];
   review: Review;
 }) {
   const rows = reviewPatch(file);
+  const notes = comments.filter(
+    (note) => note.path === file.filename && note.sha === review.sha,
+  );
   const [active, setActive] = useState<number>();
   const trigger = useRef<HTMLButtonElement>(null);
   if (!rows)
@@ -168,9 +182,19 @@ function Patch({
               )}
             </DiffLine>
             {notes
-              .filter((note) => note.line === line && note.side === side)
+              .filter(
+                (note) =>
+                  note.line === (note.side === "LEFT" ? row.was : row.now) &&
+                  !!note.side &&
+                  note.line != null,
+              )
               .map((note, i) => (
-                <Message key={i} note={note} sha={review.sha} />
+                <Message
+                  key={i}
+                  index={comments.indexOf(note)}
+                  note={note}
+                  review={review}
+                />
               ))}
             {post && active === index && (
               <Composer
@@ -209,7 +233,7 @@ export function FixReview({
   children: ReactNode;
   onInvalid: () => void;
 }) {
-  const [tab, select] = useState<Tab>(review.evidence ? "evidence" : "code");
+  const [tab, select] = useState<Tab>("conversation");
   const [data, setData] = useState<ReviewChanges>();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -218,13 +242,22 @@ export function FixReview({
   const [viewed, setViewed] = useState(new Set<string>());
   const [folds, setFolds] = useState(new Map<string, boolean>());
   const list = useRef<HTMLDivElement>(null);
+  const invalidated = useRef(false);
   const invalid = useRef(onInvalid);
   invalid.current = onInvalid;
-  const active = !review.evidence && tab === "evidence" ? "code" : tab;
-  const reading = active !== "evidence";
+  const [drafts] = useState<Drafts>(() => new Map());
   useEffect(() => {
-    if (!reading) return;
+    if (!review.checked) {
+      setLoading(false);
+      return;
+    }
     let current = true;
+    function refresh() {
+      // A file endpoint can stay unavailable even when the pull itself loads.
+      if (invalidated.current) return;
+      invalidated.current = true;
+      invalid.current();
+    }
     setLoading(true);
     setError("");
     void request<ReviewFeed>("/api/reviews/search", "POST", {
@@ -246,17 +279,19 @@ export function FixReview({
             !item ||
             feed.targetBranch !== target
           )
-            invalid.current();
+            refresh();
           throw new Error("Refresh this review to see the current commit.");
         }
+        invalidated.current = false;
         const next = item.changes;
         setData((old) =>
           old && page === 1 && old.page > 1
-            ? { ...old, thread: next.thread }
+            ? { ...old, thread: next.thread, commits: next.commits }
             : old && page > 1
               ? {
                   ...next,
                   thread: old.thread,
+                  commits: old.commits,
                   files: [
                     ...old.files.slice(0, (page - 1) * 20),
                     ...next.files,
@@ -268,7 +303,9 @@ export function FixReview({
       .catch((e) => {
         if (!current) return;
         setData(undefined);
-        setError((e as Error).message);
+        const failure = readFailure(e);
+        setError(failure.message);
+        if (!transientRead(failure.status)) refresh();
       })
       .finally(() => {
         if (current) setLoading(false);
@@ -276,16 +313,7 @@ export function FixReview({
     return () => {
       current = false;
     };
-  }, [
-    request,
-    reading,
-    repository,
-    installationId,
-    review,
-    page,
-    version,
-    target,
-  ]);
+  }, [request, repository, installationId, review, page, version, target]);
   const comments = data?.thread?.comments ?? [];
   const post: Comment | undefined = canWrite
     ? async (feedback, requestId, location) => {
@@ -307,201 +335,239 @@ export function FixReview({
   const total = review.files ?? data?.files.length;
   const fold = (path: string, open: boolean) =>
     setFolds((old) => new Map(old).set(path, open));
+  const counts = {
+    conversation:
+      data?.thread && (comments.length || !data.thread.incomplete)
+        ? String(comments.length) + (data.thread.incomplete ? "+" : "")
+        : undefined,
+    commits:
+      review.commits ??
+      (data?.commits && data.commits.length < 100
+        ? data.commits.length
+        : undefined),
+    checks: review.checks?.total,
+    files: review.files,
+  };
+  function jumpTo(note: Note) {
+    const file = data?.files.find((file) => file.filename === note.path);
+    if (
+      !file ||
+      note.sha !== review.sha ||
+      !note.line ||
+      !note.side ||
+      !reviewPatch(file)?.some(
+        (row) =>
+          typeof row !== "string" &&
+          (note.side === "LEFT" ? row.was : row.now) === note.line,
+      )
+    )
+      return;
+    return () => {
+      fold(file.filename, true);
+      select("files");
+      requestAnimationFrame(() => {
+        const target = list.current?.querySelector<HTMLElement>(
+          '[data-note="' + comments.indexOf(note) + '"]',
+        );
+        target?.focus({ preventScroll: true });
+        target?.scrollIntoView({ block: "center" });
+      });
+    };
+  }
   return (
-    <>
-      <div className="fix-tabs">
-        <FilterTabs<Tab>
-          label="Review sections"
-          value={active}
-          onChange={select}
-          options={[
-            ...(review.evidence ? [["evidence", "Evidence"] as const] : []),
-            [
-              "code",
-              <>
-                Code changes
-                {review.files !== undefined && <span>({review.files})</span>}
-              </>,
-            ],
-            [
-              "discussion",
-              <>
-                Discussion
-                {data?.thread && (
-                  <span>
-                    ({comments.length}
-                    {data.thread.incomplete ? "+" : ""})
-                  </span>
+    <DraftContext.Provider value={drafts}>
+      <div className="fix-tabs" role="tablist" aria-label="Review sections">
+        {sections.map(([key, label, Icon], i) => (
+          <Button
+            key={key}
+            role="tab"
+            id={"fix-tab-" + key}
+            aria-controls="fix-panel"
+            aria-selected={tab === key}
+            tabIndex={tab === key ? 0 : -1}
+            variant="ghost"
+            onClick={() => select(key)}
+            onKeyDown={(event) => {
+              const index =
+                event.key === "ArrowRight"
+                  ? (i + 1) % sections.length
+                  : event.key === "ArrowLeft"
+                    ? (i + sections.length - 1) % sections.length
+                    : event.key === "Home"
+                      ? 0
+                      : event.key === "End"
+                        ? sections.length - 1
+                        : undefined;
+              if (index === undefined) return;
+              event.preventDefault();
+              select(sections[index]![0]);
+              event.currentTarget.parentElement
+                ?.querySelectorAll("button")
+                [index]?.focus();
+            }}
+          >
+            <Icon />
+            {label}
+            {counts[key] !== undefined && <span>{counts[key]}</span>}
+          </Button>
+        ))}
+      </div>
+      <div
+        id="fix-panel"
+        role="tabpanel"
+        aria-labelledby={"fix-tab-" + tab}
+        tabIndex={0}
+      >
+        {error && (
+          <div role="alert">
+            {error}{" "}
+            <Button
+              onClick={() => {
+                setPage(1);
+                setVersion((n) => n + 1);
+              }}
+            >
+              Try again
+            </Button>{" "}
+            <a href={review.url} target="_blank" rel="noreferrer">
+              Open on GitHub
+            </a>
+          </div>
+        )}
+
+        {loading && !data && tab !== "checks" && (
+          <p role="status">Loading review…</p>
+        )}
+        {tab === "conversation" && (
+          <Conversation review={review} thread={data?.thread} target={target}>
+            <PullBody review={review}>{children}</PullBody>
+            {data?.thread?.incomplete && (
+              <p>
+                Some comments are unavailable.{" "}
+                <a href={review.url} target="_blank" rel="noreferrer">
+                  Read on GitHub
+                </a>
+              </p>
+            )}
+            {comments.map((note, i) => (
+              <Message
+                key={i}
+                note={note}
+                review={review}
+                jump={jumpTo(note)}
+              />
+            ))}
+            {post && <Composer post={post} />}
+          </Conversation>
+        )}
+        {tab === "commits" && data && <Commits review={review} data={data} />}
+        {tab === "checks" && <Checks review={review} />}
+        {data && tab === "files" && (
+          <div className="fix-files" ref={list}>
+            <div className="fix-summary">
+              <strong>
+                {total} {total === 1 ? "file" : "files"} changed
+              </strong>
+              {review.additions !== undefined &&
+                review.deletions !== undefined && (
+                  <Counts add={review.additions} del={review.deletions} />
                 )}
-              </>,
-            ],
-          ]}
-        />
-        {review.branch && (
-          <span>
-            <code>{review.branch}</code>
-            <ArrowRightIcon aria-label="into" />
-            <code>{target}</code>
-          </span>
+              <span>
+                {viewed.size} of {total} viewed
+              </span>
+              {!!data.files.length && (
+                <NativeSelect
+                  aria-label="Jump to file"
+                  value=""
+                  onChange={(e) => {
+                    const path = e.target.value;
+                    fold(path, true);
+                    const file =
+                      list.current?.querySelectorAll<HTMLButtonElement>(
+                        ".fix-filename",
+                      )[data.files.findIndex((item) => item.filename === path)];
+                    requestAnimationFrame(() => {
+                      file?.focus({ preventScroll: true });
+                      file?.scrollIntoView({ block: "start" });
+                    });
+                  }}
+                >
+                  <option value="" disabled>
+                    Jump to file
+                  </option>
+                  {data.files.map((file) => (
+                    <option key={file.filename} value={file.filename}>
+                      {file.filename}
+                    </option>
+                  ))}
+                </NativeSelect>
+              )}
+            </div>
+            {data.files.map((file, i) => {
+              const path = file.filename;
+              const open = folds.get(path) ?? i === 0;
+              return (
+                <section key={path} className="fix-file">
+                  <header>
+                    <Button
+                      className="fix-filename"
+                      variant="ghost"
+                      aria-expanded={open}
+                      onClick={() => fold(path, !open)}
+                      icon={<DownIcon />}
+                    >
+                      <span>
+                        {file.previous_filename &&
+                          file.previous_filename + " → "}
+                        {path.slice(0, path.lastIndexOf("/") + 1)}
+                        <strong>{path.slice(path.lastIndexOf("/") + 1)}</strong>
+                      </span>
+                      <Counts add={file.additions} del={file.deletions} />
+                    </Button>
+                    <Checkbox
+                      label="Viewed"
+                      aria-label={"Viewed " + path}
+                      checked={viewed.has(path)}
+                      onCheckedChange={(checked) => {
+                        const next = new Set(viewed);
+                        if (checked) next.add(path);
+                        else next.delete(path);
+                        setViewed(next);
+                        fold(path, !checked);
+                      }}
+                    />
+                  </header>
+                  {open && (
+                    <Patch
+                      file={file}
+                      review={review}
+                      post={post}
+                      comments={comments}
+                    />
+                  )}
+                </section>
+              );
+            })}
+            {data.hasMore && (
+              <Button disabled={loading} onClick={() => setPage(data.page + 1)}>
+                Load more files
+              </Button>
+            )}
+            {data.limited && (
+              <p>
+                Some files are missing.{" "}
+                <a
+                  href={review.url + "/files"}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  View files on GitHub
+                </a>
+              </p>
+            )}
+          </div>
         )}
       </div>
-      {active === "evidence" ? (
-        children
-      ) : (
-        <>
-          {error && (
-            <div role="alert">
-              {error}{" "}
-              <Button
-                onClick={() => {
-                  setPage(1);
-                  setVersion((n) => n + 1);
-                }}
-              >
-                Try again
-              </Button>{" "}
-              <a href={review.url} target="_blank" rel="noreferrer">
-                Open on GitHub
-              </a>
-            </div>
-          )}
-          {loading && <p role="status">Loading changes…</p>}
-          {data && active === "discussion" && (
-            <section className="fix-discussion" aria-label="Discussion">
-              {data.thread?.incomplete && (
-                <p>
-                  Some comments are unavailable.{" "}
-                  <a href={review.url} target="_blank" rel="noreferrer">
-                    Read on GitHub
-                  </a>
-                </p>
-              )}
-              {!comments.length && !data.thread?.incomplete && (
-                <p>No comments yet.</p>
-              )}
-              {comments.map((note, i) => (
-                <Message key={i} note={note} sha={review.sha} />
-              ))}
-              {post && <Composer post={post} />}
-            </section>
-          )}
-          {data && active === "code" && (
-            <div className="fix-files" ref={list}>
-              <div className="fix-summary">
-                <strong>
-                  {total} {total === 1 ? "file" : "files"} changed
-                </strong>
-                {review.additions !== undefined &&
-                  review.deletions !== undefined && (
-                    <Counts add={review.additions} del={review.deletions} />
-                  )}
-                <span>
-                  {viewed.size} of {total} viewed
-                </span>
-                {!!data.files.length && (
-                  <NativeSelect
-                    aria-label="Jump to file"
-                    value=""
-                    onChange={(e) => {
-                      const path = e.target.value;
-                      fold(path, true);
-                      const file =
-                        list.current?.querySelectorAll<HTMLButtonElement>(
-                          ".fix-filename",
-                        )[
-                          data.files.findIndex((item) => item.filename === path)
-                        ];
-                      requestAnimationFrame(() => {
-                        file?.focus({ preventScroll: true });
-                        file?.scrollIntoView({ block: "start" });
-                      });
-                    }}
-                  >
-                    <option value="" disabled>
-                      Jump to file
-                    </option>
-                    {data.files.map((file) => (
-                      <option key={file.filename} value={file.filename}>
-                        {file.filename}
-                      </option>
-                    ))}
-                  </NativeSelect>
-                )}
-              </div>
-              {data.files.map((file, i) => {
-                const path = file.filename;
-                const open = folds.get(path) ?? i === 0;
-                return (
-                  <section key={path} className="fix-file">
-                    <header>
-                      <Button
-                        className="fix-filename"
-                        variant="ghost"
-                        aria-expanded={open}
-                        onClick={() => fold(path, !open)}
-                        icon={<DownIcon />}
-                      >
-                        <span>
-                          {file.previous_filename &&
-                            file.previous_filename + " → "}
-                          {path.slice(0, path.lastIndexOf("/") + 1)}
-                          <strong>
-                            {path.slice(path.lastIndexOf("/") + 1)}
-                          </strong>
-                        </span>
-                        <Counts add={file.additions} del={file.deletions} />
-                      </Button>
-                      <Checkbox
-                        label="Viewed"
-                        aria-label={"Viewed " + path}
-                        checked={viewed.has(path)}
-                        onCheckedChange={(checked) => {
-                          const next = new Set(viewed);
-                          if (checked) next.add(path);
-                          else next.delete(path);
-                          setViewed(next);
-                          fold(path, !checked);
-                        }}
-                      />
-                    </header>
-                    {open && (
-                      <Patch
-                        file={file}
-                        review={review}
-                        post={post}
-                        notes={comments.filter(
-                          (note) =>
-                            note.path === path && note.sha === review.sha,
-                        )}
-                      />
-                    )}
-                  </section>
-                );
-              })}
-              {data.hasMore && (
-                <Button
-                  disabled={loading}
-                  onClick={() => setPage(data.page + 1)}
-                >
-                  Load more files
-                </Button>
-              )}
-              {data.limited && (
-                <p>
-                  Some files are missing.{" "}
-                  <a
-                    href={review.url + "/files"}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    View files on GitHub
-                  </a>
-                </p>
-              )}
-            </div>
-          )}
-        </>
-      )}
-    </>
+    </DraftContext.Provider>
   );
 }

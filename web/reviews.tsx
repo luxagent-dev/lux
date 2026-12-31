@@ -6,7 +6,6 @@ import {
   Button as DecisionButton,
   LinkButton as ExternalLink,
 } from "./arc/button.tsx";
-import { SeverityMark } from "./severity-mark.tsx";
 import { Readout } from "./uiarc/animated-counter/animated-counter";
 import { PullReference } from "./pull-reference.tsx";
 import { Avatar } from "./personal-menu.tsx";
@@ -57,6 +56,7 @@ import {
   ServiceLogo,
   MergedPullIcon,
   ArrowLeftIcon,
+  ArrowRightIcon,
   MoreIcon,
   DownIcon as ChevronDown,
   PreviousIcon as Previous,
@@ -690,6 +690,9 @@ function ReviewSession({
                   ...item,
                   checked: false,
                   checksPassed: undefined,
+                  checks: undefined,
+                  conflicts: undefined,
+                  mergeBlocker: undefined,
                   canWrite: false,
                   mergeReady: false,
                 }
@@ -907,6 +910,21 @@ function ReviewSession({
     !bug.draft &&
     (!published || reviewStatus(bug, canDecide) === "ready");
   const leading = null;
+  const mergeAction = writable && bug && (!published || !bug.draft) && (
+    <ControlTooltip label={`Merge to ${feed?.targetBranch || "branch"}`}>
+      <ArcButton
+        size="sm"
+        className="primary-action"
+        aria-label={`Merge to ${feed?.targetBranch || "branch"}`}
+        variant="primary"
+        disabled={unavailable || !canMerge}
+        onClick={() => open("merge")}
+      >
+        <MergedPullIcon />
+        {published ? "Merge" : `Merge to ${feed?.targetBranch || "branch"}`}
+      </ArcButton>
+    </ControlTooltip>
+  );
   const trailing = (
     <>
       {(!published || filtered.length > 1 || feed?.hasMore) && (
@@ -988,23 +1006,7 @@ function ReviewSession({
               </ArcButton>
             </ConfirmPopover>
           ) : (
-            <ControlTooltip
-              label={`Merge to ${feed?.targetBranch || "branch"}`}
-            >
-              <ArcButton
-                size="sm"
-                className="primary-action"
-                aria-label={`Merge to ${feed?.targetBranch || "branch"}`}
-                variant={bug.canApprove ? "secondary" : "primary"}
-                disabled={unavailable || !canMerge}
-                onClick={() => open("merge")}
-              >
-                <MergedPullIcon />
-                {published
-                  ? "Merge"
-                  : `Merge to ${feed?.targetBranch || "branch"}`}
-              </ArcButton>
-            </ControlTooltip>
+            !published && mergeAction
           )}
         </div>
       )}
@@ -1173,7 +1175,8 @@ function ReviewSession({
         {bug?.publication ? (
           <>
             <nav aria-label="Breadcrumb" className="fix-breadcrumb">
-              {back} / Fixes / #{bug.id}
+              {back} <span aria-hidden="true">/</span>{" "}
+              <strong>{repository}</strong>
             </nav>
             <ExternalLink
               className="fix-github"
@@ -1319,32 +1322,35 @@ function ReviewSession({
             </DropdownMenu.Content>
           </DropdownMenu>
         </nav>
+        {published && mergeAction}
       </header>
       <div className="review-body">
         <div className="review-main" role="region" aria-label="Current review">
           {bug?.publication && (
             <div className="fix-intro">
               <h1 className="fix-title" tabIndex={-1}>
-                {bug.title}
+                {bug.title} <span>#{bug.id}</span>
               </h1>
-              <div className="fix-facts">
-                {bug.publication.project && (
-                  <span>{bug.publication.project}</span>
+              <div className="fix-branches">
+                <PullStatus state={reviewStatus(bug, canDecide)} />
+                {bug.branch && (
+                  <>
+                    <span>
+                      {bug.author} wants to merge{" "}
+                      {bug.commits !== undefined &&
+                        bug.commits +
+                          (bug.commits === 1 ? " commit" : " commits")}{" "}
+                      from
+                    </span>
+                    <div>
+                      <code>{bug.branch}</code>
+                      <ArrowRightIcon aria-label="into" aria-hidden={false} />
+                      <code>{feed?.targetBranch}</code>
+                    </div>
+                  </>
                 )}
-                {bug.publication.severity && (
-                  <SeverityMark level={bug.publication.severity} />
-                )}
-                <PullStatus
-                  state={reviewStatus(bug, canDecide)}
-                  number={bug.id}
-                />
               </div>
-              {bug.evidence?.summary && (
-                <ReviewMarkdown>{bug.evidence.summary}</ReviewMarkdown>
-              )}
-              <a href={`#finding/${bug.publication.findingId}`}>
-                View finding <OpenIcon />
-              </a>
+              {bug.mergeBlocker && <p role="status">{bug.mergeBlocker}</p>}
             </div>
           )}
           {detailsOpen && (
@@ -1407,7 +1413,13 @@ function ReviewSession({
           ) : published ? (
             <>
               <FixReview
-                key={bug.id + ":" + bug.sha}
+                key={[
+                  repository,
+                  installationId,
+                  bug.id,
+                  bug.sha,
+                  feed!.targetBranch,
+                ].join(":")}
                 review={bug}
                 repository={repository}
                 installationId={installationId}
@@ -1422,27 +1434,6 @@ function ReviewSession({
                 className="review-actions fix-decisions"
                 aria-label="Review actions"
               >
-                <div className="fix-checks" role="status">
-                  {bug.checksPassed ? (
-                    <span>
-                      <Check />
-                      All checks passed
-                    </span>
-                  ) : (
-                    !bug.mergeBlocker?.includes("commit checks") && (
-                      <span>
-                        {bug.checksPassed === false
-                          ? "Checks haven’t passed"
-                          : "Checks unavailable"}
-                      </span>
-                    )
-                  )}
-                  {bug.mergeBlocker ? (
-                    <span>{bug.mergeBlocker}</span>
-                  ) : (
-                    bug.conflicts === false && <span>No conflicts</span>
-                  )}
-                </div>
                 {trailing}
               </footer>
             </>
