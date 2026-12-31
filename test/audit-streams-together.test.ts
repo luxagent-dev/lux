@@ -11,6 +11,7 @@ import {
   AUDIT_BATCH_SIZE,
   deliverAuditStreams,
 } from "../src/workspace-audit.ts";
+import { workTogether } from "./work-together.ts";
 
 test(
   "audit history goes to several companies together",
@@ -19,14 +20,11 @@ test(
     const f = await pageFixture();
     t.mock.method(console, "error", () => {});
     t.mock.method(console, "warn", () => {});
-    let open = 0,
-      most = 0;
+    const sends = workTogether();
     const sent: { url: string; body: string }[] = [];
     let refused = "";
     const send = (async (url: string, options: { body: string }) => {
-      most = Math.max(most, ++open);
-      await new Promise((done) => setTimeout(done, 40));
-      open--;
+      await sends.work();
       sent.push({ url: String(url), body: String(options.body) });
       const bad = refused && String(url).includes(refused);
       return { status: bad ? 500 : 200, headers: {}, bytes: Buffer.alloc(0) };
@@ -60,9 +58,10 @@ test(
       await deliverAuditStreams(5, Date.now() - 1, send);
       assert.equal(sent.length, 0);
       refused = ids[1]!;
+      sends.expect(5);
       await deliverAuditStreams(20, Date.now() + 5000, send);
-      assert.equal(open, 0);
-      assert.equal(most, 5);
+      assert.equal(sends.open, 0);
+      assert.equal(sends.most, 5);
       assert.equal(sent.length, 5);
       await deliverAuditStreams(20, Date.now() + 5000, send);
       assert.equal(sent.length, 7);
@@ -93,9 +92,10 @@ test(
         async () => {
           const backlog = await company(2 * AUDIT_BATCH_SIZE + 7);
           const other = await company();
-          sent.length = most = 0;
+          sent.length = 0;
+          sends.expect(2);
           await deliverAuditStreams(5, Date.now() + 5000, send);
-          assert.equal(most, 2);
+          assert.equal(sends.most, 2);
           assert.equal(sent.length, 4);
           for (const id of [backlog, other]) {
             const batches = sent
