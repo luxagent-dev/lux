@@ -1,3 +1,6 @@
+// Answers the model lookup here and refuses every other OpenAI call, however
+// this file is started.
+import "./offline-openai.ts";
 import { Pool } from "pg";
 import { historicalWorker } from "./historical-worker.ts";
 import { test } from "node:test";
