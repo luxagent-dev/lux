@@ -459,11 +459,11 @@ export async function restoreRepositoryAccess(
   );
   if (!userToken) return;
   const repositories = [];
-  // GitHub answers two questions for each, so ask about a few at a time.
-  for (let offset = 0; offset < rows.length; offset += 8)
+  // Each asks GitHub two questions together, so four keep eight open at most.
+  for (let offset = 0; offset < rows.length; offset += 4)
     repositories.push(
       ...(await Promise.all(
-        (rows.slice(offset, offset + 8) as SavedRepository[]).map(
+        (rows.slice(offset, offset + 4) as SavedRepository[]).map(
           async (saved) => ({
             saved,
             // Without access, it belongs to another connection or is still not
