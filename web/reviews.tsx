@@ -446,6 +446,11 @@ function ReviewSession({
     [busy, setBusy] = useState(false),
     [submitError, setSubmitError] = useState(""),
     [notice, setNotice] = useState("");
+  const [refusal, setRefusal] = useState("");
+  const warning = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (refusal && !busy) warning.current?.scrollIntoView({ block: "nearest" });
+  }, [refusal, busy]);
   const [history, setHistory] = useState<string[]>([]),
     [page, setPage] = useState(1),
     [mobile, setMobile] = useState(false);
@@ -466,6 +471,10 @@ function ReviewSession({
     receipt = useRef("");
   const selectedId = number;
   const filtered = bugs.filter((item) => matchesFix(item, filters));
+  // Keep the current position when a decision removes the open PR from the filter.
+  const navigation = bugs.filter(
+    (item) => item.id === selectedId || matchesFix(item, filters),
+  );
   const position = useRef<{ id: string; top: number } | null>(null);
   const landing = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -475,6 +484,7 @@ function ReviewSession({
       );
   }, [bugs.length, feed, error, number, onCount]);
   useLayoutEffect(() => {
+    setRefusal("");
     if (number) {
       window.scrollTo(0, 0);
       setDialog("");
@@ -489,7 +499,7 @@ function ReviewSession({
     }
   }, [number]);
   const bug = bugs.find((item) => item.id === selectedId),
-    index = filtered.findIndex((item) => item.id === selectedId);
+    index = navigation.findIndex((item) => item.id === selectedId);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target;
@@ -746,6 +756,7 @@ function ReviewSession({
   function open(next: string) {
     root.current?.querySelectorAll("video").forEach((v) => v.pause());
     setFeedback("");
+    setRefusal("");
     setFormalReview(false);
     setSubmitError("");
     receipt.current = crypto.randomUUID();
@@ -753,7 +764,7 @@ function ReviewSession({
   }
   function moveBack() {
     if (!bug) return;
-    if (filtered.length <= 1) {
+    if (navigation.length <= 1) {
       setNotice("No other fixes match this view.");
       return;
     }
@@ -830,7 +841,7 @@ function ReviewSession({
     } catch (e) {
       if (dialog === "ready" || dialog === "merge" || dialog === "approve") {
         setDialog("");
-        setNotice((e as Error).message);
+        setRefusal((e as Error).message);
         await load(1, bug.id, true);
       } else setSubmitError((e as Error).message);
     } finally {
@@ -927,7 +938,7 @@ function ReviewSession({
   );
   const trailing = (
     <>
-      {(!published || filtered.length > 1 || feed?.hasMore) && (
+      {(!published || navigation.length > 1 || feed?.hasMore) && (
         <div
           className="review-navigation"
           role="group"
@@ -936,22 +947,22 @@ function ReviewSession({
           {icon(
             "Previous review",
             <Previous />,
-            () => select(filtered[index - 1]!.id),
+            () => select(navigation[index - 1]!.id),
             unavailable || index <= 0,
             "",
             "ArrowLeft",
           )}
           {published && index >= 0 && (
             <span>
-              {index + 1} of {filtered.length}
+              {index + 1} of {navigation.length}
               {feed?.hasMore ? "+" : ""}
             </span>
           )}
           {icon(
             "Next review",
             <Next />,
-            () => select(filtered[index + 1]!.id),
-            unavailable || index < 0 || index >= filtered.length - 1,
+            () => select(navigation[index + 1]!.id),
+            unavailable || index < 0 || index >= navigation.length - 1,
             "",
             "ArrowRight",
           )}
@@ -1136,6 +1147,7 @@ function ReviewSession({
             {filtered.length ? (
               <FixQueue
                 newestFirst={
+                  !feed?.hasMore &&
                   !order.current.length &&
                   filtered.every((item) => item.publication)
                 }
@@ -1324,6 +1336,11 @@ function ReviewSession({
         </nav>
         {published && mergeAction}
       </header>
+      {refusal && (
+        <p role="alert" ref={warning} className="review-notice">
+          {refusal}
+        </p>
+      )}
       <div className="review-body">
         <div className="review-main" role="region" aria-label="Current review">
           {bug?.publication && (

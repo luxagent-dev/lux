@@ -302,10 +302,12 @@ export function FixReview({
       })
       .catch((e) => {
         if (!current) return;
-        setData(undefined);
         const failure = readFailure(e);
         setError(failure.message);
-        if (!transientRead(failure.status)) refresh();
+        if (!transientRead(failure.status)) {
+          setData(undefined);
+          refresh();
+        }
       })
       .finally(() => {
         if (current) setLoading(false);
@@ -423,7 +425,6 @@ export function FixReview({
             {error}{" "}
             <Button
               onClick={() => {
-                setPage(1);
                 setVersion((n) => n + 1);
               }}
             >
