@@ -1,0 +1,48 @@
+name: Branch unit tests
+on:
+  push:
+    branches: [ci/tests-unit-docs1676-5ab68dd]
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    env:
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
+      LUX_RELEASE_TESTS: "true"
+      LUX_CI_CASES: "true"
+      LUX_TEST_SHARD: ${{ matrix.shard }}
+      LUX_TEST_SHARDS: "2"
+      LUX_TEST_CONCURRENCY: ${{ matrix.shard == 1 && '8' || '5' }}
+      LUX_TEST_SEED: "1448827184"
+      LUX_CI_SHARED_BROWSER_BUILD: "true"
+      LUX_CI_UI_SCOPE: candidate
+      LUX_CI_PARTITION_COUNTS: '{"unit":2,"browser":2,"hosted":4}'
+      LUX_WORKER_PLATFORM: linux/amd64
+      LUX_CI_IMAGE_REGISTRY: "true"
+      LUX_CI_COLD_CACHE: "false"
+      LUX_CI_DIAGNOSTIC: "false"
+      VALIDATE_MAIN: "false"
+      QUEUE_ATTEMPT: "1" 
+      CANDIDATE: 5ab68dd75c16f247bbcba348febdc07bc7c12a9e
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 5ab68dd75c16f247bbcba348febdc07bc7c12a9e
+          persist-credentials: false
+          fetch-depth: 2
+      - run: test "$(git rev-parse HEAD)" = 5ab68dd75c16f247bbcba348febdc07bc7c12a9e
+      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+        with:
+          mode: full
+      - run: node scripts/local.ts test-unit
+      - run: cat test-results/suite-unit.json
+        if: always()
+      - run: bun run local:stop
+        if: always()
