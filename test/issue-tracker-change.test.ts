@@ -159,5 +159,69 @@ test(
         assert.equal(second.data.key, "FW-12");
       },
     );
+    await choose("linear");
+    const lost = await finding(),
+      missing = await finding();
+    linear.loseNextResponse();
+    assert.equal((await file(lost)).status, 409);
+    await f.pool.query(
+      `INSERT INTO lux_linear_creations(owner,finding_id,workspace_id,team_id,state)
+       SELECT owner,$2,workspace_id,$3,'uncertain' FROM lux_linear_connections WHERE owner=$1`,
+      [owner, missing, linear.team.id],
+    );
+    await choose("jira");
+    await t.test(
+      "a pending Linear issue is found after moving to Jira",
+      async () => {
+        const created = linear.created.length,
+          requests = sent.length;
+        const result = await file(lost);
+        assert.equal(result.status, 200, JSON.stringify(result.data));
+        assert.equal(result.data.id, linear.created.at(-1)!.id);
+        // An unconfirmed request is never repeated in either tracker.
+        assert.equal((await file(missing)).status, 409);
+        assert.equal(linear.created.length, created);
+        assert.equal(sent.length, requests);
+      },
+    );
+    const timedOut = await finding(),
+      byKey = await finding();
+    outage = true;
+    assert.equal((await file(timedOut)).status, 502);
+    assert.equal((await file(byKey)).status, 502);
+    outage = false;
+    const requests = sent.length;
+    await t.test(
+      "an original Jira key still links after the space changes",
+      async () => {
+        await connectJira("OPS");
+        await choose("jira");
+        assert.equal(
+          (await file(byKey, actor, { jiraKey: "OPS-27" })).status,
+          409,
+        );
+        const result = await file(byKey, actor, { jiraKey: "FW-27" });
+        assert.equal(result.status, 200, JSON.stringify(result.data));
+        assert.equal(result.data.key, "FW-27");
+        assert.equal(sent.length, requests);
+      },
+    );
+    await choose("linear");
+    await t.test(
+      "a pending Jira issue is found after moving to Linear",
+      async () => {
+        const created = linear.created.length;
+        assert.equal((await file(timedOut)).status, 409);
+        const shown = await call(base + "-preview", "POST", {
+          findingId: timedOut,
+        });
+        found = { key: "FW-31", href: shown.data.issue.sourceUrl };
+        const result = await file(timedOut);
+        assert.equal(result.status, 200, JSON.stringify(result.data));
+        assert.equal(result.data.key, "FW-31");
+        assert.equal(sent.length, requests);
+        assert.equal(linear.created.length, created);
+      },
+    );
   },
 );

@@ -386,6 +386,48 @@ export async function runIssueAction(
     "Only a pending Jira request can be linked in the dashboard.",
     409,
   );
+  const validate = async () => {
+    await requireWorkspaceGrant(store);
+    const latest = await previewIssue(store, id, action.findingId);
+    await authorize?.(latest.confirmed);
+    ensure(
+      latest.preview === preview && latest.route.active,
+      "Preview this finding again before continuing.",
+      409,
+    );
+  };
+  const payload = { ...issue, revision: route.revision, validate };
+  if (pending && !authorize && !action.issueId && !action.jiraKey) {
+    // The project may have changed trackers since the request was sent. Look
+    // for that issue where it was sent, without sending anything again.
+    const original = (
+      await store.query(
+        "SELECT EXISTS(SELECT FROM lux_linear_creations WHERE owner=$1 AND finding_id=$2) AS linear",
+        [store.owner, action.findingId],
+      )
+    ).rows[0].linear
+      ? "linear"
+      : "jira";
+    if (original !== route.tracker)
+      return original === "linear"
+        ? createLinearIssue(
+            store,
+            action.findingId,
+            {},
+            undefined,
+            undefined,
+            payload,
+            true,
+          )
+        : createJiraIssue(
+            store,
+            action.findingId,
+            {},
+            validate,
+            payload,
+            true,
+          );
+  }
   if (route.tracker === "github") {
     ensure(
       !pending && !link && !action.issueId && !authorize,
@@ -439,17 +481,6 @@ export async function runIssueAction(
     );
     if (!action.issueId) return link;
   }
-  const validate = async () => {
-    await requireWorkspaceGrant(store);
-    const latest = await previewIssue(store, id, action.findingId);
-    await authorize?.(latest.confirmed);
-    ensure(
-      latest.preview === preview && latest.route.active,
-      "Preview this finding again before continuing.",
-      409,
-    );
-  };
-  const payload = { ...issue, revision: route.revision, validate };
   if (route.tracker === "jira") {
     await privateDestination(store, route);
     return createJiraIssue(

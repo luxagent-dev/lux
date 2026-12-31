@@ -550,6 +550,8 @@ export async function createLinearIssue(
   // Checks access in the transaction that reserves the issue.
   checkAccess?: () => Promise<void>,
   payload?: IssuePayload,
+  // Looks for an earlier unconfirmed issue and never sends another.
+  recoverOnly = false,
 ) {
   const data = linearCreateSchema.parse(input);
   ensure(
@@ -571,6 +573,11 @@ export async function createLinearIssue(
     `SELECT a.team_id FROM lux_linear_creations a JOIN lux_linear_connections c
      ON c.owner=a.owner AND c.workspace_id=a.workspace_id WHERE a.owner=$1 AND a.finding_id=$2`,
     [store.owner, findingId],
+  );
+  ensure(
+    !recoverOnly || previousAttempt.rowCount,
+    "Connect Linear in Settings first.",
+    409,
   );
   const teamId =
     previousAttempt.rows[0]?.team_id ||
@@ -626,6 +633,11 @@ export async function createLinearIssue(
   // Recover older creations as well as a provider success whose response was lost.
   const recovered = await recover();
   if (recovered) return recovered;
+  ensure(
+    !recoverOnly,
+    "Linear has not confirmed this issue yet. Check again or link the issue from Linear.",
+    409,
+  );
   const reservation = await store.transaction(async () => {
     await requireAccountNotDeleted(store);
     await checkAccess?.();
