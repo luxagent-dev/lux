@@ -55,6 +55,11 @@ export type ConsoleState = {
   /** The limits of each agent, by agent and limit, where someone changed them. */
   values: Record<string, number>;
   setValue: (id: string, value: number) => void;
+  /** When the page opened, and when a run started, in words. */
+  now: number;
+  started: (run: Run) => string;
+  /** The agent that `start` starts. */
+  runnable?: string;
 };
 
 type WorkflowState = ComponentProps<typeof FindingStateMark>["state"] & {};
@@ -161,7 +166,11 @@ export function RunMark({ run, running }: { run: Run; running: boolean }) {
         <span className="sr-only">Running</span>
       </span>
     );
-  if (run.kind !== "scheduled" && run.kind !== "manual")
+  if (
+    run.kind !== "scheduled" &&
+    run.kind !== "deployed" &&
+    run.kind !== "manual"
+  )
     return <PullMark state={run.kind} />;
   const scheduled = run.kind === "scheduled";
   return (
@@ -171,7 +180,11 @@ export function RunMark({ run, running }: { run: Run; running: boolean }) {
         className="size-[1.0625rem]"
       />
       <span className="sr-only">
-        {scheduled ? "Scheduled run" : "Started by hand"}
+        {scheduled
+          ? "Scheduled run"
+          : run.kind === "deployed"
+            ? "Started by a deployment"
+            : "Started by hand"}
       </span>
     </span>
   );

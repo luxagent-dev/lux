@@ -61,15 +61,18 @@ export function Filter({
 export function Chips({
   picked,
   onRemove,
+  bare,
 }: {
   picked: string[];
   onRemove: (option: string) => void;
+  /** Without a line and padding of its own. */
+  bare?: boolean;
 }) {
   if (!picked.length) return null;
   return (
     <ul
       aria-label="Active filters"
-      className="flex shrink-0 flex-wrap gap-1.5 border-b border-line px-4 py-2 lg:px-3"
+      className={`flex shrink-0 flex-wrap gap-1.5 ${bare ? "w-full" : "border-b border-line px-4 py-2 lg:px-3"}`}
     >
       {picked.map((p) => (
         <li key={p}>

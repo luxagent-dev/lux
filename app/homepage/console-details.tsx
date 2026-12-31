@@ -1,8 +1,12 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
-import { FindingStateMark } from "../../web/finding-state-mark.tsx";
-import { SeverityMark } from "../../web/severity-mark.tsx";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  AlertCircleIcon,
+  InfoIcon,
+  MinusCircleIcon,
+  WarningIcon,
+} from "../../web/icons.tsx";
 import { levelOf } from "./severity-level.ts";
 import { agents, consoleDemo } from "./content/demo.ts";
 import { TYPES } from "../../web/search-types.ts";
@@ -12,93 +16,90 @@ import { Filter, Chips } from "./console-filter.tsx";
 import { Segmented } from "./segmented.tsx";
 import type { Finding, Run } from "./content/types.ts";
 import { RUN_COST_LIMIT, settingsPages } from "./content/settings.ts";
-import { Log, RunMark, stateOf, type ConsoleState } from "./console-parts.tsx";
+import { Log, RunMark, type ConsoleState } from "./console-parts.tsx";
 import { Jump } from "./console-finding.tsx";
+import {
+  Facts,
+  lookOf,
+  Page,
+  PageHead,
+  Part,
+  resultOf,
+  rule,
+  RunColumns,
+  RunLine,
+  State,
+  Tabs,
+  typeOf,
+} from "./console-table.tsx";
+export { outcomeOf, typeOf } from "./console-table.tsx";
 import { Icon, type IconName } from "./icons.tsx";
 
 /* The console's inner screens. Fetched the first time someone reaches for the console. */
 
-/** The page of a detail view: the work on the left, its facts on the right. On phones the facts follow the title. */
-export function Detail({
-  title,
-  intro,
-  id,
-  actions,
-  side,
-  children,
+/** Runs by day, under the same columns on every day. */
+export function RunsView({
+  app,
+  days,
+  empty,
+  tools,
 }: {
-  title: string;
-  intro?: string;
-  id: string;
-  actions?: ReactNode;
-  side: ReactNode;
-  children: ReactNode;
+  app: ConsoleState;
+  days: [day: string, runs: { run: Run; time: string }[]][];
+  empty: ReactNode;
+  /** Search, project and filters. */
+  tools: ReactNode;
 }) {
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] lg:min-h-full lg:grid-cols-[minmax(0,1fr)_16.5rem] lg:grid-rows-[auto_1fr]">
-      <div className="min-w-0 px-4 pt-5 lg:px-7 lg:pt-6">
-        <h3
-          data-title
-          tabIndex={-1}
-          className="font-sans text-[1.5rem] font-[650] leading-[1.9rem] text-ink outline-none"
-        >
-          <span className="sr-only">{id}: </span>
-          {title}
-        </h3>
-        {intro && (
-          <p className="mt-2 max-w-[40rem] leading-[1.55] text-[#b4b4b2]">
-            {intro}
-          </p>
-        )}
-      </div>
-      <div className="border-white/[0.06] px-4 max-lg:border-b max-lg:py-5 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:border-l lg:px-5">
-        <div className="lg:sticky lg:top-0 lg:pb-5 lg:pt-6">
-          {actions && <div className="mb-4 lg:mb-5">{actions}</div>}
-          {side}
-        </div>
-      </div>
-      <div className="min-w-0 px-4 pb-8 lg:col-start-1 lg:row-start-2 lg:px-7">
-        {children}
-      </div>
-    </div>
+    <>
+      <PageHead title="Runs">{tools}</PageHead>
+      {days.length ? (
+        <>
+          <RunColumns />
+          {days.map(([day, runs]) => (
+            <section key={day}>
+              <h4
+                className={`mx-4 flex h-10 items-end pb-2 font-ui font-medium text-[#ededeb] lg:mx-6 ${rule}`}
+              >
+                {day}
+              </h4>
+              {runs.map(({ run, time }) => (
+                <RunLine key={run.id} run={run} app={app} time={time} />
+              ))}
+            </section>
+          ))}
+        </>
+      ) : (
+        empty
+      )}
+    </>
   );
 }
 
-export function Facts({ rows }: { rows: [name: string, value: ReactNode][] }) {
+/** On a run, severity has the icon of the dashboard. */
+const LEVELS = {
+  critical: { Mark: AlertCircleIcon, look: "text-danger" },
+  high: { Mark: WarningIcon, look: "text-warning" },
+  medium: { Mark: InfoIcon, look: "text-[#a4a4a2]" },
+  low: { Mark: MinusCircleIcon, look: "text-[#a4a4a2]" },
+};
+function RunSeverity({ of }: { of: Finding["severity"] }) {
+  const { Mark, look } = LEVELS[levelOf(of)];
   return (
-    <dl className="grid grid-cols-[5.25rem_minmax(0,1fr)] gap-x-2 gap-y-[0.5625rem] leading-[1.45]">
-      {rows.map(([name, value]) => (
-        <div key={name} className="contents">
-          <dt className="text-[#858585]">{name}</dt>
-          <dd className="min-w-0 text-[#dcdcda]">{value}</dd>
-        </div>
-      ))}
-    </dl>
+    <span className="flex items-center gap-2 text-[#a4a4a2]">
+      <Mark className={`size-[1.0625rem] ${look}`} />
+      {of}
+    </span>
   );
 }
 
-export function Part({
-  title,
-  note,
-  children,
-}: {
-  title: string;
-  note?: string;
-  children: ReactNode;
-}) {
-  return (
-    <section className="mt-6">
-      <h4 className="mb-[0.625rem] flex items-baseline justify-between gap-3 font-ui font-medium text-[#ededeb]">
-        {title}
-        {note && <span className="font-normal text-[#858585]">{note}</span>}
-      </h4>
-      {children}
-    </section>
-  );
-}
+const RUN_TABS = ["Findings", "Activity", "Details"] as const;
 
 export function RunView({ run: r, app }: { run: Run; app: ConsoleState }) {
   const running = app.running(r);
+  const [tab, setTab] = useState<(typeof RUN_TABS)[number]>(
+    running ? "Activity" : "Findings",
+  );
   const found = r.findings.map(
     (id) => app.findings.find((f) => f.id === id) as Finding,
   );
@@ -120,139 +121,160 @@ export function RunView({ run: r, app }: { run: Run; app: ConsoleState }) {
     })),
   ];
   return (
-    <Detail
-      id={r.pr ?? "Run"}
+    <Page
+      kind="Run"
       title={r.title}
+      state={<State look={lookOf(r, running)} />}
+      facts={[
+        app.projects.find((p) => p.name === r.project)?.repo ?? r.project,
+        ...(r.pr ? [r.pr] : []),
+        app.started(r),
+        ...(running ? [] : [`${r.minutes} min`, `Estimated cost ${r.cost}`]),
+      ]}
       intro={r.change}
-      side={
-        <Facts
-          rows={[
-            [
-              "Result",
-              running
-                ? "Running"
-                : r.stopped
-                  ? "Did not finish"
-                  : checked
-                    ? "Fixed"
-                    : found.length
-                      ? `${found.length} ${found.length === 1 ? "bug" : "bugs"}`
-                      : "No bugs found",
-            ],
-            ...((r.pr
-              ? [
-                  ["Project", r.project],
-                  [
-                    "Change",
-                    <span key="c" className="flex items-center gap-2">
-                      <RunMark run={r} running={false} />
-                      {r.pr}
-                    </span>,
-                  ],
-                  [
-                    "Commit",
-                    <code key="b" className="font-mono text-[1em]">
-                      {r.commit}
-                    </code>,
-                  ],
-                ]
-              : [
-                  [
-                    "Agent",
-                    <Jump key="a" onClick={() => app.go(`agents/${agent?.id}`)}>
-                      {agent?.name}
-                    </Jump>,
-                  ],
-                  [
-                    "Started",
-                    r.kind === "scheduled" ? "On schedule" : "By hand",
-                  ],
-                ]) as [string, ReactNode][]),
-            [
-              "Time",
-              running ? "Under way" : `${r.minutes} min, ${r.actions} actions`,
-            ],
-            [
-              "Cost",
-              running
-                ? "Under way"
-                : `${r.cost} of $${(app.values[`${r.agent}.cost`] ?? RUN_COST_LIMIT).toFixed(2)}`,
-            ],
-          ]}
+      tabs={
+        <Tabs
+          label={r.title}
+          tabs={RUN_TABS.map(
+            (t) => [t, t === "Findings" ? found.length : 0] as const,
+          )}
+          value={tab}
+          onChange={setTab}
         />
       }
     >
-      {r.stopped && (
-        <Part title="Why it stopped">
-          <p className="max-w-[40rem] leading-[1.55] text-[#c4c4c2]">
-            {r.stopped}
-          </p>
-        </Part>
-      )}
-      {!running && flows.length > 0 && (
-        <Part title="Tests">
-          <ul className="border-y border-white/[0.06]">
-            {flows.map((x, i) => (
-              <li
-                key={x.flow}
-                className={`flex items-start gap-3 py-[0.5625rem] leading-[1.45] ${i ? "border-t border-white/[0.05]" : ""}`}
-              >
-                <Icon
-                  name={x.mark}
-                  className={`mt-[0.125rem] size-4 shrink-0 ${x.mark === "check" ? "text-success" : x.mark === "bug" ? "text-danger" : "text-[#9a9a9a]"}`}
-                  stroke={x.mark === "check" ? 2.2 : undefined}
-                />
-                <span className="font-medium text-[#ededeb]">
-                  {x.flow}
-                  {x.note && (
-                    <span className="block font-normal text-[#a4a4a2]">
-                      {x.note}
+      {tab === "Findings" && (
+        <>
+          {!listed.length && (
+            <h4 className="mt-6 font-ui font-medium text-[#ededeb]">
+              {running ? "Looking for bugs" : resultOf(r, false)}
+            </h4>
+          )}
+          {r.stopped && (
+            <p className="mt-2 max-w-[44rem] leading-[1.5] text-[#c4c4c2]">
+              {r.stopped}
+            </p>
+          )}
+          {listed.length > 0 && (
+            <ul className="mt-2" aria-label="Findings">
+              {listed.map((f) => (
+                <li key={f.id}>
+                  <button
+                    type="button"
+                    data-row={f.id}
+                    onClick={() => app.go(`findings/${f.id}`)}
+                    className={`grid w-full cursor-pointer gap-1 py-3 text-left leading-[1.45] transition-colors duration-100 hover:bg-white/[0.035] focus-visible:-outline-offset-2 ${rule}`}
+                  >
+                    <span className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                      <span className="font-medium text-[#ededeb]">
+                        {f.title}
+                      </span>
+                      {checked && (
+                        <span className="flex items-center gap-2 text-[#a4a4a2]">
+                          <Icon
+                            name="check"
+                            className="size-[1.0625rem] text-success"
+                          />
+                          Fix verified
+                        </span>
+                      )}
                     </span>
-                  )}
-                </span>
-                <span
-                  className={`ml-auto whitespace-nowrap ${x.mark === "bug" ? "text-danger" : "text-[#858585]"}`}
-                >
-                  {x.says}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </Part>
+                    <RunSeverity of={f.severity} />
+                    <span className="max-w-[44rem] text-[#a4a4a2]">
+                      {f.impact}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {!running && flows.length > 0 && (
+            <Part title="Tests">
+              <ul>
+                {flows.map((x) => (
+                  <li
+                    key={x.flow}
+                    className={`flex items-start gap-3 py-[0.625rem] leading-[1.45] ${rule}`}
+                  >
+                    <Icon
+                      name={x.mark}
+                      className={`mt-[0.125rem] size-4 shrink-0 ${x.mark === "check" ? "text-success" : x.mark === "bug" ? "text-danger" : "text-[#858585]"}`}
+                      stroke={x.mark === "check" ? 2.2 : undefined}
+                    />
+                    <span className="font-medium text-[#ededeb]">
+                      {x.flow}
+                      {x.note && (
+                        <span className="block font-normal text-[#a4a4a2]">
+                          {x.note}
+                        </span>
+                      )}
+                    </span>
+                    <span
+                      className={`ml-auto whitespace-nowrap ${x.mark === "bug" ? "text-danger" : "text-[#858585]"}`}
+                    >
+                      {x.says}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </Part>
+          )}
+        </>
       )}
-      <Part title="Timeline">
-        <Log
-          rows={running ? r.timeline.slice(0, 2) : r.timeline}
-          go={app.go}
-          findings={found}
-        />
-      </Part>
-      {listed.length > 0 && (
-        <Part title={checked ? "Fixed since an earlier commit" : "Findings"}>
-          <ul className="border-y border-white/[0.06]">
-            {listed.map((f, i) => (
-              <li
-                key={f.id}
-                className={i ? "border-t border-white/[0.05]" : ""}
-              >
-                <button
-                  type="button"
-                  data-row={f.id}
-                  onClick={() => app.go(`findings/${f.id}`)}
-                  className="grid w-full cursor-pointer grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-x-3 py-[0.5625rem] text-left transition-colors duration-100 hover:bg-white/[0.035] focus-visible:-outline-offset-2"
-                >
-                  <FindingStateMark
-                    state={stateOf(f.status, app.waiting.includes(f.id))}
-                  />
-                  <span className="font-medium text-[#ededeb]">{f.title}</span>
-                  <SeverityMark level={levelOf(f.severity)} />
-                </button>
-              </li>
-            ))}
-          </ul>
-        </Part>
+      {tab === "Activity" && (
+        <div className="mt-4">
+          <Log
+            rows={running ? r.timeline.slice(0, 2) : r.timeline}
+            go={app.go}
+            findings={found}
+          />
+        </div>
       )}
-    </Detail>
+      {tab === "Details" && (
+        <div className="mt-2 max-w-[44rem]">
+          <Facts
+            rows={[
+              ["Project", r.project],
+              ["Type", typeOf(r)],
+              ...((r.pr
+                ? [
+                    [
+                      "Pull request",
+                      <span key="c" className="flex items-center gap-2">
+                        <RunMark run={r} running={false} />
+                        {r.pr}
+                      </span>,
+                    ],
+                    [
+                      "Commit",
+                      <code key="b" className="font-mono text-[1em]">
+                        {r.commit}
+                      </code>,
+                    ],
+                  ]
+                : [
+                    [
+                      "Agent",
+                      <Jump
+                        key="a"
+                        onClick={() => app.go(`agents/${agent?.id}`)}
+                      >
+                        {agent?.name}
+                      </Jump>,
+                    ],
+                  ]) as [string, ReactNode][]),
+              [
+                "Cost limit",
+                `$${(app.values[`${r.agent}.cost`] ?? RUN_COST_LIMIT).toFixed(2)}`,
+              ],
+              ...(running
+                ? []
+                : ([["Actions", `${r.actions}`]] as [string, ReactNode][])),
+            ]}
+          />
+        </div>
+      )}
+    </Page>
   );
 }
 

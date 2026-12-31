@@ -30,6 +30,7 @@ export const agents: Agent[] = [
     project: "Sundry API",
     repo: "sundry/api",
     branch: "main",
+    onDeployment: true,
     route: [
       {
         part: "Guest access",
@@ -782,7 +783,7 @@ export const runs: Run[] = [
     project: "Sundry API",
     agent: "api",
     title: "Guest access",
-    kind: "manual",
+    kind: "deployed",
     change:
       "Orders and guests share one endpoint, so Lux checked what a guest can reach.",
     when: "now",
@@ -935,7 +936,7 @@ export const runs: Run[] = [
     project: "Sundry API",
     agent: "api",
     title: "Orders and invoices",
-    kind: "manual",
+    kind: "deployed",
     change:
       "Paid orders wait in a queue before they are saved, so Lux followed one through a restart.",
     when: "2d",
@@ -1091,7 +1092,7 @@ export const runs: Run[] = [
     project: "Sundry API",
     agent: "api",
     title: "Guest access",
-    kind: "manual",
+    kind: "deployed",
     change:
       "Orders and guests share one endpoint, so Lux checked what a guest can reach.",
     when: "4d",
@@ -1127,7 +1128,7 @@ export const runs: Run[] = [
     project: "Sundry API",
     agent: "api",
     title: "Accounts and webhooks",
-    kind: "manual",
+    kind: "deployed",
     change:
       "Removing a user touches three tables, so Lux checked what is left afterward.",
     when: "5d",

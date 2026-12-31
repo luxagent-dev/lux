@@ -124,7 +124,7 @@ export type Run = {
   agent?: string;
   title: string;
   /** Where the pull request stands, or what else started the run. */
-  kind: "open" | "merged" | "closed" | "scheduled" | "manual";
+  kind: "open" | "merged" | "closed" | "scheduled" | "deployed" | "manual";
   /** The finding from an earlier commit that this run found fixed. */
   checks?: string;
   /** The part of the app it went through. */
@@ -159,6 +159,8 @@ export type Agent = {
   /** The parts it chose, in order, and what in the code led it there. */
   route: { part: string; why: string; read: string }[];
   schedule?: string;
+  /** Runs after each deployment. */
+  onDeployment?: boolean;
 };
 
 /** A card starts with its point. Under it is one small case from the workspace, and what follows from it. */

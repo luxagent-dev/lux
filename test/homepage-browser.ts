@@ -1437,7 +1437,11 @@ try {
             .filter({ visible: true })
             .first()
             .click();
-        const shop = product.locator('[data-row="shop"]');
+        const agent = (id: string) =>
+          product
+            .getByRole("listitem")
+            .filter({ has: page.locator(`[data-row="${id}"]`) });
+        const shop = agent("shop");
         const close = async (title: string) => {
           await tab("Findings");
           await product
@@ -1470,19 +1474,51 @@ try {
           "Two people can buy the last bag",
         ];
         await tab("Agents");
-        await shop.getByText(bugs[0]!, { exact: true }).waitFor();
+        // Each agent says what starts it, and one is at work.
+        await shop.getByText("Every day at 2:00 AM").waitFor();
+        await agent("api").getByText("Running", { exact: true }).waitFor();
+        await agent("api").getByText("On deployment").first().waitFor();
+        await agent("help").getByText("Manual", { exact: true }).waitFor();
+        const open = [
+          "1 finding",
+          "3 findings",
+          "2 findings",
+          "1 finding",
+          "No findings",
+        ];
+        await shop.getByText(open[0]!, { exact: true }).waitFor();
         for (const [index, bug] of bugs.entries()) {
           await close(bug);
           await tab("Agents");
-          await shop
-            .getByText(bugs[index + 1] ?? "No open bugs", { exact: true })
-            .waitFor();
+          await shop.getByText(open[index + 1]!, { exact: true }).waitFor();
         }
+        // The tabs of a run, by keyboard, and the way back to the same filter.
+        await tab("Runs");
+        await product
+          .getByRole("button", { name: "Filter", exact: true })
+          .click();
+        await page
+          .getByRole("menu")
+          .getByRole("menuitemcheckbox", { name: "Verify" })
+          .click();
+        await page.keyboard.press("Escape");
+        const runs = product.locator('[data-row^="R-"]');
+        assert.equal(await runs.count(), 2, size);
+        await runs.first().click();
+        const findings = product.getByRole("tab", { name: "Findings" });
+        await findings.focus();
+        await page.keyboard.press("ArrowRight");
+        const activity = product.getByRole("tab", { name: "Activity" });
+        assert.equal(await activity.getAttribute("aria-selected"), "true");
+        await product.getByText("The second page repeats nothing").waitFor();
+        await product.getByRole("button", { name: "All runs" }).click();
+        await runs.first().waitFor();
+        assert.equal(await runs.count(), 2, size);
         assert.deepEqual(errors, [], size);
         await context.close();
       }),
     );
-    checks.push("console: an agent names only bugs that are still open");
+    checks.push("console: agents count open bugs, and runs keep their filter");
 
     const [homeText, index] = await Promise.all(
       ["/home.md", "/llms.txt"].map(async (path) =>

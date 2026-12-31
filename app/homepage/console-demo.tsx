@@ -70,7 +70,11 @@ const TYPES = {
   options: ["Critical", "High", "Medium", "Low"],
 };
 const RUN_FILTERS = [
-  { name: "Show", options: ["Found bugs", "Did not finish"] },
+  { name: "Type", options: ["Scan", "Verify"] },
+  {
+    name: "Outcome",
+    options: ["Bugs found", "No bugs found", "Fix verified", "Did not finish"],
+  },
 ];
 const READ = FINDINGS.slice(3).map((f) => f.id);
 const START = Object.fromEntries(
@@ -378,12 +382,12 @@ export function ConsoleDemo() {
       setInner(loaded);
     });
   }, [onScreen]);
-  // one run is under way when the page opens, and finishes in its own row
+  // one run is under way, and finishes while someone looks at it
   useEffect(() => {
-    if (!onScreen || !live) return;
+    if (!live || !["agents", "runs"].includes(view)) return;
     const timer = window.setTimeout(() => setLive(false), 14000);
     return () => clearTimeout(timer);
-  }, [onScreen, live]);
+  }, [view, live]);
   useEffect(() => {
     if (started !== "running") return;
     const timer = window.setTimeout(() => {
@@ -495,6 +499,7 @@ export function ConsoleDemo() {
   const paneOpen =
     (view === "findings" || view === "reviews") && Boolean(chosen);
 
+  const newRun = RUNS.find((r) => r.id === consoleDemo.newRun) as Run;
   const app: ConsoleState = {
     notice,
     Diffs: fix?.Diffs,
@@ -549,6 +554,17 @@ export function ConsoleDemo() {
     workspace,
     rename: setWorkspace,
     say,
+    now,
+    started: (r) =>
+      r.when === "now"
+        ? "Just now"
+        : dateOf(r, now).toLocaleString("en-US", {
+            month: "short",
+            day: "numeric",
+            hour: "numeric",
+            minute: "2-digit",
+          }),
+    runnable: newRun.agent,
   };
 
   const startProject = () => {
@@ -581,9 +597,9 @@ export function ConsoleDemo() {
     .filter(
       (r) =>
         (!runProject || r.project === runProject) &&
-        (!picked.length ||
-          (picked.includes("Found bugs") && r.findings.length > 0) ||
-          (picked.includes("Did not finish") && r.stopped)) &&
+        (!inner ||
+          (any(RUN_FILTERS[0]!.options, inner.typeOf(r)) &&
+            any(RUN_FILTERS[1]!.options, inner.outcomeOf(r)))) &&
         `${r.pr ?? ""} ${r.tested} ${r.title} ${outcome(r, findings, running(r)).text}`
           .toLowerCase()
           .includes(needle),
@@ -593,12 +609,7 @@ export function ConsoleDemo() {
     days.set(day, [...(days.get(day) ?? []), r]);
   }
   const run = runs.find((r) => r.id === id);
-  const newRun = RUNS.find((r) => r.id === consoleDemo.newRun) as Run;
   const viewName = navigationItems.find((v) => v.path === view)?.label ?? "";
-  const crumb =
-    view === "reviews"
-      ? chosen?.fix?.pr
-      : (run?.pr ?? run?.title ?? AGENTS.find((a) => a.id === id)?.name);
 
   const search = () => {
     if (searching)
@@ -804,6 +815,49 @@ export function ConsoleDemo() {
           <Icon name="close" className="size-[0.875rem]" stroke={2} />
         </button>
       )}
+    </>
+  );
+
+  const runTools = (
+    <>
+      <label className="flex h-[2.125rem] w-full cursor-text items-center gap-2 rounded-[0.5rem] border border-white/[0.1] px-3 text-[#858585] transition-colors focus-within:border-white/[0.4] hover:border-white/[0.18] max-lg:h-11 sm:mr-auto sm:w-[18rem]">
+        {runSearch}
+      </label>
+      <Menu
+        label="Project"
+        className="min-w-[13.5rem]"
+        trigger={
+          <button
+            type="button"
+            aria-label={`Project: ${runProject || "All projects"}`}
+            className="flex h-[2.125rem] min-w-[9.5rem] cursor-pointer items-center justify-between gap-2 whitespace-nowrap rounded-[0.5rem] border border-white/[0.1] px-3 text-[#a4a4a2] transition-colors hover:border-white/[0.22] hover:text-white max-lg:h-11"
+          >
+            {runProject || "All projects"}
+            <Icon name="open" className="size-[0.875rem] text-[#858585]" />
+          </button>
+        }
+      >
+        <MenuChoices
+          value={runProject}
+          onChange={setRunProject}
+          choices={[
+            {
+              value: "",
+              name: "All projects",
+              icon: "all",
+              count: runs.length,
+            },
+            ...names.map((p) => ({
+              value: p,
+              name: p,
+              icon: "folder" as const,
+              count: runs.filter((r) => r.project === p).length,
+            })),
+          ]}
+        />
+      </Menu>
+      {filter(RUN_FILTERS)}
+      <Chips picked={picked} onRemove={toggle} bare />
     </>
   );
 
@@ -1013,24 +1067,24 @@ export function ConsoleDemo() {
     } else if (view === "agents")
       rows = crew && <crew.AgentsView app={app} only={project} />;
     else if (view === "runs")
-      rows = days.size
-        ? [...days].map(([day, some]) => (
-            <Group key={day} title={day}>
-              {some.map((r) => (
-                <RunRow
-                  key={r.id}
-                  run={r}
-                  findings={findings}
-                  running={running(r)}
-                  time={r.when === "now" && !r.live ? "now" : clock(r.date)}
-                  go={go}
-                />
-              ))}
-            </Group>
-          ))
-        : !runProject || runs.some((r) => r.project === runProject)
-          ? empty("No run matches.")
-          : noRuns(runProject);
+      rows = inner && (
+        <inner.RunsView
+          app={app}
+          tools={runTools}
+          empty={
+            !runProject || runs.some((r) => r.project === runProject)
+              ? empty("No run matches.")
+              : noRuns(runProject)
+          }
+          days={[...days].map(([day, some]) => [
+            day,
+            some.map((run) => ({
+              run,
+              time: run.when === "now" && !run.live ? "now" : clock(run.date),
+            })),
+          ])}
+        />
+      );
     else {
       // a pull request stands where its latest commit does
       const pulls = runs.filter(
@@ -1060,84 +1114,27 @@ export function ConsoleDemo() {
     }
     body = (
       <>
-        <div className={`${bar} ${id ? "lg:pl-7" : ""}`}>
-          {id && backButton}
-          {crumb ? (
-            <p className="flex items-center gap-[0.4375rem] whitespace-nowrap">
+        {(id || view === "reviews") && (
+          <div className={`${bar} ${id ? "lg:pl-6" : ""}`}>
+            {id ? (
               <button
                 type="button"
-                onClick={() => go(view)}
-                className="cursor-pointer rounded-[0.25rem] text-[#a4a4a2] transition-colors hover:text-white"
+                onClick={back}
+                className="flex h-11 cursor-pointer items-center gap-1 text-[#a4a4a2] transition-colors hover:text-white lg:h-8"
+              >
+                <Icon name="back" className="size-4" />
+                All {view}
+              </button>
+            ) : (
+              <h3
+                data-title
+                tabIndex={-1}
+                className="font-ui font-medium text-[#ededeb] outline-none"
               >
                 {viewName}
-              </button>
-              <Icon
-                name="chevron"
-                className="size-[0.8125rem] text-[#5e5e5e]"
-              />
-              <span className="font-medium text-[#ededeb]">{crumb}</span>
-            </p>
-          ) : (
-            <h3
-              data-title
-              tabIndex={-1}
-              className="font-ui font-medium text-[#ededeb] outline-none"
-            >
-              {viewName}
-            </h3>
-          )}
-          {!id && view === "runs" && (
-            <div className="ml-auto flex items-center gap-1">
-              <label className="flex h-8 w-[13rem] cursor-text items-center gap-2 rounded-[0.4375rem] px-2 text-[#9a9a9a] transition-colors focus-within:bg-white/[0.05] hover:bg-white/[0.05] max-sm:hidden">
-                {runSearch}
-              </label>
-              <Menu
-                label="Project"
-                className="min-w-[13.5rem]"
-                trigger={
-                  <button
-                    type="button"
-                    aria-label={`Project: ${runProject || "All projects"}`}
-                    className="flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[0.4375rem] px-2 text-[#b4b4b2] transition-colors hover:bg-white/[0.05] hover:text-white data-[state=open]:bg-white/[0.05] data-[state=open]:text-white max-lg:h-10"
-                  >
-                    {runProject || "All projects"}
-                    <Icon
-                      name="open"
-                      className="size-[0.875rem] text-[#8a8a8a]"
-                    />
-                  </button>
-                }
-              >
-                <MenuChoices
-                  value={runProject}
-                  onChange={setRunProject}
-                  choices={[
-                    {
-                      value: "",
-                      name: "All projects",
-                      icon: "all",
-                      count: runs.length,
-                    },
-                    ...names.map((p) => ({
-                      value: p,
-                      name: p,
-                      icon: "folder" as const,
-                      count: runs.filter((r) => r.project === p).length,
-                    })),
-                  ]}
-                />
-              </Menu>
-              {filter(RUN_FILTERS)}
-            </div>
-          )}
-        </div>
-        {!id && view === "runs" && (
-          <>
-            <label className="flex h-11 cursor-text items-center gap-2 border-b border-line px-4 text-[#9a9a9a] sm:hidden">
-              {runSearch}
-            </label>
-            <Chips picked={picked} onRemove={toggle} />
-          </>
+              </h3>
+            )}
+          </div>
         )}
         <div
           ref={main}
