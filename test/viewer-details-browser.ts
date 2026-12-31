@@ -373,7 +373,7 @@ try {
           "Stop and clean up",
         ]);
       else
-        await check("run/" + current.id, ".run-outcome-heading h2", [
+        await check("run/" + current.id, ".run-outcome", [
           "Pause",
           "Stop and clean up",
           "Send",

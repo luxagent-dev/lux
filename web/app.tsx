@@ -2,6 +2,7 @@
 import { FindingActivity } from "./finding-activity";
 import { createPortal } from "react-dom";
 import { Popover } from "./arc/popover.tsx";
+import { RunFindings } from "./run-findings.tsx";
 import { InfoIcon } from "./icons.tsx";
 import { InlineId, VisibleSidebarProject } from "./ui";
 import { ProjectDetail, openDetail, backToList } from "./settings-detail";
@@ -7573,8 +7574,19 @@ function RunView(
   const canEdit = allowed(state, "write");
   const [showContinue, setShowContinue] = useState(false);
   const [selectedFindingId, setSelectedFindingId] = useState(
-    props.returnFindingId || "",
+    () => history.state?.runFinding ?? props.returnFindingId ?? "",
   );
+  useEffect(() => {
+    const restore = () => {
+      // A link to the full report also fires popstate. Leave the selected row
+      // in place until workspace navigation has saved the return position.
+      const next = routeFromLocation(window.location);
+      if (next.name === "run" && next.id === run.id)
+        setSelectedFindingId(history.state?.runFinding ?? "");
+    };
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, [run.id]);
   const [disclosures, setDisclosures] = useState<Record<string, boolean>>(
     props.returnDisclosures || {},
   );
@@ -7975,6 +7987,7 @@ function RunView(
             ) : null}
             {runTab === "overview" ? (
               <RunOverview
+                notify={notify}
                 detail={detail}
                 request={request}
                 selectedFindingId={selectedFindingId}
@@ -8303,6 +8316,7 @@ function RunDetails({ detail }: { detail: Detail }) {
 }
 
 function RunOverview({
+  notify,
   detail,
   request,
   selectedFindingId,
@@ -8312,6 +8326,7 @@ function RunOverview({
 }: {
   detail: Detail;
   request: RequestFn;
+  notify: (message: string) => void;
   selectedFindingId: string;
   selectFinding: (id: string) => void;
   disclosures: Record<string, boolean>;
@@ -8403,52 +8418,14 @@ function RunOverview({
       </LayerCard>
     );
   }
-  const severityOrder = { critical: 0, high: 1, medium: 2, low: 3 };
-  // A local worker's bugs open beside their list. Hosted runs, which save no
-  // confirmed bugs, show each report in place.
-  const listed = findings.some((finding) => finding.status === "confirmed")
-    ? findings.filter(isBug)
-    : [];
-  const confirmed = listed.toSorted(
-    (left, right) =>
-      severityOrder[left.severity] - severityOrder[right.severity],
+  const reports = findings.filter(
+    (finding) =>
+      isBug(finding) || isUnchecked(finding) || finding.status === "duplicate",
   );
-  const selected =
-    confirmed.find((finding) => finding.id === selectedFindingId) ||
-    confirmed[0];
-  // Reopened bugs came back after a fix, so they lead.
-  const repeats = findings
-    .filter((finding) => finding.status === "duplicate")
-    .toSorted(
-      (left, right) =>
-        Number(!!right.regressionOf) - Number(!!left.regressionOf) ||
-        severityOrder[left.severity] - severityOrder[right.severity],
-    );
-  const reopened = repeats.filter((finding) => finding.regressionOf).length;
-  const reported = findings
-    .filter((finding) =>
-      listed.length
-        ? isUnchecked(finding)
-        : isBug(finding) || isUnchecked(finding),
-    )
-    .toSorted(
-      (left, right) =>
-        severityOrder[left.severity] - severityOrder[right.severity],
-    );
-  const reports = reported.map((finding) => (
-    <FindingReport
-      key={finding.id}
-      finding={finding}
-      detail={detail}
-      request={request}
-    />
-  ));
   return (
     <div className="run-overview">
       {run.stopReason &&
-      !repeats.length &&
-      (["failed", "blocked"].includes(run.state) ||
-        (!confirmed.length && !reported.length)) ? (
+      (["failed", "blocked"].includes(run.state) || !reports.length) ? (
         <p className="run-conclusion">{run.stopReason}</p>
       ) : null}
       {run.state === "failed" && !findings.length ? (
@@ -8456,110 +8433,23 @@ function RunOverview({
           No findings. This run failed before it reported anything.
         </p>
       ) : null}
-      {confirmed.length ? (
-        <div className="run-findings-workspace">
-          <nav className="run-findings-list" aria-label="Run findings">
-            {confirmed.map((finding) => (
-              <Link
-                key={finding.id}
-                className="run-finding-option"
-                data-finding-id={finding.id}
-                href={findingHref(finding.id)}
-                aria-current={selected?.id === finding.id ? "true" : undefined}
-                onClick={(event) => {
-                  if (
-                    window.matchMedia("(min-width: 1100px)").matches &&
-                    event.button === 0 &&
-                    !event.metaKey &&
-                    !event.ctrlKey &&
-                    !event.shiftKey &&
-                    !event.altKey
-                  ) {
-                    event.preventDefault();
-                    selectFinding(finding.id);
-                  }
-                }}
-              >
-                <span>{finding.title}</span>
-                <span className="hint">
-                  {finding.severity.charAt(0).toUpperCase() +
-                    finding.severity.slice(1)}
-                </span>
-              </Link>
-            ))}
-          </nav>
-          {selected ? (
-            <section
-              className="run-finding-detail"
-              data-finding-id={selected.id}
-              aria-label="Selected finding"
-            >
-              <h3>{selected.title}</h3>
-              <FindingContent
-                request={request}
-                finding={selected}
-                evidence={evidence}
-                evidenceExpired={detail.evidenceExpired}
-              />
-              <Link
-                className="finding-full-report"
-                href={findingHref(selected.id)}
-              >
-                Open full report
-              </Link>
-            </section>
-          ) : null}
-          <div className="run-findings-mobile">
-            {confirmed.map((finding) => (
-              <FindingSummaryCard
-                key={finding.id}
-                finding={finding}
-                detail={detail}
-              />
-            ))}
-          </div>
-        </div>
-      ) : null}
-      {/* Beside a list of bugs, unchecked reports sit under their own heading.
-          Alone, the run heading already names them. */}
-      {reported.length && confirmed.length ? (
-        <Collapsible.Root
-          className="run-disclosure"
-          data-run-disclosure="observations"
-          open={disclosures.observations ?? true}
-          onOpenChange={(open) => setDisclosure("observations", open)}
+      {reports.length ? (
+        <RunFindings
+          findings={reports}
+          selectedId={selectedFindingId}
+          select={selectFinding}
         >
-          <Collapsible.DefaultTrigger>Not checked</Collapsible.DefaultTrigger>
-          <Collapsible.DefaultPanel>{reports}</Collapsible.DefaultPanel>
-        </Collapsible.Root>
-      ) : reported.length ? (
-        <section className="finding-reports" aria-label="Bugs found">
-          {reports}
-        </section>
-      ) : null}
-      {repeats.length ? (
-        <section className="run-repeat-bugs" aria-label="Bugs seen again">
-          {confirmed.length ? null : (
-            <p className="hint">
-              {[
-                reopened ? `${reopened} reopened` : "",
-                repeats.length - reopened
-                  ? `${repeats.length - reopened} known`
-                  : "",
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </p>
-          )}
-          {repeats.map((finding) => (
-            <RepeatBugCard
+          {(finding) => (
+            <FindingReport
               key={finding.id}
               finding={finding}
-              evidence={evidence}
-              expired={detail.evidenceExpired}
+              detail={detail}
+              request={request}
+              notify={notify}
+              multiple={reports.length > 1}
             />
-          ))}
-        </section>
+          )}
+        </RunFindings>
       ) : null}
       {run.previewReport ? (
         <CheckTests
@@ -8812,73 +8702,55 @@ const isBug = (finding: Pick<Finding, "status">) =>
 const isUnchecked = (finding: Pick<Finding, "status">) =>
   ["candidate", "unresolved"].includes(finding.status);
 
-// A bug this run saw again. Reopened means it returned after a fix.
-function RepeatBugCard({
-  finding,
-  evidence,
-  expired,
-}: {
-  finding: Finding;
-  evidence: Evidence[];
-  expired?: boolean;
-}) {
-  const item = expired ? undefined : findingEvidenceItem(finding, evidence);
-  const screenshot =
-    item && (item.observation.hasScreenshot || item.observation.screenshot);
-  return (
-    <Link className="repeat-bug" href={findingHref(finding.id)}>
-      {screenshot ? (
-        <img
-          src={workspaceApi(`/api/evidence/${item.id}/screenshot`)}
-          alt=""
-          loading="lazy"
-        />
-      ) : (
-        <span className="repeat-bug-placeholder" aria-hidden="true" />
-      )}
-      <span className="repeat-bug-text">
-        <span className="repeat-bug-title">{finding.title}</span>
-        <span className="repeat-bug-meta">
-          <StatusBadge value={finding.regressionOf ? "reopened" : "known"} />
-          <span>
-            {finding.severity.charAt(0).toUpperCase() +
-              finding.severity.slice(1)}{" "}
-            severity
-          </span>
-        </span>
-      </span>
-    </Link>
-  );
-}
-
-// A reported bug read in place: every finding has a title, expected and
-// actual behavior, and steps; impact, evidence, and a fix show when saved.
 function FindingReport({
   finding,
   detail,
   request,
+  notify,
+  multiple,
 }: {
   finding: Finding;
   detail: Detail;
   request: RequestFn;
+  notify: (message: string) => void;
+  multiple: boolean;
 }) {
   return (
     <article className="finding-report" data-finding-id={finding.id}>
       <header className="finding-report-heading">
-        <p className="finding-report-meta">
+        <div className="run-report-title">
+          <h3>
+            {multiple ? (
+              finding.title
+            ) : (
+              <Link href={findingHref(finding.id)}>{finding.title}</Link>
+            )}
+          </h3>
+          <Button
+            variant="ghost"
+            shape="square"
+            icon={<CopyIcon />}
+            aria-label="Copy report"
+            onClick={() => void copyFindingReport(finding, notify)}
+          />
+        </div>
+        <div className="finding-report-meta">
           <SeverityMark level={finding.severity} />
-          <FindingCheck finding={finding} />
-        </p>
-        <h3>
-          <Link href={findingHref(finding.id)}>{finding.title}</Link>
-        </h3>
+          {finding.status === "duplicate" ? (
+            <StatusBadge value={finding.regressionOf ? "reopened" : "known"} />
+          ) : isUnchecked(finding) ? (
+            "Not checked"
+          ) : (
+            <FindingCheck finding={finding} />
+          )}
+          <FindingResolutionBadge finding={finding} />
+        </div>
       </header>
       <FindingContent
         request={request}
         finding={finding}
         evidence={detail.evidence}
         evidenceExpired={detail.evidenceExpired}
-        facts={false}
       />
       <div className="finding-report-actions">
         {finding.status === "suspected" ? (
@@ -8897,43 +8769,10 @@ function FindingReport({
           </DeferredContent>
         ) : null}
         <Link className="finding-review-link" href={findingHref(finding.id)}>
-          Review report
+          {multiple ? "Open full report" : "Review report"}
         </Link>
       </div>
     </article>
-  );
-}
-
-function FindingSummaryCard({
-  finding,
-  detail,
-}: {
-  finding: Finding;
-  detail: Detail;
-}) {
-  return (
-    <section className="finding-summary" data-finding-id={finding.id}>
-      <div className="finding-summary-heading">
-        <h3>
-          <Link href={findingHref(finding.id)}>{finding.title}</Link>
-        </h3>
-        <span className="finding-summary-badges">
-          <SeverityMark level={finding.severity} />
-          <FindingCheck finding={finding} />
-        </span>
-      </div>
-      <p>{finding.impact || finding.actual}</p>
-      <FindingEvidence
-        finding={finding}
-        evidence={detail.evidence}
-        expired={detail.evidenceExpired}
-      />
-      <div className="finding-summary-footer">
-        <Link className="finding-review-link" href={findingHref(finding.id)}>
-          Review report
-        </Link>
-      </div>
-    </section>
   );
 }
 

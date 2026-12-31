@@ -135,10 +135,11 @@ try {
     await page.getByRole("tab", { name: "Findings", exact: true }).waitFor();
     assert.equal(await page.locator(".run-count").textContent(), "3");
     // Every bug is in one list, whatever status it was saved with.
-    const coupon = page.getByRole("heading", { name: "Coupon may be ignored" });
-    if (width >= 1100)
-      assert.equal(await page.locator(".run-finding-option").count(), 3);
-    else await coupon.waitFor();
+    assert.equal(await page.locator(".run-finding-option").count(), 3);
+    assert.equal(
+      await page.getByRole("searchbox", { name: "Search findings" }).count(),
+      0,
+    );
     for (const old of [/Reported/, /Confirmed/, /Suspected/])
       assert.equal(await page.getByText(old).count(), 0);
     // The spend bar shows the share of the limit in color.
@@ -166,15 +167,7 @@ try {
       ),
       false,
     );
-    const summary =
-      width >= 1100
-        ? page.locator(".run-finding-detail")
-        : page.locator(".finding-summary").filter({
-            has: page.getByRole("heading", {
-              name: finding.title,
-              exact: true,
-            }),
-          });
+    const summary = page.locator(".run-finding-detail");
     assert(
       await summary.getByText(finding.impact!, { exact: true }).isVisible(),
     );
@@ -186,7 +179,7 @@ try {
     assert.equal(
       await summary
         .getByRole("link", {
-          name: width >= 1100 ? "Open full report" : "Review report",
+          name: "Open full report",
           exact: true,
         })
         .getAttribute("href"),
@@ -335,6 +328,14 @@ try {
   });
   await screenshotPage.setViewportSize({ width: 480, height: 960 });
   await screenshotPage.goto(`${app.origin}/#run/${run.id}`);
+  const firstRow = screenshotPage.locator(".run-finding-option").first();
+  await firstRow.focus();
+  await screenshotPage.keyboard.press("Enter");
+  const back = screenshotPage.getByRole("button", { name: "Back to findings" });
+  await back.click();
+  await firstRow.waitFor();
+  assert(await firstRow.evaluate((row) => row === document.activeElement));
+  await firstRow.click();
   const preview = screenshotPage.getByRole("img", {
     name: `Saved evidence for ${finding.title}`,
     exact: true,
@@ -1053,6 +1054,40 @@ try {
       fullPage: true,
     });
   }
+  // Search starts with the tenth finding. Filtering must not change the run total.
+  const extra = Array.from({ length: 8 }, (_, index) =>
+    app.store.insert("finding", {
+      ...unconfirmed,
+      title: `Shipping total ${index + 1}`,
+      severity: "low",
+      fingerprint: `shipping-${index}`,
+    }),
+  );
+  await page.reload();
+  const rows = page.locator(".run-finding-option");
+  await rows.nth(8).waitFor();
+  const search = page.getByRole("searchbox", { name: "Search findings" });
+  assert.equal(await search.count(), 0);
+  extra.push(
+    app.store.insert("finding", {
+      ...unconfirmed,
+      title: "Duplicate charge on retry",
+      severity: "critical",
+      fingerprint: "charge-retry",
+    }),
+  );
+  await page.reload();
+  await search.fill("SHIPPING");
+  assert.equal(await rows.count(), 8);
+  await page.getByRole("button", { name: "Filter by severity" }).click();
+  await page.getByRole("menuitemradio", { name: /Critical/ }).click();
+  await page.getByText("No matching findings").waitFor();
+  await search.fill("");
+  assert.equal(await rows.count(), 1);
+  assert.equal(await page.locator(".run-count").textContent(), "10");
+  await page.getByRole("button", { name: "Clear severity filter" }).click();
+  assert.equal(await rows.count(), 10);
+  for (const item of extra) app.store.remove("finding", item.id);
   app.store.remove("finding", unconfirmed.id);
   await page.goto("about:blank");
   await page.goto(`${app.origin}/#run/${run.id}`);
