@@ -182,12 +182,37 @@ test(
       member,
     );
     assert.equal(joined.status, 200, JSON.stringify(joined.data));
+    // Both requests time out before the project saves a tracker.
+    const both = async () => {
+      const id = await finding();
+      linear.loseNextResponse();
+      const teamId = linear.team.id;
+      const first = await call(`/findings/${id}/linear`, "POST", { teamId });
+      assert.equal(first.status, 409, JSON.stringify(first.data));
+      outage = true;
+      assert.equal(
+        (await call(`/findings/${id}/jira`, "POST", {})).status,
+        502,
+      );
+      outage = false;
+      return id;
+    };
     // Linear has the issue, but its text no longer names the finding.
     const hideIssue = () => {
       const issue = linear.created.at(-1)!;
       issue.description = "";
       return issue;
     };
+    const inLinear = await both(),
+      linearIssue = linear.created.at(-1)!;
+    const inJira = await both();
+    hideIssue();
+    const underJira = await both();
+    hideIssue();
+    const withKey = await both();
+    hideIssue();
+    const nowhere = await both();
+    hideIssue();
     const counts = () => [linear.created.length, sent.length];
     Object.assign(linear.otherTeam, { private: true });
     await t.test(
@@ -213,6 +238,37 @@ test(
       },
     );
     await choose("linear");
+    await t.test(
+      "two unconfirmed requests are each checked in their own tracker",
+      async () => {
+        const before = counts();
+        const linked = await file(inLinear);
+        assert.equal(linked.status, 200, JSON.stringify(linked.data));
+        assert.equal(linked.data.id, linearIssue.id);
+        const none = await file(nowhere);
+        assert.equal(none.status, 409);
+        assert.match(none.data.error, /^Linear has not confirmed/);
+        const source = async (findingId: string) =>
+          (await call(base + "-preview", "POST", { findingId })).data.issue
+            .sourceUrl;
+        found = { key: "FW-41", href: await source(inJira) };
+        const other = await file(inJira);
+        assert.equal(other.status, 200, JSON.stringify(other.data));
+        assert.equal(other.data.key, "FW-41");
+        await choose("jira");
+        found = { key: "FW-42", href: await source(underJira) };
+        const jira = await file(underJira);
+        assert.equal(jira.status, 200, JSON.stringify(jira.data));
+        assert.equal(jira.data.key, "FW-42");
+        found = undefined;
+        const key = await file(withKey, actor, { jiraKey: "FW-43" });
+        assert.equal(key.status, 200, JSON.stringify(key.data));
+        assert.equal(key.data.key, "FW-43");
+        assert.equal((await file(nowhere)).status, 409);
+        assert.deepEqual(counts(), before);
+        await choose("linear");
+      },
+    );
     await t.test(
       "a pending Linear issue is checked and linked after the team changes",
       async () => {
