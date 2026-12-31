@@ -38,11 +38,14 @@ function lineOf(source, index) {
 // The luxagent npm package is an empty placeholder that holds the name, so
 // installing it gives people nothing. Delete this rule once the command line
 // tool is released there.
-const NPM_PACKAGE = /(?<![\w./-])luxagent\b(?!-dev|\.dev)/g;
+const NPM_PACKAGE =
+  /(?:(?<![\w./-])|\bnpmjs\.com\/package\/)luxagent\b(?!-dev|\.dev)/g;
 for (const file of [
   "README.md",
+  "DEPLOYMENT.md",
   ...files("app", /\.tsx?$/),
   ...files("content", /\.md$/),
+  ...files("docs/content", /\.mdx$/),
   ...files("src", /\.ts$/),
   ...files("web", /\.tsx?$/),
 ]) {
