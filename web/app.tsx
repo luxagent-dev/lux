@@ -7196,6 +7196,8 @@ function FindingView({
             findingId={finding.id}
             status={fixStatus}
             wait={fixWait}
+            deploys={queueFinding.fixDeploys}
+            unavailable={finding.fixRequest?.checkUnavailable}
             deployed={!!finding.fixRequest?.deploymentId}
             merged={!!finding.fixRequest?.mergedRevision}
             request={request}

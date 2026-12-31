@@ -539,7 +539,8 @@ try {
     await heading(page, shared.titles[1]!).waitFor();
     await page.waitForLoadState("networkidle");
     await page.getByText("Keep the saved total.", { exact: true }).waitFor();
-    await page.getByText("Verification pending", { exact: true }).waitFor();
+    await page.getByText("Manual check", { exact: true }).waitFor();
+    await page.getByText("No deploys are connected to this project.").waitFor();
     for (const name of [
       "Mark fixed",
       "Undo",

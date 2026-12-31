@@ -44,6 +44,8 @@ export function FindingFixStatus({
   findingId,
   status,
   wait,
+  deploys,
+  unavailable,
   deployed,
   merged,
   request,
@@ -53,6 +55,8 @@ export function FindingFixStatus({
   findingId: string;
   status: FixStatus;
   wait?: FindingQueueDetail["fixWait"];
+  deploys?: boolean;
+  unavailable?: boolean;
   deployed: boolean;
   merged?: boolean;
   request: RequestFn;
@@ -78,6 +82,10 @@ export function FindingFixStatus({
       setBusy(false);
     }
   };
+  const manual =
+    status.state === "waiting_for_deploy" &&
+    !wait &&
+    (unavailable || deploys === false);
   const tone =
     status.state === "passed"
       ? "success"
@@ -99,6 +107,12 @@ export function FindingFixStatus({
             <>
               <CheckIcon /> Fixed
             </>
+          ) : manual ? (
+            unavailable ? (
+              "Verification unavailable"
+            ) : (
+              "Manual check"
+            )
           ) : status.state === "waiting_for_deploy" && wait === "busy" ? (
             "Agent busy"
           ) : status.state === "waiting_for_deploy" && wait === "deployment" ? (
@@ -107,7 +121,15 @@ export function FindingFixStatus({
             labels[status.state]
           )}
         </strong>{" "}
-        {sentence(status, wait, deployed)}
+        {manual
+          ? unavailable
+            ? readOnly
+              ? "Someone with run access can start a check."
+              : "Start a check to confirm the fix."
+            : readOnly
+              ? "No deploys are connected to this project."
+              : "No deploys are connected to this project, so check it now."
+          : sentence(status, wait, deployed)}
       </p>
       <div className="finding-fix-status-actions">
         {readOnly &&
