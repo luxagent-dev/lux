@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { Agent, Project } from "../src/domain.ts";
 import { projectRepository } from "../src/repository-address.ts";
 import { navigate, type RequestFn, type State } from "./model.ts";
@@ -38,6 +38,7 @@ function useChoices<T extends { id: string }>(
   initial: T[],
   more: boolean,
   request: RequestFn,
+  revision?: string,
 ) {
   const [extra, setExtra] = useState<T[]>([]);
   const [loaded, setLoaded] = useState(!more);
@@ -58,7 +59,7 @@ function useChoices<T extends { id: string }>(
       setExtra(items);
       setLoaded(true);
     },
-    [kind, request],
+    [kind, request, revision],
   );
   const error = useRead(more ? load : undefined);
   return {
@@ -98,26 +99,36 @@ export function SettingsScope({
     state.projects,
     !!state.history?.project,
     request,
+    state.revision,
   );
   const agents = useChoices(
     "agent",
     state.agents,
     byAgent && !!state.history?.agent,
     request,
+    state.revision,
   );
   const error = projects.error ?? agents.error;
-  if (error) return <ReadError {...error} />;
-  if (!projects.loaded || !agents.loaded)
-    return <p role="status">Loading settings…</p>;
   const project = projectId
     ? projects.items.find((item) => item.id === projectId)
     : projects.items[0];
   const choices = agents.items.filter(
     (item) => item.projectId === project?.id && !item.archivedAt,
   );
-  const agent = agentId
-    ? choices.find((item) => item.id === agentId)
-    : choices[0];
+  const agent = !byAgent
+    ? undefined
+    : agentId
+      ? choices.find((item) => item.id === agentId)
+      : choices[0];
+  const loaded = projects.loaded && agents.loaded;
+  const selected = agent?.id;
+  useEffect(() => {
+    if (!loaded || error || !project || (byAgent && agentId && !agent)) return;
+    if (!projectId || (selected && !agentId))
+      window.location.replace("#" + scopeRoute(page, project.id, selected));
+  }, [loaded, error, project, agent, projectId, agentId, selected, page]);
+  if (error) return <ReadError {...error} />;
+  if (!loaded) return <p role="status">Loading settings…</p>;
   const message = !project
     ? "Project unavailable."
     : !agent && byAgent
