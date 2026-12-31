@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 // Offline HTTP boundaries for S3 and model-provider deletion. Unrecognised
 // external requests fail; no test can allocate a real model or sandbox.
-export async function enterpriseStorage() {
+export async function enterpriseStorage(
+  accountReply?: (url: URL) => Response | undefined,
+) {
   const objects = new Map<string, Buffer>();
   const state = {
     rejectDelete: false,
@@ -140,6 +142,8 @@ export async function enterpriseStorage() {
       });
     if (["127.0.0.1", "localhost"].includes(url.hostname))
       return originalFetch(input, init);
+    const account = accountReply?.(url);
+    if (account) return account;
     throw Error("Unexpected external request in data controls journey.");
   };
   return {

@@ -1,6 +1,8 @@
 // Count admitted runs separately from saved investigations and waiting starts.
 // Only local Git and model metadata are available. No worker starts.
-import "./clerk-accounts.ts";
+import { clerkAccountReply } from "./clerk-accounts.ts";
+import { ClerkAPIResponseError } from "@clerk/backend/errors";
+import { identityDirectory } from "../src/identity.ts";
 import { settleReservation } from "../src/account-allowances.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -25,7 +27,8 @@ test(
   async (t) => {
     const f = await enterpriseFixture("repository-admission");
     t.after(f.close);
-    const storage = await enterpriseStorage();
+    // In test mode Clerk reads fetch on each call, after storage installs its guard.
+    const storage = await enterpriseStorage(clerkAccountReply);
     t.after(storage.close);
     const branches = ["main", "next"];
     const github = publicGithub({
@@ -132,6 +135,52 @@ test(
         assert.equal((await two.start(await two.create("main"))).status, 201);
         assert.equal((await one.store.active()).length, 2);
         assert.equal((await two.store.active()).length, 1);
+      },
+    );
+    await t.test(
+      "a retry logs the failed account check without its contents",
+      async (t) => {
+        const { store, create, start, release } = await workspace();
+        t.after(release);
+        const a = await create("main"),
+          b = await create("main");
+        assert.equal((await start(a)).status, 201);
+        assert.equal((await start(b)).status, 202);
+        await release();
+        const privateText =
+          "private-project alice@example.test Bearer secret-value";
+        t.mock.method(
+          await identityDirectory(),
+          "requireActiveAccount",
+          async () => {
+            throw new ClerkAPIResponseError(privateText, {
+              status: 503,
+              data: [{ code: "unexpected_error", message: privateText }],
+            });
+          },
+        );
+        const lines: string[] = [];
+        t.mock.method(console, "error", (line: string) => lines.push(line));
+        await startQueuedRun(store, b);
+        assert.equal(
+          (await store.get("agent", b)).queuedStart?.reason,
+          "retry",
+        );
+        assert.equal((await store.list("run")).length, 1);
+        const retries = lines.filter((line) =>
+          line.includes("Run admission will retry"),
+        );
+        assert.equal(retries.length, 1);
+        assert.deepEqual(JSON.parse(retries[0]!).error, {
+          step: "check access",
+          reason: "Clerk request failed",
+          code: "unexpected_error",
+          status: 503,
+        });
+        assert.doesNotMatch(
+          retries[0]!,
+          /private-project|alice@example|secret-value/,
+        );
       },
     );
     await t.test(
