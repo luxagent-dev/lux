@@ -9,6 +9,7 @@ export const automationTests = [
   "test/enterprise-directory.ts",
   "test/enterprise-service-accounts.ts",
   "test/enterprise-run-admission.ts",
+  "test/repository-admission.test.ts",
   "test/regression-hosted.test.ts",
   "test/repair-hosted.test.ts",
 ];
