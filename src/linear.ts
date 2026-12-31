@@ -370,15 +370,19 @@ async function saveLink(
   findingId: string,
   value: z.infer<typeof issue>,
   payload?: IssuePayload,
+  // This request reserved the finding and Linear has created the issue.
+  // Record it even if the finding or its settings changed during the send.
+  created = false,
 ) {
   return store.transaction(async () => {
     await requireAccountNotDeleted(store);
-    await guardIssue(
-      store,
-      await store.get("finding", findingId),
-      "linear",
-      payload,
-    );
+    if (!created)
+      await guardIssue(
+        store,
+        await store.get("finding", findingId),
+        "linear",
+        payload,
+      );
     await store.query(
       `INSERT INTO lux_linear_links(owner,finding_id,issue_id,issue_identifier,issue_url,issue_state_name,issue_state_type)
      VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(owner,finding_id) DO NOTHING`,
@@ -546,6 +550,8 @@ export async function createLinearIssue(
   // Checks access in the transaction that reserves the issue.
   checkAccess?: () => Promise<void>,
   payload?: IssuePayload,
+  // Looks for an earlier unconfirmed issue and never sends another.
+  recoverOnly = false,
 ) {
   const data = linearCreateSchema.parse(input);
   ensure(
@@ -567,6 +573,11 @@ export async function createLinearIssue(
     `SELECT a.team_id FROM lux_linear_creations a JOIN lux_linear_connections c
      ON c.owner=a.owner AND c.workspace_id=a.workspace_id WHERE a.owner=$1 AND a.finding_id=$2`,
     [store.owner, findingId],
+  );
+  ensure(
+    !recoverOnly || previousAttempt.rowCount,
+    "Connect Linear in Settings first.",
+    409,
   );
   const teamId =
     previousAttempt.rows[0]?.team_id ||
@@ -622,6 +633,11 @@ export async function createLinearIssue(
   // Recover older creations as well as a provider success whose response was lost.
   const recovered = await recover();
   if (recovered) return recovered;
+  ensure(
+    !recoverOnly,
+    "Linear has not confirmed this issue yet. Check again or link the issue from Linear.",
+    409,
+  );
   const reservation = await store.transaction(async () => {
     await requireAccountNotDeleted(store);
     await checkAccess?.();
@@ -682,6 +698,7 @@ export async function createLinearIssue(
       findingId,
       issue.parse(created.issueCreate.issue),
       payload,
+      true,
     );
     await store.query(
       "UPDATE lux_linear_creations SET state='linked' WHERE owner=$1 AND finding_id=$2",

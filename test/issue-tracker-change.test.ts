@@ -1,0 +1,282 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import test from "node:test";
+import { enterpriseFixture } from "./enterprise-fixture.ts";
+import { installLinearFixture } from "./linear-fixture.ts";
+
+test(
+  "personal projects keep issue access and pending requests across trackers",
+  { skip: !process.env.LUX_TEST_DATABASE_URL },
+  async (t) => {
+    const f = await enterpriseFixture("issue-tracker-change");
+    t.after(() => f.close());
+    process.env.LUX_RUNTIME = "local";
+    const actor = "user_owner",
+      member = "user_queue",
+      owner = "clerk:" + actor;
+    const linear = await installLinearFixture({ owner, pool: f.pool });
+    t.after(linear.restore);
+    let space = "FW",
+      outage = false,
+      found: { key: string; href: string } | undefined;
+    const sent: unknown[] = [];
+    const server = createServer(async (req, res) => {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      res.setHeader("content-type", "application/json");
+      const reply = (value: unknown, status = 200) => {
+        res.statusCode = status;
+        res.end(JSON.stringify(value));
+      };
+      if (req.url === "/rest/api/3/project/" + space)
+        return req.headers.authorization
+          ? reply({
+              key: space,
+              name: space,
+              issueTypes: [{ id: "1", name: "Bug", subtask: false }],
+            })
+          : reply({}, 403);
+      const issue = req.url?.match(/issue\/([A-Z]+)-\d+\?fields=project$/);
+      if (issue)
+        return reply({
+          key: req.url!.split("/").at(-1)!.split("?")[0],
+          fields: { project: { key: issue[1] } },
+        });
+      if (req.url === "/rest/api/3/search/jql")
+        return reply({
+          isLast: true,
+          issues: found
+            ? [
+                {
+                  key: found.key,
+                  fields: {
+                    description: {
+                      content: [
+                        {
+                          content: [
+                            {
+                              marks: [
+                                { type: "link", attrs: { href: found.href } },
+                              ],
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                  },
+                },
+              ]
+            : [],
+        });
+      if (req.url === "/rest/api/3/issue") {
+        sent.push(JSON.parse(body));
+        return outage ? reply({}, 503) : reply({ key: `${space}-12` });
+      }
+      reply({}, 404);
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    t.after(() => {
+      server.close();
+    });
+    const address = server.address();
+    assert(address && typeof address !== "string");
+    const call = (path: string, method = "GET", body?: unknown, who = actor) =>
+      f.call(who, path, method, body);
+    const connectJira = async (projectKey: string) => {
+      space = projectKey;
+      const saved = await call("/integrations/jira", "PUT", {
+        siteUrl: "http://127.0.0.1:" + address.port,
+        email: "a@example.test",
+        apiToken: "test-token",
+        projectKey,
+      });
+      assert.equal(saved.status, 200, JSON.stringify(saved.data));
+    };
+    await connectJira("FW");
+    const insert = async (kind: string, data: Record<string, unknown>) => {
+      const id = randomUUID();
+      await f.pool.query(
+        "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,$2,$3,$4)",
+        [owner, kind, id, { id, ...data }],
+      );
+      return id;
+    };
+    const project = await insert("project", { name: "Website" });
+    const finding = (projectId = project) =>
+      insert("finding", {
+        projectId,
+        status: "confirmed",
+        severity: "high",
+        title: "Checkout",
+        surface: "Checkout",
+        expected: "Paid once",
+        actual: "Paid twice",
+        steps: "Pay",
+        runId: randomUUID(),
+        createdAt: new Date().toISOString(),
+      });
+    const base = "/projects/" + project + "/issue";
+    let revision: string | null = null;
+    const choose = async (tracker: "linear" | "jira") => {
+      const [option] = (
+        await call("/issue-tracking/destinations?tracker=" + tracker)
+      ).data;
+      const saved = await call(base + "-tracking", "PUT", {
+        revision,
+        tracker,
+        destination: option.destination,
+        connection: option.connection,
+        mode: "manual",
+      });
+      assert.equal(saved.status, 200, JSON.stringify(saved.data));
+      revision = saved.data.revision;
+    };
+    const file = async (findingId: string, who = actor, more = {}) => {
+      const shown = await call(base + "-preview", "POST", { findingId }, who);
+      if (shown.status !== 200) return shown;
+      return call(
+        base,
+        "POST",
+        { findingId, preview: shown.data.preview, ...more },
+        who,
+      );
+    };
+
+    await t.test(
+      "existing shortcuts stay independent until a tracker is saved",
+      async () => {
+        const id = await finding();
+        const path = "/findings/" + id;
+        const first = await call(path + "/linear", "POST", {
+          teamId: linear.team.id,
+        });
+        assert.equal(first.status, 201, JSON.stringify(first.data));
+        const second = await call(path + "/jira", "POST", {});
+        assert.equal(second.status, 200, JSON.stringify(second.data));
+        assert.equal(second.data.key, "FW-12");
+      },
+    );
+    const invite = await call("/findings/team/invites", "POST", {
+      email: member + "@example.test",
+      role: "member",
+    });
+    const joined = await call(
+      "/findings/team/invites/accept",
+      "POST",
+      { token: new URL(invite.data.inviteUrl).searchParams.get("token") },
+      member,
+    );
+    assert.equal(joined.status, 200, JSON.stringify(joined.data));
+    await choose("linear");
+    await t.test(
+      "a queue member files in the tracker the owner chose",
+      async () => {
+        const id = await finding();
+        const result = await file(id, member);
+        assert.equal(result.status, 200, JSON.stringify(result.data));
+        assert.equal(linear.created.at(-1)!.team.id, linear.team.id);
+        assert.equal((await file(id, "user_outside")).status, 404);
+        // Settings and project lists stay with the owner.
+        assert.equal(
+          (await call(base + "-tracking", "GET", undefined, member)).status,
+          404,
+        );
+        const late = await finding();
+        const created = linear.created.length;
+        const shown = await call(
+          base + "-preview",
+          "POST",
+          { findingId: late },
+          member,
+        );
+        const transport = globalThis.fetch;
+        globalThis.fetch = async (input, init) => {
+          // Lose membership after the request starts and before it reserves.
+          await f.pool.query(
+            "DELETE FROM lux_finding_team_members WHERE owner=$1 AND user_id=$2",
+            [owner, member],
+          );
+          return transport(input, init);
+        };
+        try {
+          const refused = await call(
+            base,
+            "POST",
+            { findingId: late, preview: shown.data.preview },
+            member,
+          );
+          assert.equal(refused.status, 404, JSON.stringify(refused.data));
+        } finally {
+          globalThis.fetch = transport;
+        }
+        assert.equal(linear.created.length, created);
+      },
+    );
+    const lost = await finding(),
+      missing = await finding();
+    linear.loseNextResponse();
+    assert.equal((await file(lost)).status, 409);
+    await f.pool.query(
+      `INSERT INTO lux_linear_creations(owner,finding_id,workspace_id,team_id,state)
+       SELECT owner,$2,workspace_id,$3,'uncertain' FROM lux_linear_connections WHERE owner=$1`,
+      [owner, missing, linear.team.id],
+    );
+    await choose("jira");
+    await t.test(
+      "a pending Linear issue is found after moving to Jira",
+      async () => {
+        const created = linear.created.length,
+          requests = sent.length;
+        const result = await file(lost);
+        assert.equal(result.status, 200, JSON.stringify(result.data));
+        assert.equal(result.data.id, linear.created.at(-1)!.id);
+        // An unconfirmed request is never repeated in either tracker.
+        assert.equal((await file(missing)).status, 409);
+        assert.equal(linear.created.length, created);
+        assert.equal(sent.length, requests);
+      },
+    );
+    const timedOut = await finding(),
+      byKey = await finding();
+    outage = true;
+    assert.equal((await file(timedOut)).status, 502);
+    assert.equal((await file(byKey)).status, 502);
+    outage = false;
+    const requests = sent.length;
+    await t.test(
+      "an original Jira key still links after the space changes",
+      async () => {
+        await connectJira("OPS");
+        await choose("jira");
+        assert.equal(
+          (await file(byKey, actor, { jiraKey: "OPS-27" })).status,
+          409,
+        );
+        const result = await file(byKey, actor, { jiraKey: "FW-27" });
+        assert.equal(result.status, 200, JSON.stringify(result.data));
+        assert.equal(result.data.key, "FW-27");
+        assert.equal(sent.length, requests);
+      },
+    );
+    await choose("linear");
+    await t.test(
+      "a pending Jira issue is found after moving to Linear",
+      async () => {
+        const created = linear.created.length;
+        assert.equal((await file(timedOut)).status, 409);
+        const shown = await call(base + "-preview", "POST", {
+          findingId: timedOut,
+        });
+        found = { key: "FW-31", href: shown.data.issue.sourceUrl };
+        const result = await file(timedOut);
+        assert.equal(result.status, 200, JSON.stringify(result.data));
+        assert.equal(result.data.key, "FW-31");
+        assert.equal(sent.length, requests);
+        assert.equal(linear.created.length, created);
+      },
+    );
+  },
+);

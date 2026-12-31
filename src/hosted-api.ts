@@ -1834,6 +1834,10 @@ async function handleHostedAPI(
   );
   if (issues) {
     const projectId = issues[1]!;
+    // Queue members file in the tracker the queue's owner chose, as with the
+    // finding shortcuts. An agent's access stays in its own workspace.
+    const issueStore = (findingId: string) =>
+      access ? store : storeForFindingMember(store, owner, userId, findingId);
     if (issues[2] === "issue-access" && method === "PUT") {
       ensure(!access, "Manage issue access in the dashboard.", 403);
       return send(
@@ -1853,7 +1857,9 @@ async function handleHostedAPI(
       const { findingId } = issuePreviewInput.parse(
         await jsonBody(request, 512),
       );
-      return send(await previewIssue(store, projectId, findingId));
+      return send(
+        await previewIssue(await issueStore(findingId), projectId, findingId),
+      );
     }
     if (method === "POST" && issues[2] === "issue") {
       const authorize = access
@@ -1867,12 +1873,18 @@ async function handleHostedAPI(
             );
           }
         : undefined;
+      const input = await jsonBody(request, 1024);
+      const { findingId } = issuePreviewInput.strip().parse(input);
+      const workspace = await issueStore(findingId);
       return send(
         await runIssueAction(
-          store,
+          workspace,
           projectId,
-          await jsonBody(request, 1024),
+          input,
           authorize,
+          access
+            ? undefined
+            : () => asQueueMember(workspace, userId, async () => {}),
         ),
       );
     }

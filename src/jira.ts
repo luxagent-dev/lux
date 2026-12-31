@@ -473,6 +473,8 @@ export async function createJiraIssue(
   input: unknown,
   checkAccess: () => Promise<void>,
   payload?: IssuePayload,
+  // Looks for an earlier unconfirmed issue and never sends another.
+  recoverOnly = false,
 ) {
   const { jiraKey } = jiraRecoveryInput.parse(input);
   const ids = [store.owner, findingId];
@@ -541,8 +543,7 @@ export async function createJiraIssue(
       ensure(
         prior &&
           prior.site_url === row.site_url &&
-          prior.project_key === row.project_key &&
-          jiraKey.startsWith(row.project_key + "-"),
+          jiraKey.startsWith(prior.project_key + "-"),
         "Use the original Jira space and issue key.",
         409,
       );
@@ -562,7 +563,7 @@ export async function createJiraIssue(
           ),
         );
       ensure(
-        result.key === jiraKey && result.fields.project.key === row.project_key,
+        result.key === jiraKey && result.fields.project.key === prior.project_key,
         "Choose an issue in the original Jira space.",
         409,
       );
@@ -590,6 +591,7 @@ export async function createJiraIssue(
       // An empty search cannot prove that a timed-out write failed.
       return { waiting: true };
     }
+    if (recoverOnly) return { waiting: true };
     const attempt = await store.query(
       `INSERT INTO lux_jira_creations(owner,finding_id,site_url,project_key,state)
        VALUES($1,$2,$3,$4,'creating')
