@@ -11,7 +11,7 @@ import { SettingRoot } from "./ui";
 import { useContext as useInline } from "react";
 import { InlineId } from "./ui";
 import { ReadError, useRead } from "./read-error.tsx";
-import { useCallback, useState, useRef } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import { flushSync } from "react-dom";
 import { Button } from "@cloudflare/kumo/components/button";
 
@@ -160,6 +160,14 @@ export function FixSettingsDialog({
   type Status = { settings: RepairSettings; revision?: string };
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const refused = useRef(false);
+  // Save drops the focus while it is disabled. Return it after a refused
+  // save, unless the person has moved to another control.
+  useEffect(() => {
+    if (saving || !refused.current) return;
+    refused.current = false;
+    if (document.activeElement === document.body) submit.current?.focus();
+  }, [saving]);
   const installationId =
     settings?.installationId ||
     (chooseRepo ? installations?.[0]?.installation_id : undefined);
@@ -251,7 +259,7 @@ export function FixSettingsDialog({
       setError(
         cause instanceof Error ? cause.message : "Could not save fix settings.",
       );
-      requestAnimationFrame(() => submit.current?.focus());
+      refused.current = true;
     } finally {
       lock.current = false;
       setSaving(false);

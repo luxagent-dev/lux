@@ -25,7 +25,9 @@ async function headingLinks() {
   const link = page.locator('a[aria-label="Link to this section"]').nth(1);
   const shown = () =>
     link.evaluate(async (link) => {
-      await Promise.all(link.getAnimations().map((fade) => fade.finished));
+      await Promise.allSettled(
+        link.getAnimations().map((fade) => fade.finished),
+      );
       return getComputedStyle(link).opacity;
     });
   // A fade takes longer than its own time on a busy machine.

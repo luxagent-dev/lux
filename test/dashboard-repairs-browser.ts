@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { build } from "esbuild";
 import { chromium, type Page } from "playwright";
+import { repairSettingsSchema } from "../src/repair-plan.ts";
 import { readable } from "./solid-contrast.ts";
 
 const { outputFiles } = await build({
@@ -29,6 +30,7 @@ import {SettingsScope} from "./web/settings-scope.tsx";
 import {useUnsavedChanges} from "./web/use-unsaved-changes.ts";
 import {OpenAISettingsDialog} from "./web/dialogs.tsx";
 import {EditorDialog} from "./web/editor.tsx";
+import {FixSettingsDialog} from "./web/fix-settings.tsx";
 import {InlineId} from "./web/ui.tsx";
 import {DiffLine} from "./web/diff-line.tsx";
 import {CopyButton} from "./web/uiarc/copy-button/copy-button";
@@ -71,6 +73,7 @@ const views={
     const [state,setState]=React.useState({hosted:true,savedCredentials:{},projects:[{id:"shop",name:"Shop",origin:"https://shop.example"},{id:"blog",name:"Blog",origin:"https://blog.example"}],agents:[],runs:[],findings:[],limits:{},permissions:["credentials"]});
     return <InlineId.Provider value="editor"><EditorDialog editor={{type:"credential"}} state={state} request={request} refresh={async()=>setState((value)=>({...value,savedCredentials:{blog:["login"]}}))} close={()=>{window.left=true}} notify={message=>{window.notice=message}} confirmChoice={async()=>true} start={async()=>{}} onCreated={()=>{}} openProviderKeys={()=>{}} openConnections={()=>{}} windowOpen={false} windows={null}/></InlineId.Provider>;
   },
+  rules(){return <><label>Search settings<input/></label><InlineId.Provider value="project-fix-settings"><FixSettingsDialog projectId="shop" projectName="Shop" section="automatic-fixes" request={request} onClose={()=>{}} onSaved={()=>{}}/></InlineId.Provider></>},
   copy(){return <article><code>lux --help</code><CopyButton label="Copy command" iconOnly variant="plain" className="public-copy" value="lux --help"/></article>},
   diff(){return <><DiffLine row={{was:1,sign:"-",text:"total = 10"}} line="fix-line"/><DiffLine row={{now:1,sign:"+",text:"total = 20"}} line="fix-line"/></>},
   hold(){return <HoldToConfirm label="Hold to revoke" confirmedLabel="Revoked" duration={600} onConfirm={()=>{window.confirmed=(window.confirmed??0)+1}}/>},
@@ -508,6 +511,48 @@ await check(
     const hint = "[data-radix-popper-content-wrapper] > div";
     await page.locator(hint).waitFor();
     await readable(page.locator(hint));
+  },
+);
+
+await check(
+  "A refused save returns the focus only if nobody moved it",
+  async (page, _, open) => {
+    let refuse = () => {};
+    await open("/?view=rules", (path, method) => {
+      if (method === "PUT")
+        return new Promise((done) => {
+          refuse = () => done({ status: 409, error: "Connect GitHub." });
+        });
+      if (path.endsWith("/repairs"))
+        return { settings: repairSettingsSchema.parse({ enabled: false }) };
+      if (path === "/api/deployments/github")
+        return {
+          installations: [{ installation_id: 42, account_login: "acme" }],
+        };
+      return { repositories: [{ full_name: "acme/shop" }] };
+    });
+    await page.getByRole("switch").first().click();
+    const save = page.getByRole("button", { name: "Save", exact: true });
+    const search = page.getByLabel("Search settings");
+    for (const moved of [false, true]) {
+      await save.press("Enter");
+      await page.getByRole("button", { name: "Save settings" }).click();
+      await page.getByRole("button", { name: "Saving…" }).waitFor();
+      if (moved) await search.focus();
+      refuse();
+      await save.and(page.locator(":enabled")).waitFor();
+      await page.getByRole("alert").getByText("Connect GitHub.").waitFor();
+      // Two frames, so a late focus would show.
+      await page.evaluate(
+        () =>
+          new Promise((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(done)),
+          ),
+      );
+      await (moved ? search : save)
+        .and(page.locator(":focus"))
+        .waitFor({ timeout: 2000 });
+    }
   },
 );
 
