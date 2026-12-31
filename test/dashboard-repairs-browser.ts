@@ -68,8 +68,8 @@ const views={
   },
   keys(){return <InlineId.Provider value="openai-editor"><OpenAISettingsDialog model="" request={request} refresh={async()=>{}} close={()=>{window.left=true}}/></InlineId.Provider>},
   credential(){
-    const [state]=React.useState({hosted:true,projects:[{id:"shop",name:"Shop",origin:"https://shop.example"}],agents:[],runs:[],findings:[],limits:{},permissions:["credentials"]});
-    return <InlineId.Provider value="editor"><EditorDialog editor={{type:"credential"}} state={state} request={request} refresh={async()=>{}} close={()=>{window.left=true}} notify={message=>{window.notice=message}} confirmChoice={async()=>true} start={async()=>{}} onCreated={()=>{}} openProviderKeys={()=>{}} openConnections={()=>{}} windowOpen={false} windows={null}/></InlineId.Provider>;
+    const [state,setState]=React.useState({hosted:true,savedCredentials:{},projects:[{id:"shop",name:"Shop",origin:"https://shop.example"},{id:"blog",name:"Blog",origin:"https://blog.example"}],agents:[],runs:[],findings:[],limits:{},permissions:["credentials"]});
+    return <InlineId.Provider value="editor"><EditorDialog editor={{type:"credential"}} state={state} request={request} refresh={async()=>setState((value)=>({...value,savedCredentials:{blog:["login"]}}))} close={()=>{window.left=true}} notify={message=>{window.notice=message}} confirmChoice={async()=>true} start={async()=>{}} onCreated={()=>{}} openProviderKeys={()=>{}} openConnections={()=>{}} windowOpen={false} windows={null}/></InlineId.Provider>;
   },
   copy(){return <article><code>lux --help</code><CopyButton label="Copy command" iconOnly variant="plain" className="public-copy" value="lux --help"/></article>},
   diff(){return <><DiffLine row={{was:1,sign:"-",text:"total = 10"}} line="fix-line"/><DiffLine row={{now:1,sign:"+",text:"total = 20"}} line="fix-line"/></>},
@@ -467,6 +467,10 @@ await check(
 await check("Saving a credential stays on its page", async (page, _, open) => {
   await open("/?view=credential");
   const password = page.locator('input[type="password"]').first();
+  const project = page.getByRole("combobox", { name: "Project" });
+  await project.click();
+  await page.getByRole("option", { name: "Blog", exact: true }).click();
+  await page.getByText("No test login is saved.", { exact: true }).waitFor();
   await page
     .getByLabel(/username/i)
     .first()
@@ -481,6 +485,15 @@ await check("Saving a credential stays on its page", async (page, _, open) => {
       document.querySelector<HTMLInputElement>('input[type="password"]')
         ?.value === "",
   );
+  // The page shows what was saved, for the project it was saved in.
+  await page.getByText("A test login is saved.").waitFor();
+  assert.match(await project.innerText(), /Blog/);
+  await page
+    .getByRole("button", { name: "Save credential" })
+    .waitFor({ state: "detached" });
+  await project.click();
+  await page.getByRole("option", { name: "Shop", exact: true }).click();
+  await page.getByText("No test login is saved.", { exact: true }).waitFor();
   assert.equal(
     await page.evaluate(() => Reflect.get(window, "left")),
     undefined,

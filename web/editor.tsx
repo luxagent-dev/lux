@@ -420,7 +420,8 @@ export function EditorDialog({
     state.runs.some(
       (run) => run.agentId === editor.id && !terminalRun(run.state),
     );
-  const [defaults] = useState(() => draftFor(editor, state));
+  const [defaults, setDefaults] = useState(() => draftFor(editor, state));
+  const [credentialSaves, setCredentialSaves] = useState(0);
   const [draft, setDraft] = useState(defaults);
   const inline = useInline(InlineId) === "editor",
     dirty = JSON.stringify(defaults) !== JSON.stringify(draft);
@@ -749,8 +750,17 @@ export function EditorDialog({
         );
         notify("Credential saved.");
         await refresh();
-        if (inline) setDraft(defaults);
-        else close();
+        if (inline) {
+          // The settings page has no window to close. Show what was saved.
+          const next = {
+            ...defaults,
+            projectId: draft.projectId,
+            credentialKind: draft.credentialKind,
+          };
+          setDefaults(next);
+          setDraft(next);
+          setCredentialSaves((value) => value + 1);
+        } else close();
         return;
       }
       if (editor.type === "project") {
@@ -1110,6 +1120,7 @@ export function EditorDialog({
           ) : null}
           {editor.type === "credential" ? (
             <CredentialFields
+              key={credentialSaves}
               request={request}
               draft={draft}
               projectItems={projectItems}
@@ -1767,15 +1778,17 @@ function CredentialFields({
   configured: boolean;
   removeLogin: () => Promise<void>;
 }) {
-  const [loginConfigured, setLoginConfigured] = useState(configured);
+  // A member with limited access can't read this with the workspace.
+  const [readConfigured, setReadConfigured] = useState(false);
+  const loginConfigured = bounded ? readConfigured : configured;
   const readLogin = useCallback(
     async (signal: AbortSignal) => {
       if (!bounded || !draft.projectId) return;
-      setLoginConfigured(false);
+      setReadConfigured(false);
       const status = await request<{ configured: boolean }>(
         `/api/projects/${draft.projectId}/login-credentials`,
       );
-      if (!signal.aborted) setLoginConfigured(status.configured);
+      if (!signal.aborted) setReadConfigured(status.configured);
     },
     [bounded, draft.projectId, request],
   );
