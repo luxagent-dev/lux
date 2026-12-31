@@ -3,11 +3,11 @@
 // plus ".md". The pages are built from these files, so a file that a page can't
 // read stops the build.
 export const contentPages = {
-  "guides/test-mcp-server": "Test an MCP server",
-  "guides/preview-deployments": "Test preview deployments",
-  "guides/beyond-code-review": "Test pull requests beyond code review",
   "guides/claude-code-and-codex": "Use Lux in Claude Code and Codex",
-  "guides/keep-bugs-fixed": "Lux and Playwright",
+  "guides/beyond-code-review": "Find bugs outside the pull request",
+  "guides/keep-bugs-fixed": "Keep a fixed bug from coming back",
+  "guides/preview-deployments": "Test preview deployments",
+  "guides/test-mcp-server": "Test an MCP server",
 } as const;
 export type ContentPath = keyof typeof contentPages;
 
