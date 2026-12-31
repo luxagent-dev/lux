@@ -2,6 +2,7 @@ import { prepareFinancialErasure } from "./run-attribution.ts";
 import { randomUUID } from "node:crypto";
 import { PostgresStore, database } from "./postgres.ts";
 import { ensure, UserError } from "./domain.ts";
+import { eachOwnerTogether } from "./settled.ts";
 import type { Run } from "./domain.ts";
 import { runFinished } from "./run-transitions.ts";
 import { command } from "./hosted-runs.ts";
@@ -268,8 +269,7 @@ export async function processRunDataDeletions(
     [limit],
   );
   let processed = 0;
-  for (const claimed of jobs.rows) {
-    if (Date.now() >= deadline) break;
+  const erase = async (claimed: (typeof jobs.rows)[number]) => {
     const store = new PostgresStore(claimed.owner);
     try {
       for (let step = 0; step < 6 && Date.now() < deadline; step++) {
@@ -304,7 +304,9 @@ export async function processRunDataDeletions(
       );
     }
     processed++;
-  }
+  };
+  // Each waits for storage and its provider.
+  await eachOwnerTogether(jobs.rows, deadline, erase);
   return processed;
 }
 
