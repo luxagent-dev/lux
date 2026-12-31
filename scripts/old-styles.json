@@ -25,7 +25,7 @@
     "color #626262": 1,
     "color #6a737d": 14,
     "color #6e6e6e": 1,
-    "color #767676": 2,
+    "color #767676": 1,
     "color #7c7c7c": 3,
     "color #7ee787": 1,
     "color #8a8a8a": 9,
@@ -202,7 +202,6 @@
   },
   "app/homepage/console-parts.tsx": {
     "color #2c2c2c": 1,
-    "color #767676": 1,
     "color #8f8f8d": 1,
     "color #9a9a98": 1,
     "color #9a9a9a": 3,

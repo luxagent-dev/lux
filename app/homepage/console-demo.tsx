@@ -1,5 +1,6 @@
 "use client";
 
+import { Readout } from "../../web/uiarc/animated-counter/animated-counter";
 import {
   useCallback,
   useEffect,
@@ -818,7 +819,8 @@ export function ConsoleDemo() {
               {at >= 0 && (
                 <div className="ml-auto flex items-center max-lg:hidden">
                   <span className="mr-2 whitespace-nowrap tabular-nums text-[#858585]">
-                    {at + 1} of {list.length}
+                    <Readout value={at + 1} /> of{" "}
+                    <Readout value={list.length} />
                   </span>
                   {[-1, 1].map((step) => (
                     <button

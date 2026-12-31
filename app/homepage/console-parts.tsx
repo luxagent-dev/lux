@@ -1,3 +1,4 @@
+import { Readout } from "../../web/uiarc/animated-counter/animated-counter";
 import type { ComponentProps, ComponentType, ReactNode } from "react";
 import {
   CHECKING_FIX,
@@ -358,7 +359,9 @@ export function Group({
     <>
       <span className="text-[#9a9a98]">{title}</span>
       {count !== undefined && (
-        <span className="tabular-nums text-[#767676]">{count}</span>
+        <span className="tabular-nums text-[#858585]">
+          <Readout value={count} />
+        </span>
       )}
     </>
   );

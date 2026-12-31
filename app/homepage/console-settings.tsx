@@ -1,5 +1,6 @@
 "use client";
 
+import { Readout } from "../../web/uiarc/animated-counter/animated-counter";
 import {
   useState,
   type Dispatch,
@@ -301,7 +302,8 @@ function Usage({ app, prefs }: Page) {
                 Monthly spending
               </span>
               <span className="tabular-nums text-[#c4c4c2]">
-                {dollars(spent)} / {dollars(most)}
+                <Readout value={spent} text={dollars(spent)} /> /{" "}
+                <Readout value={most} text={dollars(most)} />
               </span>
             </p>
             <Bar
@@ -311,7 +313,7 @@ function Usage({ app, prefs }: Page) {
           </li>
           <Row name="Active runs">
             <span className="tabular-nums text-[#c4c4c2]">
-              {active} / {allowance.atOnce}
+              <Readout value={active} /> / <Readout value={allowance.atOnce} />
             </span>
           </Row>
           <Row
@@ -341,7 +343,7 @@ function Usage({ app, prefs }: Page) {
                 <span className="text-[#dcdcda]">{p.name}</span>
                 <Bar share={share} label={`${share} percent`} />
                 <span className="text-right tabular-nums text-[#c4c4c2]">
-                  {dollars(cost)}
+                  <Readout value={cost} text={dollars(cost)} />
                 </span>
               </li>
             );
