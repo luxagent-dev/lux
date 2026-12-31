@@ -46380,7 +46380,7 @@
       "number": 2056,
       "head": "ca2505eb4681a828bdf11591b6b594ba57650e17",
       "devSha": "ca2505eb4681a828bdf11591b6b594ba57650e17",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2026-12-31T15:48:30.225Z",
       "requestedAt": "2026-12-31T15:48:16.000Z",
       "separateRelease": false,
@@ -46392,7 +46392,8 @@
         "base": "807b04655b72e1cf8356a15f952c03b8c16e3061",
         "head": "ca2505eb4681a828bdf11591b6b594ba57650e17",
         "branch": "lux-queue/candidate/2056-ca2505eb4681-807b04655b72"
-      }
+      },
+      "error": "GitHub POST /actions/workflows/queue-integration.yml/dispatches failed (500)."
     }
   ],
   "release": null,
