@@ -444,7 +444,7 @@ try {
           .waitFor();
         assert.equal(new URL(page.url()).hash, "#console");
       }
-      const back = product.getByRole("button", { name: "All reviews" });
+      await product.getByRole("button", { name: "All reviews" }).waitFor();
       if (name === "desktop") {
         await search.hover();
         const tip = await page.waitForFunction(
