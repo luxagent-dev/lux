@@ -82,7 +82,11 @@ try {
     const company = (
       await f.call(user, "/workspaces", "POST", { name: "Northstar" })
     ).data.owner;
-    const join = async (name: string, pipeline?: string) => {
+    const join = async (
+      name: string,
+      role: "admin" | "operator",
+      pipeline?: string,
+    ) => {
       const person = `user_${name}_${randomUUID().slice(0, 8)}`;
       const invited = await f.call(
         user,
@@ -90,7 +94,7 @@ try {
         "POST",
         {
           email: `${person}@example.test`,
-          role: pipeline ? "admin" : "operator",
+          role,
         },
         company,
       );
@@ -138,22 +142,24 @@ try {
       "UPDATE lux_workspace_members SET email=$2 WHERE owner=$1",
       [company, "priya@northstar.dev"],
     );
-    const maya = await join("maya", "Release pipeline");
-    const lucas = await join("lucas", "Build pipeline");
-    const nina = await join("nina");
+    const maya = await join("maya", "admin", "Release pipeline");
+    const lucas = await join("lucas", "admin", "Build pipeline");
+    const nina = await join("nina", "operator");
     const image = `sha256:${"a".repeat(64)}`;
-    const connector = await f.call(
-      maya.person,
-      "/workspace/connectors",
-      "POST",
-      {
-        name: "Office network",
-        origins: ["https://staging.northstar.dev"],
-        image,
-        capacity: 1,
-      },
-      company,
-    );
+    const createConnector = (person: string, name: string) =>
+      f.call(
+        person,
+        "/workspace/connectors",
+        "POST",
+        {
+          name,
+          origins: ["https://staging.northstar.dev"],
+          image,
+          capacity: 1,
+        },
+        company,
+      );
+    const connector = await createConnector(maya.person, "Office network");
     assert.equal(connector.status, 200);
     const { page, context } = await app.page(user, company, width, theme);
     const shot = async (name: string) => {
@@ -318,6 +324,27 @@ try {
       .getByRole("heading", { name: "Service accounts", exact: true })
       .waitFor();
     await row.getByText("Administrator · 1 token to rotate").waitFor();
+
+    const evan = await join("evan", "admin");
+    assert.equal(
+      (await createConnector(evan.person, "Lab network")).status,
+      200,
+    );
+    await page.goto(page.url().split("#")[0]!);
+    await app.openSettings(page, width, "Members");
+    await remove(evan.email);
+    await staying.getByText("Lab network").waitFor();
+    assert.equal(await stopping.count(), 0);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await dialog.waitFor({ state: "detached" });
+    const connectorRole = page.getByRole("combobox", {
+      name: `Role for ${evan.email}`,
+    });
+    await connectorRole.click();
+    await page.getByRole("option", { name: "Operator" }).click();
+    await connectorRole.filter({ hasText: "Operator" }).or(dialog).waitFor();
+    assert.equal(await dialog.isVisible(), false);
+    assert.match((await connectorRole.textContent())!, /Operator/);
     await context.close();
     const member = await app.page(nina.person, company, width, theme);
     await app.openSettings(member.page, width, "Members");

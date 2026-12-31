@@ -441,7 +441,10 @@ export function WorkspaceMembers({
     }
   };
   // What happens to the tokens and connectors a member created, or nothing.
-  const tokenNote = async (memberId: string) => {
+  const tokenNote = async (
+    memberId: string,
+    action: "remove" | "change-role",
+  ) => {
     const [{ accounts, tokens }, connectors] = await Promise.all([
       request<{
         accounts: ServiceAccountSummary[];
@@ -473,7 +476,11 @@ export function WorkspaceMembers({
           stops: false,
         });
     }
-    if (!items.length) return null;
+    if (
+      !items.length ||
+      (action === "change-role" && !items.some((item) => item.stops))
+    )
+      return null;
     return [true, false].map((stops) => {
       const group = items.filter((item) => item.stops === stops);
       const heading = stops ? "Will stop working" : "Will keep working";
@@ -575,7 +582,7 @@ export function WorkspaceMembers({
                       void act(async () => {
                         const note =
                           member.role === "admin" && role !== "admin"
-                            ? await tokenNote(member.id)
+                            ? await tokenNote(member.id, "change-role")
                             : "";
                         if (
                           note &&
@@ -642,7 +649,7 @@ export function WorkspaceMembers({
                           variant="danger"
                           onClick={() =>
                             void act(async () => {
-                              const note = await tokenNote(member.id);
+                              const note = await tokenNote(member.id, "remove");
                               const yes = await confirmChoice(
                                 `Remove ${label}?`,
                                 "They lose access to this workspace right away. Their runs and findings stay.",
