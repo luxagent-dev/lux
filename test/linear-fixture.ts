@@ -79,17 +79,14 @@ export async function installLinearFixture(
     else if (query.includes("issueSearch"))
       data = { issueSearch: { nodes: [existing] } };
     else if (query.includes("issues(")) {
-      const { id, team, title, description } = variables.filter;
+      // A search by title finds everything in reach, whatever its words.
+      const { id, team, description } = variables.filter ?? {};
       data = {
         issues: {
           nodes: [existing, privateIssue, ...created].filter(
             (issue) =>
               (!id || issue.id === id.eq) &&
               (!team || (team.id.in ?? [team.id.eq]).includes(issue.team.id)) &&
-              (!title ||
-                issue.title
-                  .toLowerCase()
-                  .includes(title.containsIgnoreCase.toLowerCase())) &&
               (!description ||
                 ("description" in issue &&
                   issue.description.includes(description.contains))),
