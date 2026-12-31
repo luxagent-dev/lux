@@ -859,6 +859,7 @@ export function Dashboard({
       method = "GET",
       data?: unknown,
       headers?: Record<string, string>,
+      signal?: AbortSignal,
     ) => {
       // Ready + 401 -> renew Clerk's token once and retry once. A failed
       // renewal or a second 401 -> expired. Expired requests stay local until
@@ -873,6 +874,7 @@ export function Dashboard({
       const send = () =>
         fetch(path, {
           method,
+          signal,
           headers: {
             "Content-Type": "application/json",
             ...(selectedOwner ? { "X-Lux-Workspace": selectedOwner } : {}),
@@ -1505,10 +1507,23 @@ export function Dashboard({
       description: string,
       action = "Continue",
       destructive = false,
+      details?: ReactNode | Promise<ReactNode>,
     ) =>
-      new Promise<boolean>((resolve) =>
-        setConfirmation({ title, description, action, destructive, resolve }),
-      ),
+      new Promise<boolean>((resolve) => {
+        const choice = { title, description, action, destructive, resolve };
+        if (!(details instanceof Promise)) {
+          setConfirmation({ ...choice, details });
+          return;
+        }
+        setConfirmation({ ...choice, pending: true });
+        void details.then((content) => {
+          setConfirmation((current) =>
+            current?.resolve === resolve
+              ? { ...choice, details: content }
+              : current,
+          );
+        });
+      }),
     [],
   );
   const closeConfirmation = (confirmed: boolean) => {

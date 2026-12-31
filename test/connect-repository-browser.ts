@@ -14,7 +14,7 @@
 // the typed task; a refusal on GitHub or a missing AI key says nothing useful.
 // Built dashboard, real handlers and PostgreSQL; sign-in and GitHub are synthetic.
 // Evidence: test-results/enterprise/connect-repository-browser.
-import "./clerk-accounts.ts";
+import { clerkAccountReply } from "./clerk-accounts.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Page } from "playwright";
@@ -30,7 +30,7 @@ import { INVESTIGATION_TASK } from "../src/test-defaults.ts";
 import { testMatrix } from "../scripts/test-cases.mjs";
 
 const f = await enterpriseFixture("connect-repository");
-const storage = await enterpriseStorage();
+const storage = await enterpriseStorage(clerkAccountReply);
 const github = publicGithub({
   "acme/storefront": ["main", "release"],
   "northwind/invoices": ["main", "next", "release/2.x"],

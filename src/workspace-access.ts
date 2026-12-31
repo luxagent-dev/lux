@@ -92,6 +92,7 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "GET /workspace/billing/invoices": { roles: ["admin", "billing"] },
   "PUT /operator/workspace-billing": { roles: [] },
   "PUT /operator/workspace-allowance": { roles: [] },
+  // Only administrators receive the connector token creator.
   "GET /workspace/connectors": { roles: ["admin", "operator", "viewer"] },
   "POST /workspace/connectors": { roles: ["admin"] },
   "PUT /workspace/connectors/{id}": { roles: ["admin"] },
@@ -110,6 +111,7 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "PUT /workspace/audit/stream": { roles: ["admin"] },
   "DELETE /workspace/audit/stream": { roles: ["admin"] },
   "GET /workspace/service-accounts/{id}/tokens": { roles: ["admin"] },
+  // Only administrators receive the token summaries and their creators.
   "GET /workspace/service-accounts": { roles: ["admin", "operator", "viewer"] },
   "POST /workspace/service-accounts": { roles: ["admin"] },
   "PATCH /workspace/service-accounts/{id}": { roles: ["admin"] },
