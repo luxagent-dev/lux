@@ -420,14 +420,49 @@ export async function directorySchedules(
               [store.owner, company.data.projectId],
             );
           }
-          await waitingCrons(owners, directory, 3, 0, failures, "hosted");
+          await waitingCrons(
+            owners,
+            directory,
+            3,
+            0,
+            failures,
+            "hosted",
+            "project",
+          );
           // Now all twenty older alternatives also need a hosted slot.
           await personal.query(
             `UPDATE lux_records SET data=data||'{"execution":"openai_hosted"}'
              WHERE kind='agent' AND id=ANY($1)`,
             [competitors],
           );
-          await waitingCrons(owners, directory, 3, 1, failures, "hosted");
+          await waitingCrons(
+            owners,
+            directory,
+            3,
+            1,
+            failures,
+            "hosted",
+            "hosted",
+          );
+          // After two extra checks at recovery, 18 competitors and three
+          // personal waits remain. Rotate the omitted row across all three
+          // personal owners and one company, keeping the same start mod 20.
+          for (const [offset, order] of [
+            [41, "abc"],
+            [61, "cba"],
+            [81, "acb"],
+            [21, "abc"],
+          ] as const)
+            await waitingCrons(
+              owners,
+              directory,
+              3,
+              1,
+              failures,
+              "hosted",
+              "hosted",
+              { offset, order },
+            );
         }
       }
       for (let start = 0; start < 5; start++) {
@@ -462,12 +497,22 @@ async function waitingCrons(
   start: number,
   failures: string[],
   limit: "workspace" | "shared" | "hosted" | "project" = "workspace",
+  competitors?: "project" | "hosted",
+  replay?: { offset: number; order: string },
 ) {
   const shared = limit === "shared";
+  const label = competitors
+    ? `${limit} with 20 ${competitors} competitors`
+    : limit;
   // Replay complete minutes in the past so PostgreSQL also sees each retry
   // as due. The next daily occurrence stays in the future.
   const minute = 60000;
-  const first = Math.floor(Date.now() / minute / 20) * 20 - 40 + start;
+  const first = replay
+    ? Math.floor((Date.now() / minute - 120) / 420) * 420 + replay.offset
+    : Math.floor(Date.now() / minute / 20) * 20 - 40 + start;
+  const trace =
+    limit === "hosted" && count === 3 && (start === 1 || competitors);
+  const scenario = `${label} start=${start} phase=${first % 21} order=${replay?.order ?? "random"}`;
   const due = first * minute;
   const crons = [];
   const blockers: { store: PostgresStore; id: string }[] = [];
@@ -488,7 +533,10 @@ async function waitingCrons(
   }
   const common = new PostgresStore(`clerk:${randomUUID()}`);
   for (let i = 0; i < count; i++) {
-    const store = shared ? common : new PostgresStore(`clerk:${randomUUID()}`);
+    const owner = replay
+      ? `recovery${replay.offset}_${replay.order[i]}`
+      : randomUUID();
+    const store = shared ? common : new PostgresStore(`clerk:${owner}`);
     const { id, release } = await personalCron(
       store,
       due,
@@ -504,6 +552,7 @@ async function waitingCrons(
       id,
       release,
       last: -1,
+      next: due,
       gap: 0,
       open: 12 + (shared ? i : 0),
     });
@@ -549,6 +598,7 @@ async function waitingCrons(
           await db.query("DELETE FROM lux_jobs WHERE run_id=$1", [run.id]);
         }
       }
+      const occupied = trace ? await hostedRunCount(db) : undefined;
       const started = performance.now();
       const rows = await dueSchedules(first + tick);
       const checked = new Set<string>();
@@ -583,14 +633,31 @@ async function waitingCrons(
       }
       if (start === 0 && tick <= 4)
         console.log(
-          `outage limit=${limit} count=${count} shared=${shared} tick=${tick} checked=${checked.size} reads=${directory.clerkRequests - before} ms=${Math.round(performance.now() - started)}`,
+          `outage limit=${label} count=${count} shared=${shared} tick=${tick} checked=${checked.size} reads=${directory.clerkRequests - before} ms=${Math.round(performance.now() - started)}`,
         );
+      const personal = [];
       for (const cron of crons) {
         if (tick <= cron.open) {
           cron.gap = Math.max(cron.gap, tick - cron.last);
           if (checked.has(cron.id)) cron.last = tick;
         }
         const saved = await cron.store.get("agent", cron.id);
+        if (trace) {
+          const row = rows.find((r) => r.id === cron.id);
+          personal.push({
+            selected: !row ? "out" : row.standby ? "standby" : "primary",
+            defer: row?.defer,
+            checked: checked.has(cron.id),
+            retryAgeSec: (now - cron.next) / 1000,
+            sinceSec:
+              saved.scheduleWaitingSince &&
+              (saved.scheduleWaitingSince - due) / 1000,
+            nextSec: saved.nextRunAt && (saved.nextRunAt - due) / 1000,
+            starts: saved.scheduledRunsTotal ?? 0,
+            skips: saved.skippedScheduledRuns ?? 0,
+          });
+        }
+        cron.next = saved.nextRunAt ?? Infinity;
         if (tick < cron.open) {
           assert.equal(saved.scheduledRunsTotal, undefined);
           if (cron.last >= 0 && !saved.skippedScheduledRuns) {
@@ -608,7 +675,7 @@ async function waitingCrons(
             saved.skippedScheduledRuns
           )
             failures.push(
-              `${limit} ${count} cron(s), start ${start}: gap ${cron.gap}, last ${cron.last}, ${runs.length} starts, ${saved.lastScheduleSkipReason ?? saved.scheduleDisabledReason ?? "no skip"}`,
+              `${scenario} ${count} cron(s): gap ${cron.gap}, last ${cron.last}, ${runs.length} starts, ${saved.lastScheduleSkipReason ?? saved.scheduleDisabledReason ?? "no skip"}`,
             );
           else {
             assert.equal(runs[0]!.agentId, cron.id);
@@ -622,6 +689,23 @@ async function waitingCrons(
           }
         }
       }
+      if (trace)
+        console.log(
+          "recovery",
+          JSON.stringify({
+            scenario,
+            tick,
+            occupied,
+            checked: checked.size,
+            extraCandidates: rows.filter((r) => r.standby).length,
+            directoryChecks: rows.filter(
+              (r) => r.directory && checked.has(r.id),
+            ).length,
+            reads: directory.clerkRequests - before,
+            elapsedMs: Math.round(performance.now() - started),
+            personal,
+          }),
+        );
     }
   } finally {
     clock.mock.restore();
