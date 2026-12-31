@@ -405,6 +405,7 @@ export function WorkspaceMembers({
     description: string,
     action: string,
     destructive?: boolean,
+    details?: ReactNode,
   ) => Promise<boolean>;
 }) {
   const [details, setDetails] = useState<WorkspaceDetails>();
@@ -453,37 +454,43 @@ export function WorkspaceMembers({
         !token.stopped &&
         token.creators.some((person) => person.memberId === memberId),
     );
-    const listed = (names: string[]) =>
-      `${names.slice(0, 5).join("; ")}${names.length > 5 ? `; and ${names.length - 5} more` : ""}.`;
-    const named = (list: ServiceTokenSummary[]) =>
-      listed(
-        list.map((token) => {
-          const account = accounts.find(
-            (item) => item.id === token.serviceAccountId,
-          );
-          return account
-            ? `${token.name} (${account.name}, ${workspaceRoleLabels[account.role as WorkspaceRole]})`
-            : token.name;
-        }),
-      );
-    const running = connectors
-      .filter((item) => !item.revokedAt && item.tokenCreatedBy === memberId)
-      .map((item) => item.name);
-    const stopping = theirs.filter((token) => token.scopes.includes("admin"));
-    const staying = theirs.filter((token) => !token.scopes.includes("admin"));
-    return [
-      stopping.length
-        ? `Admin tokens they created stop working: ${named(stopping)}`
-        : "",
-      staying.length
-        ? `Other tokens they created keep working: ${named(staying)}`
-        : "",
-      running.length
-        ? `Private connectors they set up keep working: ${listed(running)}`
-        : "",
-    ]
-      .filter(Boolean)
-      .join(" ");
+    const items = theirs.map((token) => ({
+      id: token.id,
+      name: token.name,
+      detail: accounts.find((account) => account.id === token.serviceAccountId)
+        ?.name,
+      stops: token.scopes.includes("admin"),
+    }));
+    for (const connector of connectors) {
+      if (
+        !connector.revokedAt &&
+        connector.tokenCreatedBy?.memberId === memberId
+      )
+        items.push({
+          id: connector.id,
+          name: connector.name,
+          detail: "Private connector",
+          stops: false,
+        });
+    }
+    if (!items.length) return null;
+    return [true, false].map((stops) => {
+      const group = items.filter((item) => item.stops === stops);
+      const heading = stops ? "Will stop working" : "Will keep working";
+      return group.length ? (
+        <section key={heading} aria-label={heading}>
+          <h3 className="settings-subheading">{heading}</h3>
+          <ul className="record-list member-tokens">
+            {group.map((item) => (
+              <li key={item.id}>
+                <span>{item.name}</span>
+                <span>{item.detail}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null;
+    });
   };
   if (!details)
     return (
@@ -570,8 +577,10 @@ export function WorkspaceMembers({
                           note &&
                           !(await confirmChoice(
                             `Change ${label} to ${workspaceRoleLabels[role]}?`,
-                            note,
+                            "",
                             "Change role",
+                            false,
+                            note,
                           ))
                         )
                           return;
@@ -632,9 +641,10 @@ export function WorkspaceMembers({
                               const note = await tokenNote(member.id);
                               const yes = await confirmChoice(
                                 `Remove ${label}?`,
-                                `They lose access to this workspace right away. Their runs and findings stay.${note ? ` ${note}` : ""}`,
+                                "They lose access to this workspace right away. Their runs and findings stay.",
                                 "Remove",
                                 true,
+                                note,
                               );
                               if (yes)
                                 await request(

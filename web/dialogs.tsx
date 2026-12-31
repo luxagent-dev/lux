@@ -28,6 +28,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type ReactNode,
 } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
@@ -59,6 +60,7 @@ export interface Confirmation {
   description: string;
   action: string;
   destructive?: boolean;
+  details?: ReactNode;
   resolve: (confirmed: boolean) => void;
 }
 
@@ -100,7 +102,9 @@ export function ConfirmDialog({
             </Button>
           </>
         }
-      />
+      >
+        {confirmation.details}
+      </DialogFrame>
     </Dialog.Root>
   );
 }

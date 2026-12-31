@@ -1505,9 +1505,17 @@ export function Dashboard({
       description: string,
       action = "Continue",
       destructive = false,
+      details?: ReactNode,
     ) =>
       new Promise<boolean>((resolve) =>
-        setConfirmation({ title, description, action, destructive, resolve }),
+        setConfirmation({
+          title,
+          description,
+          action,
+          destructive,
+          details,
+          resolve,
+        }),
       ),
     [],
   );
