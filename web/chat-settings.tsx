@@ -1,4 +1,6 @@
 "use client";
+import { ConfirmAction } from "./confirmation.tsx";
+("use client");
 import SegmentedControl from "./uiarc/segmented-control/segmented-control";
 import { SearchField } from "./uiarc/search-field/search-field";
 import { MoreIcon } from "./icons";
@@ -297,20 +299,30 @@ function ChatDestination({
           >
             Send test message
           </Button>
-          <Button
-            variant="secondary-destructive"
-            className="connection-danger"
-            disabled={busy}
-            onClick={() =>
-              confirm("Disconnect " + name + "?") &&
+          <ConfirmAction
+            destructive
+            title={`Disconnect ${name}?`}
+            description={`Lux will stop sending alerts to this destination.`}
+            action="Disconnect"
+            onConfirm={() => {
               void act(async () => {
                 await request(`/api/account/webhook?kind=${kind}`, "DELETE");
                 notify(`${name} disconnected from Lux.`);
-              })
-            }
+              });
+            }}
           >
-            {kind === "slack" ? "Stop Lux alerts" : "Disconnect"}
-          </Button>
+            {(ask) => (
+              <Button
+                variant="secondary-destructive"
+                className="connection-danger"
+                disabled={busy}
+                type="button"
+                onClick={ask}
+              >
+                {kind === "slack" ? "Stop Lux alerts" : "Disconnect"}
+              </Button>
+            )}
+          </ConfirmAction>
         </div>
       ) : (
         <div className="chat-actions">
@@ -911,11 +923,12 @@ export function ConnectionsDialog({
             Save destination
           </Button>
           {selected?.configured && kind !== "slack" && kind !== "discord" ? (
-            <Button
-              variant="secondary-destructive"
-              disabled={busy}
-              onClick={() =>
-                confirm("Remove this destination?") &&
+            <ConfirmAction
+              destructive
+              title={`Remove this destination?`}
+              description={`Lux will stop sending events to ${selected.target || "this destination"}.`}
+              action="Remove destination"
+              onConfirm={() => {
                 void (async () => {
                   setBusy(true);
                   try {
@@ -934,11 +947,20 @@ export function ConnectionsDialog({
                   } finally {
                     setBusy(false);
                   }
-                })()
-              }
+                })();
+              }}
             >
-              Remove destination
-            </Button>
+              {(ask) => (
+                <Button
+                  variant="secondary-destructive"
+                  disabled={busy}
+                  type="button"
+                  onClick={ask}
+                >
+                  Remove destination
+                </Button>
+              )}
+            </ConfirmAction>
           ) : null}
         </div>
       </form>

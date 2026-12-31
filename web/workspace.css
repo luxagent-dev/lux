@@ -15323,6 +15323,26 @@ body input[type="number"]::-webkit-outer-spin-button {
   gap: var(--space-1);
   white-space: nowrap;
 }
+.pull-glyph {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: calc(var(--u)*1.25);
+  height: calc(var(--u)*1.25);
+  color: var(--arc-text-muted);
+}
+.pull-glyph svg + svg {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  background: var(--arc-surface);
+  border-radius: var(--radius-full);
+}
+.pull-state[data-pull="Blocked"] svg {
+  color: var(--color-kumo-warning);
+}
+.pull-state[data-pull="Ready to merge"] svg,
 .pull-state[data-pull="Open"] svg {
   color: var(--arc-success);
 }
@@ -15775,4 +15795,33 @@ body input[type="number"]::-webkit-outer-spin-button {
   padding: 0;
   border: 0;
   background: transparent;
+}
+
+.confirm-popover, .decision-context {
+  display: grid;
+  gap: var(--space-3);
+  color: var(--arc-text-secondary);
+}
+.confirm-popover :is(header,footer), .decision-context {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:var(--space-2);
+}
+.confirm-popover h2, .confirm-popover p {
+  margin:0;
+}
+.confirm-popover h2 {
+  font-size:var(--text-console);
+  color:var(--arc-foreground);
+  font-weight:var(--font-weight-medium);
+}
+.confirm-popover footer {
+  justify-content:flex-end;
+  flex-wrap:wrap;
+}
+.decision-context {
+  font-size:var(--text-sm);
+  overflow-wrap:anywhere;
+  flex-wrap:wrap;
 }

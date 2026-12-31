@@ -1,9 +1,4 @@
-import {
-  DraftPullIcon,
-  OpenPullIcon,
-  MergedPullIcon,
-  ClosePullRequestIcon,
-} from "./icons.tsx";
+import { PullStatus } from "./pull-status.tsx";
 export type PullState = "Draft" | "Open" | "Merged" | "Closed";
 export function PullReference({
   state,
@@ -14,20 +9,21 @@ export function PullReference({
   id: string;
   url: string;
 }) {
-  const Icon =
-    state === "Draft"
-      ? DraftPullIcon
-      : state === "Merged"
-        ? MergedPullIcon
-        : state === "Closed"
-          ? ClosePullRequestIcon
-          : OpenPullIcon;
   return (
     <span className="pull-reference">
-      <span className="pull-state" data-pull={state}>
-        <Icon />
-        {state} #{id}
-      </span>
+      <PullStatus
+        state={
+          (
+            {
+              Draft: "draft",
+              Open: "open",
+              Merged: "merged",
+              Closed: "closed",
+            } as const
+          )[state]
+        }
+        number={id}
+      />
       <a
         href={url}
         target="_blank"

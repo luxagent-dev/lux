@@ -66,56 +66,7 @@ import {
   type RunStartPhase,
 } from "./ui.tsx";
 
-export interface Confirmation {
-  title: string;
-  description: string;
-  action: string;
-  destructive?: boolean;
-  resolve: (confirmed: boolean) => void;
-}
-
-export function ConfirmDialog({
-  confirmation,
-  close,
-}: {
-  confirmation: Confirmation;
-  close: (confirmed: boolean) => void;
-}) {
-  return (
-    <Dialog.Root
-      open
-      role="alertdialog"
-      onOpenChange={(open) => {
-        if (!open) close(false);
-      }}
-    >
-      <DialogFrame
-        id="confirm-dialog"
-        title={confirmation.title}
-        description={confirmation.description}
-        onClose={() => close(false)}
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => close(false)}>
-              Cancel
-            </Button>
-            <Button
-              variant={
-                confirmation.destructive ? "secondary-destructive" : "secondary"
-              }
-              className={
-                confirmation.destructive ? undefined : "primary-action"
-              }
-              onClick={() => close(true)}
-            >
-              {confirmation.action}
-            </Button>
-          </>
-        }
-      />
-    </Dialog.Root>
-  );
-}
+export { ConfirmDialog, type Confirmation } from "./confirmation.tsx";
 
 /** Offered when an agent needs a key nobody saved and credits could pay for a
  * Claude model instead. Nothing changes until the person chooses. */

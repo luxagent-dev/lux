@@ -1,3 +1,4 @@
+import { ConfirmAction } from "./confirmation.tsx";
 import { ReadError, useRead } from "./read-error.tsx";
 import { useCallback, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
@@ -164,26 +165,28 @@ export function WorkspaceDirectorySettings({
             </form>
             {status.enabled ? (
               <>
-                <Button
-                  disabled={busy}
-                  onClick={() => {
-                    if (
-                      window.confirm(
-                        "Stop directory sync and allow manual membership changes? Existing synced grants will remain.",
-                      )
-                    )
-                      void act(async () => {
-                        await request("/api/workspace/directory", "PUT", {
-                          enabled: false,
-                          roles: status.roles,
-                        });
-                        setStatus({ ...status, enabled: false });
-                        await changed();
+                <ConfirmAction
+                  destructive
+                  title={`Stop directory sync?`}
+                  description={`You can change memberships manually. Existing access grants will remain.`}
+                  action="Stop sync"
+                  onConfirm={() => {
+                    void act(async () => {
+                      await request("/api/workspace/directory", "PUT", {
+                        enabled: false,
+                        roles: status.roles,
                       });
+                      setStatus({ ...status, enabled: false });
+                      await changed();
+                    });
                   }}
                 >
-                  Stop directory sync
-                </Button>
+                  {(ask) => (
+                    <Button disabled={busy} type="button" onClick={ask}>
+                      Stop directory sync
+                    </Button>
+                  )}
+                </ConfirmAction>
                 <Button
                   disabled={busy}
                   onClick={() =>

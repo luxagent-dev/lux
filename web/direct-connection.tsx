@@ -1,3 +1,4 @@
+import { ConfirmAction } from "./confirmation.tsx";
 import { useState, useEffect } from "react";
 import Button from "./uiarc/button/button";
 import { DropdownMenu } from "./uiarc/dropdown-menu/dropdown-menu";
@@ -66,21 +67,28 @@ export function Options({
 }) {
   return (
     <span className="provider-more">
-      <DropdownMenu
-        icon={<MoreIcon />}
-        label={service + " options"}
-        items={[
-          {
-            label: "Disconnect " + service,
-            disabled: busy,
-            destructive: true,
-            onSelect: () => {
-              if (confirm("Disconnect " + service + " from this workspace?"))
-                disconnect();
-            },
-          },
-        ]}
-      />
+      <ConfirmAction
+        destructive
+        title={`Disconnect ${service}?`}
+        description={`This workspace will lose its connection to ${service}.`}
+        action="Disconnect"
+        onConfirm={disconnect}
+      >
+        {(ask) => (
+          <DropdownMenu
+            icon={<MoreIcon />}
+            label={service + " options"}
+            items={[
+              {
+                label: "Disconnect " + service,
+                disabled: busy,
+                destructive: true,
+                onSelect: ask,
+              },
+            ]}
+          />
+        )}
+      </ConfirmAction>
     </span>
   );
 }

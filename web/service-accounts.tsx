@@ -1,3 +1,4 @@
+import { ConfirmAction } from "./confirmation.tsx";
 import { ReadError, useRead } from "./read-error.tsx";
 import { useCallback, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
@@ -170,25 +171,27 @@ export function ServiceAccountsDialog({
                 >
                   Edit
                 </Button>
-                <Button
-                  disabled={busy}
-                  onClick={() => {
-                    if (
-                      window.confirm(
-                        `Revoke ${account.name}? Its tokens and future automated starts will be denied.`,
-                      )
-                    )
-                      void act(async () => {
-                        await request(
-                          `/api/workspace/service-accounts/${account.id}`,
-                          "DELETE",
-                        );
-                        await load();
-                      });
+                <ConfirmAction
+                  destructive
+                  title={`Revoke access for ${account.name}?`}
+                  description={`Its tokens will stop working and it won’t be able to start new runs.`}
+                  action="Revoke access"
+                  onConfirm={() => {
+                    void act(async () => {
+                      await request(
+                        `/api/workspace/service-accounts/${account.id}`,
+                        "DELETE",
+                      );
+                      await load();
+                    });
                   }}
                 >
-                  Revoke
-                </Button>
+                  {(ask) => (
+                    <Button disabled={busy} type="button" onClick={ask}>
+                      Revoke
+                    </Button>
+                  )}
+                </ConfirmAction>
               </div>
             ) : null}
           </li>

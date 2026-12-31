@@ -93,6 +93,10 @@ try {
       .getByRole("button", { name: "Rotate token", exact: true })
       .click();
     await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Rotate token", exact: true })
+      .click();
+    await page
       .getByLabel("Connector token (shown once)", { exact: true })
       .waitFor();
     await page.getByRole("button", { name: "Done", exact: true }).click();
@@ -137,8 +141,11 @@ try {
       connector.id,
     );
     await app.openSettings(page, width, "Private connectors");
-    page.once("dialog", (dialog) => dialog.accept());
     await row.getByRole("button", { name: "Revoke", exact: true }).click();
+    await page
+      .getByRole("alertdialog")
+      .getByRole("button", { name: "Revoke", exact: true })
+      .click();
     await row.getByText("Revoked", { exact: true }).waitFor();
     await settled();
     assert.deepEqual(

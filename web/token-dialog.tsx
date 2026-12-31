@@ -804,15 +804,14 @@ export function TokenDialog({
                 Rotate
               </Button>
             ) : null}
-            <Button
-              variant="ghost"
+            <HoldToConfirm
+              label="Hold to revoke"
+              tone="neutral"
+              duration={1200}
+              confirmed={false}
               disabled={revocation.status === "pending"}
-              onClick={() => void revoke(token.id)}
-            >
-              {revocation.status === "pending" && revocation.id === token.id
-                ? "Revoking…"
-                : "Revoke"}
-            </Button>
+              onConfirm={() => void revoke(token.id)}
+            />
           </div>
         )}
         {revocation.status === "error" && revocation.id === token.id ? (

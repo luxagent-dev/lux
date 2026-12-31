@@ -1,4 +1,6 @@
 import { FixReview } from "./fix-review.tsx";
+import { PullStatus } from "./pull-status.tsx";
+import { ConfirmPopover } from "./confirmation.tsx";
 import { allFixes, FixQueue, FixToolbar, matchesFix } from "./fix-queue.tsx";
 import { LinkButton as ExternalLink } from "./arc/button.tsx";
 import { SeverityMark } from "./severity-mark.tsx";
@@ -738,7 +740,14 @@ function ReviewSession({
     setNotice("Moved to the back of the queue.");
   }
   async function submit() {
-    if (lock.current || !bug) return;
+    if (
+      lock.current ||
+      !bug ||
+      !canDecide ||
+      unavailable ||
+      ((dialog === "ready" || dialog === "merge") && blocked)
+    )
+      return;
     if (dialog === "changes" && !feedback.trim()) {
       setSubmitError("Enter the change you need.");
       return;
@@ -864,7 +873,9 @@ function ReviewSession({
   const published = !!bug?.publication;
   const writable = canDecide && (!published || !!bug?.canWrite);
   const showDialog =
-    dialog && (writable || dialog === "history" || dialog === "details");
+    dialog &&
+    dialog !== "ready" &&
+    (writable || dialog === "history" || dialog === "details");
   const unavailable = !bug || busy || loading || !!error;
   const blocked =
     !!bug?.publication &&
@@ -924,14 +935,32 @@ function ReviewSession({
             </ArcButton>
           )}
           {bug?.draft && bug.publication ? (
-            <ArcButton
-              size="sm"
-              className="primary-action"
+            <ConfirmPopover
+              open={dialog === "ready"}
+              onOpenChange={(value) => (value ? open("ready") : setDialog(""))}
+              busy={busy}
               disabled={unavailable || blocked}
-              onClick={() => open("ready")}
+              title={`Mark PR #${bug.id} ready?`}
+              description="GitHub may notify reviewers when this draft opens for review."
+              action="Mark ready"
+              context={
+                <div className="decision-context">
+                  <PullStatus state="draft" />
+                  <span>
+                    {repository} · commit {bug.sha.slice(0, 10)}
+                  </span>
+                </div>
+              }
+              confirm={() => void submit()}
             >
-              Mark ready for review
-            </ArcButton>
+              <ArcButton
+                size="sm"
+                className="primary-action"
+                disabled={unavailable || blocked}
+              >
+                Mark ready for review
+              </ArcButton>
+            </ConfirmPopover>
           ) : (
             <ControlTooltip
               label={`Merge to ${feed?.targetBranch || "branch"}`}
@@ -1285,9 +1314,16 @@ function ReviewSession({
                 {bug.publication.severity && (
                   <SeverityMark level={bug.publication.severity} />
                 )}
-                <span>
-                  {bug.draft ? "Draft" : "Open"} #{bug.id}
-                </span>
+                <PullStatus
+                  state={bug.draft ? "draft" : "open"}
+                  number={bug.id}
+                />
+                {(bug.mergeBlocker || !bug.draft) && (
+                  <span role="status">
+                    {bug.mergeBlocker ||
+                      (bug.checked ? "Checks passed" : "Checking…")}
+                  </span>
+                )}
               </div>
               {bug.evidence?.summary && (
                 <ReviewMarkdown>{bug.evidence.summary}</ReviewMarkdown>
@@ -1487,20 +1523,19 @@ function ReviewSession({
         >
           <DialogFrame
             id="review-action-dialog"
+            closeDisabled={busy}
             title={
               dialog === "approve"
                 ? "Approve this pull request?"
-                : dialog === "ready"
-                  ? "Mark ready for review?"
-                  : dialog === "merge"
-                    ? `Merge to ${feed?.targetBranch}?`
-                    : dialog === "deny"
-                      ? "Close this PR?"
-                      : dialog === "changes"
-                        ? "Request changes"
-                        : dialog === "details"
-                          ? "Pull request details"
-                          : "Review history"
+                : dialog === "merge"
+                ? `Merge PR #${bug?.id} into ${feed?.targetBranch}?`
+                : dialog === "deny"
+                  ? "Close this PR?"
+                  : dialog === "changes"
+                    ? "Request changes"
+                    : dialog === "details"
+                      ? "Pull request details"
+                      : "Review history"
             }
             onClose={() => {
               if (!busy) setDialog("");
@@ -1525,14 +1560,28 @@ function ReviewSession({
                 <p>
                   {dialog === "approve"
                     ? `Approve PR #${bug?.id}, commit ${bug?.sha.slice(0, 10)}, on GitHub.`
-                    : dialog === "ready"
-                      ? `Mark PR #${bug?.id}, commit ${bug?.sha.slice(0, 10)}, ready on GitHub.`
-                      : dialog === "merge"
-                        ? `Merge PR #${bug?.id}, commit ${bug?.sha.slice(0, 10)}, into ${feed?.targetBranch}. Lux may run one paid check after merge or deployment.`
-                        : dialog === "deny"
-                          ? `Close PR #${bug?.id}. Its branch and evidence will remain.`
-                          : `PR #${bug?.id}, commit ${bug?.sha.slice(0, 10)}`}
+                    : dialog === "merge"
+                    ? "Lux may run one paid check after merge or deployment."
+                    : dialog === "deny"
+                      ? `Close PR #${bug?.id}. Its branch and evidence will remain.`
+                      : `PR #${bug?.id}, commit ${bug?.sha.slice(0, 10)}`}
                 </p>
+                {dialog === "merge" && bug && (
+                  <div className="decision-context">
+                    <PullStatus
+                      state={
+                        bug.mergeBlocker
+                          ? "blocked"
+                          : bug.checked
+                            ? "review"
+                            : "open"
+                      }
+                    />
+                    <span>
+                      {repository} · commit {bug.sha.slice(0, 10)}
+                    </span>
+                  </div>
+                )}
                 {dialog === "changes" && (
                   <>
                     <div className="personal-summary">
@@ -1593,20 +1642,14 @@ function ReviewSession({
                     aria-live="polite"
                   >
                     {busy
-                      ? dialog === "ready"
-                        ? "Marking ready…"
-                        : dialog === "merge"
-                          ? "Merging…"
-                          : "Sending…"
-                      : dialog === "approve"
-                        ? "Approve"
-                        : dialog === "ready"
-                          ? "Mark ready"
-                          : dialog === "merge"
-                            ? `Merge to ${feed?.targetBranch}`
-                            : dialog === "deny"
-                              ? "Close pull request"
-                              : "Send request"}
+                      ? dialog === "merge"
+                        ? "Merging…"
+                        : "Sending…"
+                      : dialog === "approve" ? "Approve" : dialog === "merge"
+                        ? `Merge to ${feed?.targetBranch}`
+                        : dialog === "deny"
+                          ? "Close pull request"
+                          : "Send request"}
                   </Button>
                 </div>
               </form>

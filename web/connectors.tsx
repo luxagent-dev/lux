@@ -1,3 +1,4 @@
+import { ConfirmAction } from "./confirmation.tsx";
 import { ReadError, useRead } from "./read-error.tsx";
 import { useCallback, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
@@ -223,9 +224,12 @@ export function ConnectorsDialog({
                     >
                       Edit
                     </Button>
-                    <Button
-                      disabled={busy}
-                      onClick={() =>
+                    <ConfirmAction
+                      destructive
+                      title={`Rotate the token for ${item.name}?`}
+                      description={`Update the connector with the new token to keep it connected.`}
+                      action="Rotate token"
+                      onConfirm={() => {
                         void act(async () => {
                           const result = await request<{ token: string }>(
                             `/api/workspace/connectors/${item.id}/rotate`,
@@ -234,29 +238,35 @@ export function ConnectorsDialog({
                           );
                           setToken(result.token);
                           setCopied(false);
-                        })
-                      }
-                    >
-                      Rotate token
-                    </Button>
-                    <Button
-                      disabled={busy}
-                      onClick={() => {
-                        if (
-                          window.confirm(
-                            `Revoke ${item.name} and stop its workers? Keep the connector online to confirm removal. Target resources may need manual cleanup.`,
-                          )
-                        )
-                          void act(async () => {
-                            await request(
-                              `/api/workspace/connectors/${item.id}`,
-                              "DELETE",
-                            );
-                          });
+                        });
                       }}
                     >
-                      Revoke
-                    </Button>
+                      {(ask) => (
+                        <Button disabled={busy} type="button" onClick={ask}>
+                          Rotate token
+                        </Button>
+                      )}
+                    </ConfirmAction>
+                    <ConfirmAction
+                      destructive
+                      title={`Revoke ${item.name} and stop its workers?`}
+                      description={`Keep the connector online to confirm removal. You may need to clean up target resources manually.`}
+                      action="Revoke"
+                      onConfirm={() => {
+                        void act(async () => {
+                          await request(
+                            `/api/workspace/connectors/${item.id}`,
+                            "DELETE",
+                          );
+                        });
+                      }}
+                    >
+                      {(ask) => (
+                        <Button disabled={busy} type="button" onClick={ask}>
+                          Revoke
+                        </Button>
+                      )}
+                    </ConfirmAction>
                   </div>
                 ) : null}
               </div>

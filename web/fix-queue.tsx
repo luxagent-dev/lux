@@ -1,3 +1,4 @@
+import { PullStatus } from "./pull-status.tsx";
 import type { ReactNode } from "react";
 import type { Review } from "../src/reviews.ts";
 import { reviewPath } from "../src/review-route.ts";
@@ -5,12 +6,7 @@ import { Button } from "./arc/button.tsx";
 import { SearchField } from "./arc/field.tsx";
 import { Menu } from "./arc/menu.tsx";
 import { findingAge } from "./finding-list.tsx";
-import {
-  DraftPullIcon,
-  FilterIcon,
-  OpenPullIcon,
-  MoveDownIcon,
-} from "./icons.tsx";
+import { FilterIcon, MoveDownIcon } from "./icons.tsx";
 import { SeverityMark } from "./severity-mark.tsx";
 
 export const allFixes = { search: "", status: "", severity: "" };
@@ -157,10 +153,7 @@ export function FixQueue({
           >
             #{item.id}
           </a>
-          <span className="pull-state" data-pull={status(item)}>
-            {item.draft ? <DraftPullIcon /> : <OpenPullIcon />}
-            {status(item)}
-          </span>
+          <PullStatus state={item.draft ? "draft" : "open"} />
           <span
             title={item.createdAt && new Date(item.createdAt).toLocaleString()}
           >

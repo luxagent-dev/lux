@@ -618,6 +618,11 @@ try {
           const dialog = page.getByRole("dialog");
           await dialog.getByText(/commit aaaaaaaaaa/).waitFor();
           assert.equal(readyCalls, calls);
+          await shot("ready-confirm");
+          await page.keyboard.press("Escape");
+          await dialog.waitFor({ state: "hidden" });
+          await ready.and(page.locator(":focus")).waitFor({ timeout: 2000 });
+          await ready.click();
           await dialog.getByRole("button", { name: "Cancel" }).click();
           assert.equal(readyCalls, calls);
           await ready.click();
