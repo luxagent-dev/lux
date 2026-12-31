@@ -122,7 +122,7 @@ const routeColumns = `p.id,p.data->>'name' AS name,r.revision,COALESCE(r.tracker
     WHEN 'jira' THEN EXISTS(SELECT FROM lux_jira_connections WHERE owner=p.owner AND routing_id::text=r.connection AND project_key=r.destination)
     WHEN 'github' THEN EXISTS(SELECT FROM lux_github_installations WHERE owner=p.owner AND installation_id::text=r.connection)
     ELSE true END AS active`;
-async function routes(store: PostgresStore, id?: string) {
+export async function routes(store: PostgresStore, id?: string) {
   return (
     await store.query(
       `SELECT ${routeColumns} FROM lux_records p

@@ -358,6 +358,7 @@ import {
   issueClients,
   saveIssueAccess,
   issueGrant,
+  linkableTeams,
   auditIssueRequest,
 } from "./issue-access.ts";
 import { issuePreviewInput, tracker } from "./issue-inputs.ts";
@@ -2047,7 +2048,13 @@ async function handleHostedAPI(
       return send(await linearTeams(workspace, allowedTeamId));
     if (suffix === "search" && method === "POST") {
       const input = linearSearchSchema.parse(await jsonBody(request, 1024));
-      return send(await linearIssues(workspace, input.query, allowedTeamId));
+      let teams = allowedTeamId ? [allowedTeamId] : undefined;
+      if (route || access?.transport === "mcp") {
+        const { projectId } = await workspace.get("finding", id);
+        teams = await linkableTeams(workspace, access, projectId);
+        ensure(teams?.length, "Choose a private Linear team.", 409);
+      }
+      return send(await linearIssues(workspace, input.query, teams));
     }
     if (!suffix && method === "GET")
       return send(await linearLink(workspace, id));
@@ -2103,6 +2110,7 @@ async function handleHostedAPI(
         await linearIssues(
           store,
           new URL(request.url).searchParams.get("query") || "",
+          await linkableTeams(store, access),
         ),
       );
     if (path === "/api/integrations/linear" && method === "DELETE")

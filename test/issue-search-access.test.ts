@@ -48,9 +48,7 @@ test(
     const transport = globalThis.fetch;
     t.after(() => (globalThis.fetch = transport));
     const connect = (key: string) =>
-      installLinearFixture({ owner: key, pool: f.pool } as Parameters<
-        typeof installLinearFixture
-      >[0]);
+      installLinearFixture({ owner: key, pool: f.pool });
     await connect(company);
     // The last one installed answers for both workspaces.
     const linear = await connect(`clerk:${owner}`);
@@ -210,35 +208,6 @@ test(
         access: own(owner, ["read"]),
       });
     });
-    await t.test("agent tools follow the same rule", async () => {
-      const call = async (scopes: string[]) => {
-        const access = own(owner, scopes);
-        const results = [];
-        for (const args of [
-          {
-            method: "GET",
-            path: "/integrations/linear/issues",
-            query: { query: "Checkout" },
-          },
-          {
-            method: "POST",
-            path: `/findings/${personal.finding}/linear/search`,
-            body: { query: "Checkout" },
-            idempotencyKey: randomUUID(),
-          },
-        ]) {
-          const { content } = await callCustomerTool("lux_call", args, access);
-          assert(content[0]!.type === "text");
-          results.push(JSON.parse(content[0]!.text).status);
-        }
-        return results;
-      };
-      assert.deepEqual(await call(["read", "write"]), [200, 200]);
-      asked = 0;
-      assert.deepEqual(await call(["read"]), [403, 403]);
-      assert.equal(asked, 0);
-    });
-
     await t.test("a personal owner can search", async () => {
       for (const search of searches(personal.finding))
         await finds(search, { user: owner }, both);
@@ -277,6 +246,130 @@ test(
       const own = await general!({ user: outsider }, "Checkout");
       assert.equal(own.status, 409, JSON.stringify(own.data));
       assert.equal(asked, 0);
+    });
+    // Linking follows each project's issue settings, so searching does too.
+    const team = [linear.existing];
+    const choose = async (project: string, workspace?: string) => {
+      const path = `/projects/${project}/issue-tracking`;
+      const { data } = await f.call(
+        owner,
+        "/issue-tracking/destinations?tracker=linear",
+        "GET",
+        undefined,
+        workspace,
+      );
+      const { destination, connection } = data[0];
+      assert.equal(destination, linear.team.id);
+      const saved = await f.call(
+        owner,
+        path,
+        "PUT",
+        {
+          revision: null,
+          tracker: "linear",
+          destination,
+          connection,
+          mode: "manual",
+        },
+        workspace,
+      );
+      assert.equal(saved.status, 200, JSON.stringify(saved.data));
+      return saved.data.revision as string;
+    };
+    const agentTools = async (access: CustomerAccess) => {
+      const results = [];
+      for (const args of [
+        {
+          method: "GET",
+          path: "/integrations/linear/issues",
+          query: { query: "Checkout" },
+        },
+        {
+          method: "POST",
+          path: `/findings/${personal.finding}/linear/search`,
+          body: { query: "Checkout" },
+          idempotencyKey: randomUUID(),
+        },
+      ]) {
+        const { content } = await callCustomerTool("lux_call", args, access);
+        assert(content[0]!.type === "text");
+        const { status, result } = JSON.parse(content[0]!.text);
+        results.push(
+          status === 200 ? result.map(({ id }: { id: string }) => id) : status,
+        );
+      }
+      return results;
+    };
+    await t.test(
+      "an agent searches only for projects where it may link",
+      async () => {
+        const access = own(owner, ["read", "write"]);
+        const reader = { ...access, scopes: ["read"] };
+        await f.pool.query(
+          "INSERT INTO lux_customer_tokens(id,owner,name,scopes,token_hash,expires_at) VALUES($1,$2,'Agent',$3,$1::uuid::text,now()+interval '1 day')",
+          [access.id, access.owner, access.scopes],
+        );
+        // Agent tools never link in a project without saved settings.
+        asked = 0;
+        assert.deepEqual(await agentTools(access), [403, 403]);
+        const revision = await choose(personal.project);
+        assert.deepEqual(await agentTools(access), [403, 403]);
+        await refused(personal.finding, { user: owner, access });
+        const allow = (allowed: boolean) =>
+          f.call(owner, `/projects/${personal.project}/issue-access`, "PUT", {
+            accessId: access.id,
+            revision,
+            allowed,
+          });
+        assert.equal((await allow(true)).status, 200);
+        const id = linear.existing.id;
+        assert.deepEqual(await agentTools(access), [[id], [id]]);
+        assert.deepEqual(await agentTools(reader), [403, 403]);
+        for (const search of searches(personal.finding))
+          await finds(search, { user: owner, access }, team);
+        assert.equal((await allow(false)).status, 200);
+        assert.deepEqual(await agentTools(access), [403, 403]);
+      },
+    );
+    await t.test(
+      "people search only the teams their projects use",
+      async () => {
+        for (const search of searches(personal.finding))
+          await finds(search, { user: owner }, team);
+        const [general] = searches(shared.finding);
+        const admin = { user: "user_admin", owner: company };
+        await finds(general!, admin, both);
+        await choose(shared.project, company);
+        for (const user of ["user_admin", "user_operator"])
+          for (const search of searches(shared.finding))
+            await finds(search, { user, owner: company }, team);
+        await refused(shared.finding, { user: "user_viewer", owner: company });
+        // Linking refuses a team that is no longer private.
+        Object.assign(linear.team, { private: false });
+        const [all, byFinding] = searches(personal.finding);
+        await finds(all!, { user: owner }, []);
+        assert.equal(
+          (await byFinding!({ user: owner }, "Checkout")).status,
+          409,
+        );
+        Object.assign(linear.team, { private: true });
+      },
+    );
+    await t.test("a company policy on linking covers searching", async () => {
+      const policy = (
+        await f.call(owner, "/workspace/policy", "GET", undefined, company)
+      ).data;
+      const changed = await f.call(
+        owner,
+        "/workspace/policy",
+        "PUT",
+        { expectedRevision: policy.revision, exportRoles: ["admin"] },
+        company,
+      );
+      assert.equal(changed.status, 200, JSON.stringify(changed.data));
+      await refused(shared.finding, { user: "user_operator", owner: company });
+      for (const search of searches(shared.finding))
+        await finds(search, { user: "user_admin", owner: company }, team);
     });
   },
 );
