@@ -563,7 +563,8 @@ export async function createJiraIssue(
           ),
         );
       ensure(
-        result.key === jiraKey && result.fields.project.key === prior.project_key,
+        result.key === jiraKey &&
+          result.fields.project.key === prior.project_key,
         "Choose an issue in the original Jira space.",
         409,
       );

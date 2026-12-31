@@ -422,14 +422,7 @@ export async function runIssueAction(
             payload,
             true,
           )
-        : createJiraIssue(
-            store,
-            action.findingId,
-            {},
-            validate,
-            payload,
-            true,
-          );
+        : createJiraIssue(store, action.findingId, {}, validate, payload, true);
   }
   if (route.tracker === "github") {
     ensure(
