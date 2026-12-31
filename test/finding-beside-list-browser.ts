@@ -11,6 +11,7 @@
 // save what they read, is told everything is unread; a narrow screen shows both.
 // Built dashboard, real handlers and PostgreSQL; only sign-in is synthetic.
 // Evidence: test-results/enterprise/finding-beside-list-browser.
+import { readable } from "./solid-contrast.ts";
 import {
   releaseCases,
   releaseShare,
@@ -971,6 +972,9 @@ try {
       for (const title of ["Cart total", "Cart link", "Cart quantity"])
         await page.getByLabel("Select " + title, { exact: true }).check();
       const bulk = page.getByRole("region", { name: "Selected findings" });
+      await readable(
+        bulk.getByRole("button", { name: "Mark read", exact: true }),
+      );
       await bulk.getByRole("button", { name: "Priority" }).click();
       const dialog = page.getByRole("dialog");
       const priority = dialog.getByLabel("Priority", { exact: true });

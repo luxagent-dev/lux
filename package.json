@@ -78,7 +78,7 @@
     "test:observability": "node --test test/observability.test.ts test/request-status.test.ts test/browser-diagnostics.test.ts test/request-diagnostics.test.ts test/run-diagnostics.test.ts test/operational-logs.test.ts test/operator-logs.test.ts",
     "lux": "node scripts/lux.ts",
     "test:ui": "node scripts/test-suite.mjs browser --concurrency=2 test/portrait-browser.ts test/review-description-browser.ts test/settings-hydration-browser.ts",
-    "test:outside": "node scripts/test-suite.mjs browser --concurrency=2 test/design-explorer-browser.ts test/design-system-browser.ts test/docs-browser.ts test/hero-still-browser.ts test/readout-browser.ts test/saved-message-browser.ts test/settings-projects-browser.ts test/site-details-browser.ts test/theme-switch-browser.ts test/ui-audit-browser.ts",
+    "test:outside": "node scripts/test-suite.mjs browser --concurrency=2 test/design-explorer-browser.ts test/design-system-browser.ts test/docs-browser.ts test/hero-still-browser.ts test/readout-browser.ts test/dashboard-repairs-browser.ts test/saved-message-browser.ts test/settings-projects-browser.ts test/site-details-browser.ts test/theme-switch-browser.ts test/ui-audit-browser.ts",
     "design:thumbnails": "node scripts/design-thumbnails.ts",
     "design:dev": "bun scripts/build-web.mjs --watch",
     "test:design": "node test/design-explorer-browser.ts",
