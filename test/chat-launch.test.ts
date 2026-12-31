@@ -7,6 +7,7 @@ import { monthlyCommittedCents } from "../src/platform-limits.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { clerkAccountReply } from "./clerk-accounts.ts";
 import { executeChatCommand } from "../src/chat-commands.ts";
+import { normalizeSlackCommand } from "../src/advanced-command.ts";
 import { saveConnectedWebhook } from "../src/outgoing-webhook.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { DEFAULT_TEST } from "../src/test-defaults.ts";
@@ -62,20 +63,53 @@ test(
       ["launch shop.example."],
       ["launch github.com/acme/shop."],
       ["launch shop.example", "https://shop.example"],
-      ["launch shop.example:8443", "https://shop.example:8443"],
+      ["launch shop.example:8443"],
+      ["launch https://shop.example:8443", "https://shop.example:8443"],
+      ["launch localhost:3000"],
+      ["launch localhost"],
+      ["launch http://localhost:3000"],
+      ["launch 127.0.0.1"],
+      ["launch 127.0.0.1:3000"],
+      ["launch http://127.0.0.1:3000"],
       ["launch 10.0.0.5"],
-      ["launch 8.8.8.8"],
-      ["launch http://10.0.0.5:8080", "http://10.0.0.5:8080"],
-      ["launch https://[2001:db8::1]", "https://[2001:db8::1]"],
+      ["launch 8.8.8.8", "https://8.8.8.8"],
+      ["launch http://10.0.0.5:8080"],
+      ["launch https://172.16.0.1"],
+      ["launch https://192.168.1.10"],
+      ["launch http://169.254.1.1"],
+      ["launch https://8.8.8.8:8443", "https://8.8.8.8:8443"],
+      ["launch https://[2001:db8::1]"],
       ["launch staging:3000"],
       ["launch intranet"],
-      ["launch http://staging:3000", "http://staging:3000"],
-      ["launch http://intranet", "http://intranet"],
+      ["launch http://staging:3000"],
+      ["launch http://intranet"],
+      ["launch https://shop.example/items?ids=1,2"],
+      ["launch https://shop.example/login?next=https://shop.example/cart"],
+      ["launch https://shop.example/items;v=2", "https://shop.example"],
+      ["launch https://shop.example/items/1,2", "https://shop.example"],
+      [
+        "launch https://shop.example/docs/http://example.org",
+        "https://shop.example",
+      ],
       ["launch one.example two.example"],
       ["launch https://one.example,https://two.example"],
+      ["launch https://one.example/a;https://two.example"],
       ["launch https://one.example/https://two.example"],
       ["launch one.example,two.example"],
       ["run release.qa", "https://saved.example"],
+      ["launch <http://readme.md|readme.md>"],
+      ["launch <http://readme.md/|readme.md>"],
+      ["launch <http://1.5|1.5>"],
+      ["launch <http://github.com/acme|github.com/acme>"],
+      ["launch <http://localhost:3000|localhost:3000>"],
+      ["launch <https://readme.md|https://readme.md>", "https://readme.md"],
+      ["launch <http://readme.md>", "http://readme.md"],
+      [
+        "launch <http://github.com/acme/shop|github.com/acme/shop>",
+        "https://github.com/acme/shop",
+      ],
+      ["launch <https://docs.stripe.com|Stripe>", "https://docs.stripe.com"],
+      ["run <http://release.qa|release.qa>"],
     ];
     await app.pool.query(
       "INSERT INTO lux_platform_limits(owner,concurrent_runs) VALUES('__platform__',$1)",
@@ -115,7 +149,11 @@ test(
         [owner, `cus_${randomUUID()}`, randomUUID(), randomUUID()],
       );
       const command = (text: string) =>
-        executeChatCommand({ ...input, text, messageId: randomUUID() });
+        executeChatCommand({
+          ...input,
+          text: normalizeSlackCommand(text),
+          messageId: randomUUID(),
+        });
       await store.transaction(() =>
         writeProviderKey(store, "anthropic", "default", "sk-ant-synthetic"),
       );
