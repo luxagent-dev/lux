@@ -69,6 +69,7 @@ import {
 import { screenshotSvg, type DemoPage } from "./demo-pages.ts";
 import { ACTIVE, demoUsage } from "./demo-usage.ts";
 import type { RepairSettings } from "../../src/repair-plan.ts";
+import { personalProfileInput } from "../../src/workspace-inputs.ts";
 import {
   DEFAULT_AGENT_NAME,
   DEFAULT_TEST,
@@ -1473,7 +1474,13 @@ export function createServer(db: Db, onChange: () => void) {
         ],
         current: userId,
         actor: userId,
+        profile: db.profile,
       });
+    if (path === "/api/workspace/profile" && method === "PUT") {
+      db.profile = personalProfileInput.parse(input);
+      bump();
+      return json(db.profile);
+    }
     if (path === "/api/approvals" && method === "GET")
       return json({ grants: [], requests: [] });
     if (path === "/api/account/webhook/email" && method === "GET")
