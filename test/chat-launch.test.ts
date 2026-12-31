@@ -110,6 +110,13 @@ test(
       ],
       ["launch <https://docs.stripe.com|Stripe>", "https://docs.stripe.com"],
       ["run <http://release.qa|release.qa>"],
+      [
+        "launch <http://staging.shop.example:8080|staging.shop.example:8080>",
+        "http://staging.shop.example:8080",
+      ],
+      ["launch <http://shop.example/|shop.example>", "http://shop.example"],
+      ["launch <http://readme.md:8080|readme.md:8080>"],
+      ["launch <http://1.0.0.5|1.5>"],
     ];
     await app.pool.query(
       "INSERT INTO lux_platform_limits(owner,concurrent_runs) VALUES('__platform__',$1)",

@@ -236,14 +236,21 @@ export function normalizeSlackCommand(text: string) {
       .replace(/&lt;/g, "<")
       .replace(/&gt;/g, ">")
       .replace(/&amp;/g, "&")
-      // Slack can supply the scheme for a bare address. Only restore a
-      // label that names the same destination in an address argument.
+      // Slack can add a scheme to a file name or version. Check a matching
+      // bare label, but keep the link's protocol and port for real sites.
       .replace(
         /^(\s*(?:launch|create)\s+)<(https?:\/\/[^>|]+)\|([^>\s]+)>/i,
         (_, command: string, link: string, label: string) => {
           const url = URL.parse(link);
           const bare = url && URL.parse(`${url.protocol}//${label}`);
-          return command + (bare && bare.href === url.href ? label : link);
+          if (bare && bare.href === url.href) {
+            const withoutPort = label.replace(
+              /^([^:/?#]+):\d+(?=[/?#]|$)/,
+              "$1",
+            );
+            if (!typedAddress(withoutPort)) return command + label;
+          }
+          return command + link;
         },
       )
       .replace(/<(https?:\/\/[^>|]+)(?:\|[^>]+)?>/g, "$1")
