@@ -101,7 +101,7 @@ You can also [turn the steps in a finding into a Playwright test](/guides/keep-b
 - **Choose how to pay.** Buy Lux credits, or save your own OpenAI, Anthropic or Google key. [See how](https://docs.luxagent.dev/quickstart).
 - **Test only apps you own** or have written permission to test.
 - **Use a test account.** Lux signs in, submits forms, and changes data.
-- **Give it an address it can reach.** For `localhost`, use [the `lux` command](https://github.com/luxagent-dev/lux#quick-start-standalone-cli) on that computer.
+- **Give it an address it can reach.** For `localhost`, use [the `lux` command](https://docs.luxagent.dev/command-line#without-an-account) on that computer.
 - **Set a cost limit.** Lux stops the run when it gets there.
 
 Some actions need your approval. Your agent gives you a link, you approve it, and it carries on.
