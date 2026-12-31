@@ -86,7 +86,7 @@ test("a review expires only when its evidence did", async () => {
     });
     const search = (value: Fix, ref = value.branch) =>
       listReviews(
-        (async (path: string) => {
+        async (path: string) => {
           if (path.includes("/pulls?")) return [];
           if (path.includes("/pulls/"))
             return {
@@ -101,7 +101,7 @@ test("a review expires only when its evidence did", async () => {
               user: { login: "lux" },
             };
           return { full_name: "owner/shop", default_branch: "main" };
-        }) as Parameters<typeof listReviews>[0],
+        },
         input(value),
         store,
       );
