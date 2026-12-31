@@ -41,6 +41,7 @@ import {
   restoreRepositoryAccess,
 } from "./private-repositories.ts";
 import { seal, unseal } from "./secrets.ts";
+import { runScheduleBatch } from "./automation-grants.ts";
 import { deploymentRuleSchema } from "./deployment-inputs.ts";
 import {
   receivePreviewDeployment,
@@ -1189,14 +1190,26 @@ export async function retryDeployments(deadline: number) {
      WHERE e.result='pending' AND e.next_attempt_at<=now()
      ORDER BY e.next_attempt_at,e.rule_id,e.deployment_id LIMIT 10`,
   );
-  for (const row of pending.rows) {
-    if (Date.now() >= deadline) break;
-    await startProductionDeployment(
-      new PostgresStore(row.owner, pool),
-      row.rule_id,
-      Number(row.deployment_id),
-    );
-  }
+  const failures: unknown[] = [];
+  // GitHub can be slow for one customer, so the others don't wait for it. One
+  // customer's deployments start in order, because they share its run limits.
+  await runScheduleBatch(
+    pending.rows.map((row) => ({
+      owner: row.owner as string,
+      id: row.rule_id as string,
+      deployment: Number(row.deployment_id),
+    })),
+    deadline,
+    async ({ owner, id, deployment }) => {
+      if (Date.now() >= deadline) return;
+      await startProductionDeployment(
+        new PostgresStore(owner, pool),
+        id,
+        deployment,
+      ).catch((error) => failures.push(error));
+    },
+  );
+  if (failures.length) throw failures[0];
 }
 
 export function githubReturnDestination(

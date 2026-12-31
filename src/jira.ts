@@ -68,6 +68,12 @@ type Connection = {
   project_name: string;
   issue_type_id: string;
 };
+type PriorAttempt = {
+  site_url: string;
+  project_key: string;
+  stamp: string;
+  age_minutes: number;
+};
 const project = z.object({
   key: z.string(),
   name: z.string(),
@@ -206,13 +212,14 @@ export async function disconnectJira(store: PostgresStore) {
 }
 
 export async function jiraLink(store: PostgresStore, findingId: string) {
-  await store.get("finding", findingId);
-  const row = (
-    await store.query(
+  const [, links] = await Promise.all([
+    store.get("finding", findingId),
+    store.query(
       "SELECT issue_key,issue_url FROM lux_jira_links WHERE owner=$1 AND finding_id=$2",
       [store.owner, findingId],
-    )
-  ).rows[0];
+    ),
+  ]);
+  const row = links.rows[0];
   return row
     ? { key: row.issue_key as string, url: row.issue_url as string }
     : null;
@@ -221,8 +228,10 @@ export async function jiraLink(store: PostgresStore, findingId: string) {
 // What the finding page needs: the linked issue and where a new one would go.
 // Members read the workspace owner's connection, never its email or token.
 export async function findingJira(store: PostgresStore, findingId: string) {
-  const issue = await jiraLink(store, findingId);
-  const row = await connection(store);
+  const [issue, row] = await Promise.all([
+    jiraLink(store, findingId),
+    connection(store),
+  ]);
   return {
     issue:
       issue && row
@@ -430,12 +439,8 @@ export async function createJiraIssue(
     store,
     (await store.get("finding", findingId)).projectId,
   );
-  const check = async () => {
+  const original = async () => {
     await requireAccountNotDeleted(store);
-    await store.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
-      `lux-jira:${store.owner}:${findingId}`,
-    ]);
-    await checkAccess();
     const finding = await store.get("finding", findingId);
     ensure(
       ["confirmed", "suspected"].includes(finding.status) &&
@@ -450,85 +455,108 @@ export async function createJiraIssue(
       "DELETE FROM lux_jira_creations WHERE owner=$1 AND finding_id=$2",
       ids,
     );
-  const save = async (site: string, key: string) => {
-    const url = `${site}/browse/${key}`;
-    await store.query(
-      `INSERT INTO lux_jira_links(owner,finding_id,issue_key,issue_url)
-       VALUES($1,$2,$3,$4)`,
-      [...ids, key, url],
-    );
-    await clear();
-    return { key, url };
-  };
-  // Commit the attempt before sending. Both transactions take the workspace
-  // lock, so a concurrent request can use the link as soon as it is saved.
-  const reservation = await store.transaction(async () => {
-    await check();
-    const existing = await jiraLink(store, findingId);
-    if (existing) return { link: existing };
-    const row = await connection(store);
-    ensure(row, "Connect Jira in Settings first.", 409);
-    const prior = (
+  const save = (site: string, key: string) =>
+    store.transaction(async () => {
+      // The account or finding may have been deleted while Jira answered.
+      await requireAccountNotDeleted(store);
+      await store.get("finding", findingId);
+      const url = `${site}/browse/${key}`;
       await store.query(
-        `SELECT site_url,project_key,
-          floor(extract(epoch FROM clock_timestamp()-created_at)/60)::int AS age_minutes
-       FROM lux_jira_creations WHERE owner=$1 AND finding_id=$2`,
-        ids,
-      )
-    ).rows[0];
-    if (prior) {
-      if (prior.site_url === row.site_url) {
-        const key = await findIssue(
-          row,
-          unseal(row.token_box, `${store.owner}:jira:token`),
-          prior.project_key,
-          prior.age_minutes,
-          links.paths("finding", findingId).map((path) => origin + path),
-        ).catch((error: unknown) => {
-          if (
-            prior.project_key !== row.project_key &&
-            error instanceof JiraRejection &&
-            (error.jiraStatus === 400 || error.jiraStatus === 404)
-          )
-            return null;
-          throw error;
-        });
-        if (key) return { link: await save(row.site_url, key) };
-      }
-      // Give Jira a minute to index a new issue. A second transaction checks
-      // for a link saved by another request while this one was waiting.
-      if (prior.age_minutes < 1) return { waiting: true };
+        `INSERT INTO lux_jira_links(owner,finding_id,issue_key,issue_url)
+         VALUES($1,$2,$3,$4)`,
+        [...ids, key, url],
+      );
+      await clear();
+      return { key, url };
+    });
+  // One request at a time asks Jira about this finding. The rest of the account
+  // doesn't wait for Jira. A request that waited here uses the saved link.
+  const asking = <T>(work: () => Promise<T>) =>
+    store.withLock(`jira:${store.owner}:${findingId}`, async () => {
+      const link = await jiraLink(store, findingId);
+      return link ? { link } : work();
+    });
+  // Commit the attempt before sending. A repeated attempt replaces the one it
+  // looked for, unless another request already did.
+  const reserve = (searched?: string) =>
+    store.transaction(async () => {
+      await checkAccess();
+      await original();
+      const link = await jiraLink(store, findingId);
+      if (link) return { state: "linked" as const, link };
+      const row = await connection(store);
+      ensure(row, "Connect Jira in Settings first.", 409);
+      const attempt = (
+        await store.query(
+          `INSERT INTO lux_jira_creations(owner,finding_id,site_url,project_key,state)
+           VALUES($1,$2,$3,$4,'creating')
+           ON CONFLICT(owner,finding_id) DO UPDATE SET site_url=$3,project_key=$4,state='creating',created_at=clock_timestamp()
+           WHERE lux_jira_creations.created_at=$5
+           RETURNING created_at::text AS stamp`,
+          [...ids, row.site_url, row.project_key, searched ?? null],
+        )
+      ).rows[0];
+      if (attempt)
+        return { state: "reserved" as const, stamp: attempt.stamp as string };
+      const prior = (
+        await store.query(
+          `SELECT site_url,project_key,created_at::text AS stamp,
+            floor(extract(epoch FROM clock_timestamp()-created_at)/60)::int AS age_minutes
+           FROM lux_jira_creations WHERE owner=$1 AND finding_id=$2`,
+          ids,
+        )
+      ).rows[0] as PriorAttempt;
+      return { state: "tried" as const, row, prior };
+    });
+  // Looks for the issue that an earlier attempt may have created.
+  const recover = (row: Connection, prior: PriorAttempt) =>
+    asking(async () => {
+      const key = await findIssue(
+        row,
+        unseal(row.token_box, `${store.owner}:jira:token`),
+        prior.project_key,
+        prior.age_minutes,
+        links.paths("finding", findingId).map((path) => origin + path),
+      ).catch((error: unknown) => {
+        if (
+          prior.project_key !== row.project_key &&
+          error instanceof JiraRejection &&
+          (error.jiraStatus === 400 || error.jiraStatus === 404)
+        )
+          return null;
+        throw error;
+      });
+      return { link: key ? await save(row.site_url, key) : null };
+    });
+  let attempt = await reserve();
+  if (attempt.state === "tried") {
+    const { row, prior } = attempt;
+    if (prior.site_url === row.site_url) {
+      const { link } = await recover(row, prior);
+      if (link) return link;
     }
-    const attempt = await store.query(
-      `INSERT INTO lux_jira_creations(owner,finding_id,site_url,project_key,state)
-       VALUES($1,$2,$3,$4,'creating')
-       ON CONFLICT(owner,finding_id) DO UPDATE SET site_url=$3,project_key=$4,state='creating',created_at=clock_timestamp()
-       RETURNING created_at::text AS stamp`,
-      [...ids, row.site_url, row.project_key],
-    );
-    return { stamp: attempt.rows[0].stamp as string };
-  });
-  if (reservation.link) return reservation.link;
-  const result = await store.transaction(async () => {
-    const finding = await check();
-    const existing = await jiraLink(store, findingId);
-    if (existing) return existing;
+    // Give Jira a minute to index a new issue.
+    if (prior.age_minutes >= 1) attempt = await reserve(prior.stamp);
+  }
+  if (attempt.state === "linked") return attempt.link;
+  const stamp = attempt.state === "reserved" && attempt.stamp;
+  const result = await asking(async () => {
     ensure(
-      !reservation.waiting,
+      stamp,
       "Jira may have created this issue already. Try again in a minute.",
       409,
     );
+    const finding = await original();
     const row = await connection(store);
     ensure(row, "Connect Jira in Settings first.", 409);
     ensure(
-      reservation.stamp &&
-        (
-          await store.query(
-            `SELECT 1 FROM lux_jira_creations WHERE owner=$1 AND finding_id=$2
+      (
+        await store.query(
+          `SELECT 1 FROM lux_jira_creations WHERE owner=$1 AND finding_id=$2
        AND site_url=$3 AND project_key=$4 AND created_at=$5 AND state='creating'`,
-            [...ids, row.site_url, row.project_key, reservation.stamp],
-          )
-        ).rowCount,
+          [...ids, row.site_url, row.project_key, stamp],
+        )
+      ).rowCount,
       "Jira is unavailable. Try again.",
       502,
     );
@@ -541,16 +569,18 @@ export async function createJiraIssue(
         links.url("finding", findingId),
       );
     } catch (error) {
-      if (error instanceof JiraRejection) await clear();
-      else
-        await store.query(
-          "UPDATE lux_jira_creations SET state='uncertain',created_at=clock_timestamp() WHERE owner=$1 AND finding_id=$2",
-          ids,
-        );
+      await store.transaction(async () => {
+        if (error instanceof JiraRejection) await clear();
+        else
+          await store.query(
+            "UPDATE lux_jira_creations SET state='uncertain',created_at=clock_timestamp() WHERE owner=$1 AND finding_id=$2",
+            ids,
+          );
+      });
       return { error };
     }
-    return save(row.site_url, created.key);
+    return { link: await save(row.site_url, created.key) };
   });
   if ("error" in result) throw result.error;
-  return result;
+  return result.link;
 }
