@@ -41,12 +41,9 @@ const scheduleBudget = new AsyncLocalStorage<{
   parallelReads: boolean;
 }>();
 const scheduleDeadline = Symbol();
-type Schedule = { owner: string; id: string };
-export function runScheduleBatch(
-  rows: Schedule[],
-  deadline: number,
-  start: (row: Schedule) => Promise<void>,
-) {
+export function runScheduleBatch<
+  Schedule extends { owner: string; id: string },
+>(rows: Schedule[], deadline: number, start: (row: Schedule) => Promise<void>) {
   const budget = { deadline, failuresLeft: 3, parallelReads: false };
   return scheduleBudget.run(budget, async () => {
     const pending = [...rows];
