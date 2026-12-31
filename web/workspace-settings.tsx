@@ -55,6 +55,7 @@ import { useState, useRef, useLayoutEffect } from "react";
 import { restoreSettings } from "./settings-detail";
 import type { ReactNode } from "react";
 import { SearchField } from "./uiarc/search-field/search-field";
+import { canSwitchSettings } from "./use-unsaved-changes.ts";
 import { navigate } from "./model.ts";
 import type { WorkspaceSection } from "./model.ts";
 
@@ -342,7 +343,7 @@ export function WorkspaceSettingsPage({
                   const id = event.currentTarget.value;
                   const extra = more.find((item) => item.label === id);
                   if (extra) extra.select();
-                  else navigate(destination(id));
+                  else if (canSwitchSettings()) navigate(destination(id));
                 }}
               >
                 {visible.map(({ label, items, extras }) => (
