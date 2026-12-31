@@ -589,7 +589,8 @@ export const linkFromLinear =
   "Linear has not confirmed this issue yet. Check again or link the issue from Linear.";
 
 // The issue that carries this finding's link, or null once Linear has answered
-// that the team has none. Anything else is an error, never "not found".
+// that the team has none. Anything else is an error, never "not found". An
+// archived issue counts. Linear reports a deleted one as archived too.
 async function sentIssue(
   store: PostgresStore,
   token: string,
@@ -600,8 +601,8 @@ async function sentIssue(
   for (const path of links.paths("finding", findingId)) {
     const prior = await graphQL<{ issues: { nodes: unknown[] } }>(
       token,
-      `query($filter: IssueFilter!) { issues(first: 1, filter: $filter) {
-          nodes { id identifier title url state { name type } team { id } }
+      `query($filter: IssueFilter!) { issues(first: 10, includeArchived: true, filter: $filter) {
+          nodes { id identifier title url trashed state { name type } team { id } }
         } }`,
       {
         filter: {
@@ -614,14 +615,20 @@ async function sentIssue(
         },
       },
     );
-    const [node] = prior.issues.nodes;
-    if (!node) continue;
-    const found = issue
-      .extend({ team: z.object({ id: z.string() }) })
-      .safeParse(node);
+    const found = z
+      .array(
+        issue.extend({
+          team: z.object({ id: z.string() }),
+          trashed: z.boolean().nullish(),
+        }),
+      )
+      .safeParse(prior.issues.nodes);
     ensure(found.success, "Linear is unavailable. Try again.", 502);
     // Never link an issue from another team, even if Linear returns one.
-    if (found.data.team.id === teamId) return found.data;
+    const sent = found.data.find(
+      ({ team, trashed }) => team.id === teamId && !trashed,
+    );
+    if (sent) return sent;
   }
   return null;
 }

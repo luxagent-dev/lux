@@ -40,6 +40,8 @@ export async function installLinearFixture(
     url: string;
     description: string;
     team: { id: string };
+    archivedAt?: string;
+    trashed?: boolean;
   }[] = [];
   let lose = false;
   await app.pool.query(
@@ -85,8 +87,13 @@ export async function installLinearFixture(
         issues: {
           nodes: [existing, privateIssue, ...created].filter(
             (issue) =>
+              (!("archivedAt" in issue) ||
+                query.includes("includeArchived: true")) &&
               (!id || issue.id === id.eq) &&
-              (!team || (team.id.in ?? [team.id.eq]).includes(issue.team.id)) &&
+              (!team ||
+                (team.id.neq
+                  ? team.id.neq !== issue.team.id
+                  : (team.id.in ?? [team.id.eq]).includes(issue.team.id))) &&
               (!description ||
                 ("description" in issue &&
                   issue.description.includes(description.contains))),
