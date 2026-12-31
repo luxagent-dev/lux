@@ -3,7 +3,14 @@
 // environment fingerprint; a production migration runs during CI preparation.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  writeFile,
+  rm,
+  symlink,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -159,6 +166,9 @@ test("the downloaded settings reach the build without the Vercel token", async (
     await writeFile(settings, 'export VERCEL_TOKEN = "another-token"\n');
     await assert.rejects(removeToken(root, token), /still define VERCEL_TOKEN/);
     await writeFile(settings, "CRON_SECRET=kept\n");
+    await symlink("project.json", join(root, "link"));
+    await assert.rejects(removeToken(root, token), /must not contain links/);
+    await rm(join(root, "link"));
     await writeFile(join(root, "project.json"), JSON.stringify({ token }));
     await assert.rejects(removeToken(root, token), (error: Error) => {
       assert.match(error.message, /^project\.json holds the Vercel token/);
@@ -186,6 +196,8 @@ test("the real commands keep the token from the build and private settings from 
       `#!${process.execPath}
 const fs = require("node:fs");
 if (process.argv[2] === "pull") {
+  console.log("private pull output");
+  console.error("private pull diagnostic");
   fs.mkdirSync(".vercel", { recursive: true });
   fs.writeFileSync(".vercel/project.json", '{"projectId":"prj_test","orgId":"team_test"}');
   fs.writeFileSync(".vercel/.env.production.local", 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY="pk_test_public"\\nCRON_SECRET="private-setting-value"\\nVERCEL_TOKEN="${token}"\\n');
@@ -231,6 +243,7 @@ if (process.argv[2] === "pull") {
     assert.notEqual(execute("create-application").status, 0);
     const configured = execute("configure");
     assert.equal(configured.status, 0, configured.stderr);
+    assert.doesNotMatch(configured.stdout + configured.stderr, /private pull/);
     const settings = await readFile(
       join(root, ".vercel/.env.production.local"),
       "utf8",

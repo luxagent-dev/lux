@@ -406,6 +406,12 @@ test("only the download of the encrypted build is tried a second time", async ()
     "node scripts/ci-vercel-build.mjs verify-handover",
   );
   assert.equal(steps[at + 5].uses, "./.github/actions/store");
+  const cleanup = steps[at + 6];
+  assert.equal(cleanup.if, "always()");
+  assert.equal(
+    cleanup.run,
+    "rm -f vercel-build.tgz vercel-build.json sealed-build.bin",
+  );
   // Nothing else in these jobs may hide a failure.
   for (const { steps } of [jobs.settings, jobs.prepare, jobs.deployable])
     for (const step of steps)
