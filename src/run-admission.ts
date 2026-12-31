@@ -1,3 +1,4 @@
+import { isClerkAPIResponseError } from "@clerk/backend/errors";
 import { admissionTransaction } from "./repository-admission.ts";
 import { projectRepository } from "./repository-address.ts";
 import { isAccountDeleted, isPersonRemoved } from "./account-status.ts";
@@ -28,6 +29,7 @@ import type { WorkspaceRequest } from "./workspace-request.ts";
 import { workspaceAutomationAccess } from "./service-accounts.ts";
 import { identityDirectory, isPersonOwner } from "./identity.ts";
 import { log } from "./operational-logs.ts";
+import { DatabaseUnavailableError, httpFailure } from "./http-errors.ts";
 import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
 // Current | event | guard | result
 // none | start | capacity + scope available | run + receipt commit atomically
@@ -232,6 +234,30 @@ async function withAuthority<T>(
   };
   return withSavedWorkspaceRequest(store, context, work);
 }
+// A provider's message, stack or nested errors can contain account data.
+function retryFailure(step: string, error: unknown) {
+  if (isClerkAPIResponseError(error))
+    return {
+      step,
+      reason: "Clerk request failed",
+      code: error.errors.some((issue) => issue.code === "unexpected_error")
+        ? "unexpected_error"
+        : undefined,
+      status: Number.isInteger(error.status) ? error.status : undefined,
+    };
+  const { cause, status } = httpFailure(error);
+  const reason =
+    cause instanceof DatabaseUnavailableError
+      ? "Database unavailable"
+      : cause instanceof z.ZodError
+        ? "Invalid data"
+        : cause instanceof TypeError
+          ? "TypeError"
+          : cause instanceof UserError
+            ? "Request failed"
+            : "Unexpected error";
+  return { step, reason, status };
+}
 function waiting(error: unknown) {
   return error instanceof ScopeConflictError
     ? { kind: "scope" as const, runId: error.runId, agentName: error.agentName }
@@ -414,6 +440,7 @@ export async function startQueuedRun(
       return;
     }
     let branchWait = reasonInput.parse(row.reason).branchWait;
+    let step = "load settings";
     try {
       const agent = await store.get("agent", agentId),
         project = await store.get("project", agent.projectId);
@@ -434,7 +461,9 @@ export async function startQueuedRun(
         projectRepository(project)
       )
         branchWait = true;
+      step = "check access";
       const run = await withAuthority(store, row, async () => {
+        step = "start run";
         if (branchWait) {
           const own = (await store.active()).find((r) => r.agentId === agentId);
           if (own)
@@ -442,6 +471,7 @@ export async function startQueuedRun(
         }
         return start(store, agentId, requestInput.parse(row.request));
       });
+      step = "finish admission";
       await end(store, row, undefined, run.id);
       return { kind: "started" as const, run };
     } catch (error) {
@@ -461,7 +491,9 @@ export async function startQueuedRun(
           [store.owner, row.id, { kind: "retry", branchWait }],
         );
         await publish(store, retried.rows[0]);
-        log.error("Run admission will retry after a transient failure.");
+        log.error("Run admission will retry after a transient failure.", {
+          error: retryFailure(step, error),
+        });
         return;
       }
       await end(
