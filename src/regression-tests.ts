@@ -164,6 +164,8 @@ export async function updateRegression(
       cronExpression: undefined,
       scheduleDisabledReason: undefined,
       nextRunAt: agent.archivedAt ? undefined : initialScheduleTime(merged),
+      scheduleWaitingSince: undefined,
+      scheduleBranchRetryAt: undefined,
     });
   });
 }

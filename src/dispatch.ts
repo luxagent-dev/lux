@@ -48,7 +48,7 @@ import { DEFAULT_ACCOUNT_LIMITS, DEFAULT_PLATFORM_LIMITS } from "./pricing.ts";
 import { PLATFORM_OWNER } from "./platform-limits.ts";
 import { HOSTED_RUN_COUNT_SQL } from "./hosted-capacity.ts";
 import { processRunAdmissions } from "./run-admission.ts";
-import { ensure, UserError, type Run } from "./domain.ts";
+import { ACTIVE, ensure, UserError, type Run } from "./domain.ts";
 import { APIError } from "openai";
 import { cleanupTest } from "./customer-lifecycle.ts";
 import { removeOldRequestReceipts } from "./customer-requests.ts";
@@ -197,17 +197,24 @@ export async function dueSchedules(tick: number) {
   }>(
     `WITH due AS (
        SELECT owner,id,sequence,data->>'projectId' AS project_id,data ? 'automationId' AS delegated,
+         data->>'branch' AS branch,
+         NOT data ?| array['nativeRegression','regression'] AS investigation,
          data->>'execution' IS DISTINCT FROM 'local_worker' AS hosted,
          (data->>'nextRunAt')::bigint AS due,
          (data->>'scheduleWaitingSince')::bigint AS waiting,
+         data->>'scheduleBranchRetryAt'=data->>'nextRunAt' AS branch_wait,
          data ?| array['cronExpression','maxScheduledRuns','scheduleEndAt'] AS timed
        FROM lux_records
        WHERE kind='agent' AND data->>'archivedAt' IS NULL
          AND ((data->>'intervalMinutes')::int>0 OR data ? 'cronExpression')
          AND (data->>'nextRunAt')::bigint<=extract(epoch FROM now())*1000
+     ), unfinished AS MATERIALIZED (
+       -- Use lux_runs_unfinished once for both workspace slots and branches.
+       SELECT owner,kind,data FROM lux_records WHERE kind='run'
+         AND data->>'state' NOT IN ('completed','stopped','failed')
      ), workspaces AS MATERIALIZED (
        SELECT w.owner,least(coalesce(l.concurrent_runs,$4),coalesce(a.concurrent_runs,$4))
-         - (${activeRunCountSql("w.owner")}) AS slots
+         - (${activeRunCountSql("w.owner", "unfinished")}) AS slots
        FROM (SELECT DISTINCT owner FROM due) w
        LEFT JOIN lux_limits l USING(owner) LEFT JOIN lux_allowances a USING(owner)
      ), projects AS (
@@ -221,27 +228,62 @@ export async function dueSchedules(tick: number) {
      ), platform AS MATERIALIZED (
        SELECT coalesce((SELECT concurrent_runs FROM lux_platform_limits WHERE owner=$5),$3)
          - (${HOSTED_RUN_COUNT_SQL}) AS hosted_free
+     ), targets AS (
+       SELECT d.*,lower(p.data->>'origin') AS repository
+       FROM due d LEFT JOIN lux_records p ON d.investigation AND p.owner=d.owner
+         AND p.kind='project' AND p.id=d.project_id::uuid
+         AND p.data->>'origin' ~ '^https://github[.]com/[^/]+/[^/]+$'
+         AND NOT p.data ? 'privateRepository'
+     ), reading AS (
+       SELECT owner,repository,array_agg(coalesce(
+         r.data#>>'{snapshot,agent,branch}',nullif(r.data#>>'{investigation,branch}','HEAD'),''
+       )) AS names
+       FROM (SELECT DISTINCT owner,repository FROM targets WHERE repository IS NOT NULL) t
+       JOIN unfinished r USING(owner)
+       WHERE r.data->>'state'=ANY($7::text[])
+         AND NOT (r.data->>'state'='blocked' AND r.data->>'completedAt' IS NOT NULL)
+         AND lower(r.data#>>'{snapshot,project,origin}')=t.repository
+         AND r.data#>'{snapshot,project,privateRepository}' IS NULL
+         AND NOT r.data ?| array['nativeCheck','fixCheck','repair']
+         AND NOT (r.data#>'{snapshot,agent}') ?| array['nativeRegression','regression']
+       GROUP BY owner,repository
+     ), branches AS (
+       -- Keep one candidate per branch. A default may have changed, so
+       -- check it in due order without counting on it to use a free slot.
+       SELECT t.*,branch IS NULL AND names IS NOT NULL AS uncertain,
+         repository IS NOT NULL AND (
+           row_number() OVER (PARTITION BY owner,repository,branch ORDER BY coalesce(waiting,due),sequence)>1
+           OR coalesce(''=ANY(names) OR branch=ANY(names),false)
+         ) AS branch_busy
+       FROM targets t LEFT JOIN reading USING(owner,repository)
      ), candidates AS (
-       SELECT due.*,coalesce(free<=0,false) AS project_saturated,coalesce(row_number() OVER (
-         PARTITION BY owner,project_id,hosted ORDER BY coalesce(waiting,due),sequence
-       )>free,false) AS project_full
-       FROM due LEFT JOIN projects USING(owner,project_id)
+       SELECT branches.*,coalesce(free<=0,false) AS project_saturated,
+         branch_busy OR coalesce(count(*) FILTER (WHERE NOT uncertain) OVER (
+         PARTITION BY owner,project_id,hosted ORDER BY branch_busy,coalesce(waiting,due),sequence
+       )+uncertain::int>free,false) AS project_full
+       FROM branches LEFT JOIN projects USING(owner,project_id)
      ), capacity AS (
        -- Separate limits already reached from slots that earlier rows
        -- might use. Only the former can safely skip a start opportunity.
        SELECT candidates.*,slots,
          slots<=0 OR project_saturated OR (hosted AND hosted_free<=0) AS saturated,
-         project_full OR (hosted AND row_number() OVER (
+         project_full OR (hosted AND count(*) FILTER (WHERE NOT uncertain) OVER (
            PARTITION BY owner,hosted ORDER BY project_full,coalesce(waiting,due),sequence
-         )>hosted_free) AS blocked
+         )+uncertain::int>hosted_free) AS blocked
        FROM candidates JOIN workspaces USING(owner) CROSS JOIN platform
      ), queues AS (
-       SELECT *,row_number() OVER (PARTITION BY owner ORDER BY blocked,coalesce(waiting,due),sequence) AS place
+       SELECT *,row_number() OVER queue AS place,
+         count(*) FILTER (WHERE NOT uncertain) OVER queue + uncertain::int AS slot
        FROM capacity
+       WINDOW queue AS (PARTITION BY owner ORDER BY blocked,coalesce(waiting,due),sequence)
      ), ranked AS (
-       SELECT *, (NOT blocked AND place<=slots) OR
+       -- An unresolved default may need a check, but cannot reserve a
+       -- start ahead of a branch known to be free.
+       SELECT *, NOT uncertain AND NOT branch_busy AND (
+         (NOT blocked AND slot<=slots) OR
          (NOT saturated AND waiting IS NULL AND place=min(place)
-           FILTER (WHERE waiting IS NULL AND NOT saturated) OVER (PARTITION BY owner)) AS priority
+           FILTER (WHERE waiting IS NULL AND NOT saturated AND NOT uncertain AND NOT branch_busy)
+             OVER (PARTITION BY owner))) AS priority
        FROM queues
      ), rotation AS (
        -- Rotate whole workspace queues for starts. Rotate individual rows
@@ -269,7 +311,10 @@ export async function dueSchedules(tick: number) {
        -- A shrinking queue can skip a retry twice even when the remaining
        -- rows fit in two ticks. Keep a wait-only check available if the
        -- next minute would take a timed retry past its two-minute cutoff.
-       WHERE position<=$2 OR (saturated AND (
+       -- A busy branch or uncertain default can also move another branch
+       -- outside the batch twice. Give either a wait-only check until a
+       -- branch wait protects it from the cutoff.
+       WHERE position<=$2 OR ((saturated OR repository IS NOT NULL) AND branch_wait IS NOT TRUE AND (
          slots<=0 OR total>2*($2-needed)
          OR (timed AND waiting IS NOT NULL AND due<$6)
        ))
@@ -282,8 +327,12 @@ export async function dueSchedules(tick: number) {
        LIMIT $2*2
      )
      SELECT owner,id,cycle,standby,directory,
-       standby OR place>row_number() OVER (PARTITION BY owner,standby ORDER BY place) AS defer
-     FROM selected ORDER BY standby,CASE WHEN standby THEN due END,CASE WHEN standby THEN sequence END,owner,place`,
+       -- An omitted default did not count against the slot above.
+       standby OR CASE WHEN uncertain THEN place>row_number() OVER batch
+         ELSE slot>count(*) FILTER (WHERE NOT uncertain) OVER batch END AS defer
+     FROM selected
+     WINDOW batch AS (PARTITION BY owner,standby ORDER BY place)
+     ORDER BY standby,CASE WHEN standby THEN due END,CASE WHEN standby THEN sequence END,owner,place`,
     [
       tick,
       20,
@@ -291,6 +340,7 @@ export async function dueSchedules(tick: number) {
       DEFAULT_ACCOUNT_LIMITS.concurrentRuns,
       PLATFORM_OWNER,
       Date.now() - 60000,
+      ACTIVE,
     ],
   );
   // Rotate first use of the directory budget without changing admission order.
@@ -531,11 +581,13 @@ async function dispatchCurrent(
     }
   if (startWork) {
     const scheduled = await dueSchedules(Math.floor(started / 60000));
+    // A slow GitHub response can cost this batch at most one second.
+    const signal = AbortSignal.timeout(1000);
     // Leave the last second before the admission deadline for waiting starts.
     await runScheduleBatch(scheduled, started + 9000, async (row) => {
       const store = new PostgresStore(row.owner);
       try {
-        await enqueueScheduled(store, row.id, row.defer);
+        await enqueueScheduled(store, row.id, row.defer, signal);
       } catch (error) {
         // A failure leaves this schedule due for the next dispatch.
         withLogContext({ owner: row.owner }, () =>

@@ -1,3 +1,8 @@
+import {
+  admissionTransaction,
+  defaultInvestigation,
+} from "./repository-admission.ts";
+import { projectRepository } from "./repository-address.ts";
 import { missingIdentitySettings } from "./identity.ts";
 import { AdmissionCapacityError } from "./admission-errors.ts";
 import { requireProjectAllowance } from "./project-allowances.ts";
@@ -41,6 +46,7 @@ import {
 import { prepareRepair, repairRequesterId } from "./repair.ts";
 import type { RepairRequest } from "./repair.ts";
 import {
+  MAX_RUN_WAIT_MS,
   runCostLimit,
   hasCompleteRunCost,
   hasFixedRunBudget,
@@ -63,6 +69,7 @@ import {
   UserError,
   continuationSchema,
   scopeOverlap,
+  runScope,
   agentSchema,
 } from "./domain.ts";
 import type {
@@ -153,21 +160,28 @@ export async function usageLedger(
 const SCHEDULE_WAIT_MS = 60 * 60000;
 // Sooner than the dispatcher's next minute, so every tick tries once.
 const SCHEDULE_RETRY_MS = 30000;
-function scheduleRetry(agent: Agent, now: number) {
+function waitDeadline(agent: Agent, since: number, limit: number) {
+  return Math.min(since + limit, nextScheduleTime(agent, since) ?? Infinity);
+}
+function scheduleRetry(
+  agent: Agent,
+  now: number,
+  reason: "branch" | "capacity",
+) {
+  const limit = reason === "branch" ? MAX_RUN_WAIT_MS : SCHEDULE_WAIT_MS;
   const due = agent.nextRunAt!;
   // An edit can leave an older wait behind. It does not count for a new time.
   const since =
-    agent.scheduleWaitingSince &&
-    due - agent.scheduleWaitingSince <= SCHEDULE_WAIT_MS
+    agent.scheduleWaitingSince && due - agent.scheduleWaitingSince <= limit
       ? agent.scheduleWaitingSince
       : due;
   const retry = now + SCHEDULE_RETRY_MS;
-  const until = Math.min(
-    since + SCHEDULE_WAIT_MS,
-    nextScheduleTime(agent, since) ?? Infinity,
-  );
-  return retry < until
-    ? { nextRunAt: retry, scheduleWaitingSince: since }
+  return retry < waitDeadline(agent, since, limit)
+    ? {
+        nextRunAt: retry,
+        scheduleWaitingSince: since,
+        scheduleBranchRetryAt: reason === "branch" ? retry : undefined,
+      }
     : undefined;
 }
 const scheduleMissed = "The scheduled time was missed.";
@@ -190,8 +204,10 @@ export async function enqueueScheduled(
   store: PostgresStore,
   agentId: string,
   defer = false,
+  signal?: AbortSignal,
 ) {
-  return store.transaction(async () => {
+  const lookup = { agentId: defer ? undefined : agentId, signal };
+  return admissionTransaction(store, lookup, async () => {
     const agent = await store.get("agent", agentId);
     if (!scheduleEnabled(agent)) {
       if (agent.nextRunAt)
@@ -228,6 +244,7 @@ export async function enqueueScheduled(
           ? {
               nextRunAt,
               scheduleWaitingSince: undefined,
+              scheduleBranchRetryAt: undefined,
               ...(reason
                 ? {
                     skippedScheduledRuns: (agent.skippedScheduledRuns ?? 0) + 1,
@@ -240,6 +257,7 @@ export async function enqueueScheduled(
               cronExpression: undefined,
               nextRunAt: undefined,
               scheduleWaitingSince: undefined,
+              scheduleBranchRetryAt: undefined,
               scheduleDisabledReason: "Schedule end reached.",
               ...(reason
                 ? {
@@ -258,6 +276,7 @@ export async function enqueueScheduled(
         cronExpression: undefined,
         nextRunAt: undefined,
         scheduleWaitingSince: undefined,
+        scheduleBranchRetryAt: undefined,
         scheduleDisabledReason: stopReason,
       });
       await queueScheduleCompletion(store, completed);
@@ -287,18 +306,37 @@ export async function enqueueScheduled(
     }
     const active = await store.active();
     const project = await store.get("project", agent.projectId);
-    const conflict = active.some(
-      (run) =>
-        run.agentId === agentId ||
-        scopeOverlap({ agent, project }, run.snapshot),
+    const investigation = defaultInvestigation(agent, project);
+    const own = active.some((run) => run.agentId === agentId);
+    const overlap = active.some((run) =>
+      scopeOverlap({ agent, project, investigation }, runScope(run)),
     );
+    // A busy branch can keep a cron out of several dispatch batches.
+    // Capacity retries and new times still have the usual lateness check.
+    const since = agent.scheduleWaitingSince;
+    const branchWait =
+      agent.scheduleBranchRetryAt === agent.nextRunAt &&
+      since !== undefined &&
+      since <= agent.nextRunAt;
+    const late =
+      (agent.cronExpression || agent.maxScheduledRuns || agent.scheduleEndAt) &&
+      Date.now() - agent.nextRunAt > 120000;
     if (
-      conflict ||
-      ((agent.cronExpression ||
-        agent.maxScheduledRuns ||
-        agent.scheduleEndAt) &&
-        Date.now() - agent.nextRunAt > 120000)
+      !own &&
+      overlap &&
+      projectRepository(project) &&
+      (branchWait || !late)
     ) {
+      const retry = scheduleRetry(agent, Date.now(), "branch");
+      if (retry) await store.update("agent", agentId, retry);
+      else await advance(Date.now(), "A matching run was still active.");
+      return;
+    }
+    const conflict = own || (overlap && !projectRepository(project));
+    const missed = branchWait
+      ? Date.now() >= waitDeadline(agent, since, MAX_RUN_WAIT_MS)
+      : late;
+    if (conflict || missed) {
       await advance(
         Date.now(),
         conflict ? "A matching run was still active." : scheduleMissed,
@@ -308,7 +346,9 @@ export async function enqueueScheduled(
     // A full batch left an earlier schedule out. Keep this time eligible
     // under the same wait limits without reserving a slot ahead of it.
     if (defer) {
-      const retry = scheduleRetry(agent, Date.now());
+      // A renewal alone cannot tell us that a free branch lacks capacity.
+      if (branchWait) return;
+      const retry = scheduleRetry(agent, Date.now(), "capacity");
       if (retry) await store.update("agent", agentId, retry);
       // No reservation was attempted, so we don't know that capacity ran out.
       else await advance(Date.now(), scheduleMissed);
@@ -332,7 +372,9 @@ export async function enqueueScheduled(
       if (error instanceof AutomationLookupError) throw error;
       if (error instanceof AutomationDenied) return disable(error);
       const full = error instanceof AdmissionCapacityError;
-      const retry = full ? scheduleRetry(agent, Date.now()) : undefined;
+      const retry = full
+        ? scheduleRetry(agent, Date.now(), "capacity")
+        : undefined;
       if (retry) {
         await store.update("agent", agentId, retry);
         return;
@@ -409,9 +451,12 @@ export function hostedServiceCheck() {
   };
 }
 
-export function activeRunCountSql(owner: "$1" | "w.owner") {
+export function activeRunCountSql(
+  owner: "$1" | "w.owner",
+  runs: "lux_records" | "unfinished" = "lux_records",
+) {
   return `SELECT (SELECT count(*) FROM lux_jobs WHERE owner=${owner} AND state NOT IN ('retired','blocked'))
-        + (SELECT count(*) FROM lux_records WHERE owner=${owner} AND kind='run'
+        + (SELECT count(*) FROM ${runs} WHERE owner=${owner} AND kind='run'
           AND ${NATIVE_RUN_SQL}
           AND data->>'state' NOT IN ('completed','stopped','failed') AND NOT (data->>'state'='blocked' AND data->>'completedAt' IS NOT NULL))`;
 }
@@ -1012,7 +1057,7 @@ export async function continueRun(
       !active.some(
         (other) =>
           other.agentId === run.agentId ||
-          scopeOverlap(run.snapshot, other.snapshot),
+          scopeOverlap(runScope(run), runScope(other)),
       ),
       "An unfinished run overlaps this assignment. Stop it before continuing.",
       409,
