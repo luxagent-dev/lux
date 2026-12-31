@@ -2,6 +2,7 @@ import { prepareFinancialErasure } from "./run-attribution.ts";
 import { randomUUID } from "node:crypto";
 import { PostgresStore, database } from "./postgres.ts";
 import { ensure, UserError } from "./domain.ts";
+import { eachOwnerTogether } from "./settled.ts";
 import type { Run } from "./domain.ts";
 import { runFinished } from "./run-transitions.ts";
 import { command } from "./hosted-runs.ts";
@@ -11,7 +12,6 @@ import { listRunEvidence, deleteEvidenceBatch } from "./evidence-bucket.ts";
 import { runDataTables } from "./run-data-records.ts";
 import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
 import { withExecutionSignal } from "./execution-scope.ts";
-import { eachOwnerTogether } from "./settled.ts";
 
 type Deletion = {
   id: string;
