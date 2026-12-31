@@ -47,9 +47,12 @@ export function useKeptPlace(path: string) {
     // The browser can only scroll to the end of the shorter page until
     // Next has drawn this one.
     const top = moving.get(page?.place) ?? page?.top;
-    // On reload the reader may have scrolled on before this first render.
-    if (typeof top === "number" && here() && (started || cameBack()))
+    // On reload the browser may have restored the page before we could
+    // hear a scroll. Only wait for a new paint when we move it ourselves.
+    if (typeof top === "number" && here() && (started || cameBack())) {
       scrollTo({ top, behavior: "instant" });
+      afterScroll();
+    } else painted = scrollY;
 
     // Chrome can carry the last frame of a smooth scroll onto the next
     // page. Keep the position Next chooses after its layout effects.
@@ -100,8 +103,6 @@ export function useKeptPlace(path: string) {
       // A native section entry needs the page data Next uses on Back.
       else if (!event.state) save();
     };
-    // A reload can restore the position before the first scroll we hear.
-    afterScroll();
     window.addEventListener("popstate", onPop);
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("click", onClick, { capture: true });

@@ -195,8 +195,8 @@ async function earlySectionLink() {
   }
 }
 
-async function slowReload() {
-  const { context, page, errors } = await open("", desktop);
+async function slowReload(options: BrowserContextOptions) {
+  const { context, page, errors } = await open("", options);
   const scripts = /\.js(?:\?|$)/;
   let resume!: () => void;
   const gate = new Promise<void>((resolve) => (resume = resolve));
@@ -212,6 +212,26 @@ async function slowReload() {
     await page.waitForFunction(
       () => document.readyState !== "loading" && scrollY === 3000,
     );
+    if (options.hasTouch) {
+      // Press on the first frame after Next takes over. The browser has
+      // already drawn the restored position while the scripts were held.
+      const start = page.waitForFunction(() => {
+        if (!Object.hasOwn(history, "pushState")) return false;
+        const before = scrollY;
+        document.querySelector<HTMLElement>('main a[href="#console"]')!.click();
+        return [before, scrollY];
+      });
+      resume();
+      assert.deepEqual(await (await start).jsonValue(), [3000, 3000]);
+      await page.waitForFunction(() => {
+        const target = document.getElementById("console")!;
+        const margin = parseFloat(getComputedStyle(target).scrollMarginTop);
+        return Math.abs(target.getBoundingClientRect().top - margin) < 4;
+      });
+      await page.waitForURL(`${app.origin}/#console`);
+      assert.deepEqual(errors, []);
+      return;
+    }
     await page.mouse.move(300, 300);
     await page.mouse.wheel(0, 500);
     await page.waitForFunction(() => scrollY === 3500);
@@ -693,7 +713,9 @@ async function goingBack(
 
 try {
   const results = await Promise.allSettled([
-    ...(engine === "chrome" ? [earlySectionLink(), slowReload()] : []),
+    ...(engine === "chrome"
+      ? [earlySectionLink(), slowReload(phone), slowReload(desktop)]
+      : []),
     headingLinks(),
     footerStays("phone", phone),
     footerStays("desktop", desktop),
