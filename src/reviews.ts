@@ -14,6 +14,7 @@ import {
 } from "./review-publications.ts";
 import { oldestReviewFirst } from "./review-order.ts";
 import * as z from "zod";
+import { expiredReview } from "./expired-reviews.ts";
 import { ensure } from "./domain.ts";
 import {
   gh,
@@ -144,6 +145,8 @@ export type ReviewFeed = {
   hasMore: boolean;
   stale?: { id: string; draft: boolean; findingId: string; message: string };
   closed?: { id: string; merged: boolean; findingId: string };
+  // The link is present only once GitHub confirms the pull request.
+  expired?: { id: string; url?: string };
 };
 // Repositories this process recently confirmed in an installation. Media
 // files and range requests reuse a check made in the last minute.
@@ -241,6 +244,44 @@ function mergeAllowed(pr: z.infer<typeof gh.pull>) {
   return pr.mergeable === true && pr.mergeable_state === "clean";
 }
 
+const expiredFeed = (
+  input: { repository: string; number?: number },
+  url?: string,
+): ReviewFeed => ({
+  repository: input.repository,
+  targetBranch: "",
+  bugs: [],
+  hasMore: false,
+  expired: { id: String(input.number), ...(url && { url }) },
+});
+
+// Someone who can't open the pull request still learns that its review expired
+// in their own workspace, without a link. A merged fix waits for no review.
+export async function searchReviews(
+  store: PostgresStore,
+  input: z.infer<typeof reviewSearchSchema>,
+) {
+  try {
+    const { api } = await reviewGithub(store, {
+      installationId: input.installationId,
+      repository: input.repository,
+    });
+    return await listReviews(api, input, store);
+  } catch (error) {
+    if (
+      input.number &&
+      (await expiredReview(store, input.repository, input.number))?.merged ===
+        false
+    ) {
+      const [record] = (
+        await reviewPublications(store, input.repository, [input.number])
+      ).values();
+      if (!record) return expiredFeed(input);
+    }
+    throw error;
+  }
+}
+
 export async function listReviews(
   api: GithubRequest,
   raw: unknown,
@@ -291,6 +332,33 @@ export async function listReviews(
         findingId: record.finding_id,
       },
     };
+  }
+  if (store && requested && !record) {
+    const expired = await expiredReview(
+      store,
+      input.repository,
+      requested.number,
+    );
+    if (expired) {
+      const confirmed =
+        requested.head.ref === expired.branch &&
+        requested.base.repo.full_name.toLowerCase() ===
+          input.repository.toLowerCase();
+      // It no longer waits for a review, so its status matters, not the expiry.
+      if (confirmed && requested.state === "closed")
+        return {
+          repository: input.repository,
+          targetBranch: repo.default_branch,
+          bugs: [],
+          hasMore: false,
+          closed: {
+            id: String(requested.number),
+            merged: !!requested.merged,
+            findingId: expired.findingId,
+          },
+        };
+      return expiredFeed(input, confirmed ? requested.html_url : undefined);
+    }
   }
   const eligible = publications
     ? pulls.filter(

@@ -1,7 +1,12 @@
 import type { CustomerAccess } from "./customer-access.ts";
 import { ensure, UserError } from "./domain.ts";
 import { issueAccessInput, issueActionInput } from "./issue-inputs.ts";
-import { issueRoute, previewIssue } from "./issue-tracking.ts";
+import {
+  destinations,
+  issueRoute,
+  previewIssue,
+  routes,
+} from "./issue-tracking.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
 import type { PostgresStore } from "./postgres.ts";
@@ -75,32 +80,71 @@ export async function saveIssueAccess(
   });
 }
 
-export async function issueGrant(
+// The projects where this agent may ask to file or link an issue.
+async function issueGrants(
   store: PostgresStore,
-  project: string,
   access: CustomerAccess,
+  project?: string,
 ) {
   ensure(
     access.scopes.includes("read") && access.scopes.includes("write"),
     "Read and write access required.",
     403,
   );
-  const row = (
-    await store.query(
-      `SELECT grant_id FROM lux_issue_access a JOIN lux_issue_routes r USING(owner,project_id,revision)
-    WHERE a.owner=$1 AND a.project_id=$2 AND a.access_id::text=$3
+  const { rows } = await store.query(
+    `SELECT a.project_id AS project,a.grant_id AS grant FROM lux_issue_access a JOIN lux_issue_routes r USING(owner,project_id,revision)
+    WHERE a.owner=$1 AND ($2::uuid IS NULL OR a.project_id=$2) AND a.access_id::text=$3
       AND (EXISTS(SELECT FROM lux_agent_connections c WHERE c.id=a.access_id AND c.owner=$4 AND c.revoked_at IS NULL AND c.expires_at>now() AND c.code_used AND c.scopes @> ARRAY['read','write'])
        OR EXISTS(SELECT FROM lux_customer_tokens t WHERE t.id=a.access_id AND t.owner=$4 AND t.revoked_at IS NULL AND t.expires_at>now() AND t.scopes @> ARRAY['read','write']))`,
-      [
-        store.owner,
-        project,
-        access.id,
-        access.serviceAccountId ? store.owner : (access.actor ?? store.owner),
-      ],
+    [
+      store.owner,
+      project ?? null,
+      access.id,
+      access.serviceAccountId ? store.owner : (access.actor ?? store.owner),
+    ],
+  );
+  ensure(rows.length, "Issue access is read only for this project.", 403);
+  return rows as { project: string; grant: string }[];
+}
+export async function issueGrant(
+  store: PostgresStore,
+  project: string,
+  access: CustomerAccess,
+) {
+  return (await issueGrants(store, access, project))[0]!.grant;
+}
+
+// The Linear teams where the caller may link an issue of this project, or of
+// any project. Undefined means every team: until a project saves a tracker, its
+// findings can link to any, though agent tools can't link there at all.
+export async function linkableTeams(
+  store: PostgresStore,
+  access?: CustomerAccess,
+  project?: string,
+) {
+  let projects = await routes(store, project);
+  if (access?.transport !== "mcp" && projects.some(({ revision }) => !revision))
+    return;
+  projects = projects.filter(
+    ({ revision, tracker, active }) =>
+      revision && tracker === "linear" && active,
+  );
+  if (access) {
+    const granted = await issueGrants(store, access, project);
+    projects = projects.filter(({ id }) =>
+      granted.some((grant) => grant.project === id),
+    );
+  }
+  if (!projects.length) return [];
+  // Linking needs a team that is still private.
+  return (await destinations(store, "linear"))
+    .filter((team) =>
+      projects.some(
+        ({ destination, connection }) =>
+          destination === team.destination && connection === team.connection,
+      ),
     )
-  ).rows[0];
-  ensure(row, "Issue access is read only for this project.", 403);
-  return row.grant_id as string;
+    .map(({ destination }) => destination);
 }
 export async function prepareIssueApproval(
   store: PostgresStore,

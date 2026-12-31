@@ -60,7 +60,9 @@ Until you save a choice, the project's existing shortcuts and Linear default sti
 
 Creation starts on **Manually**. Open a reported finding to review the issue before sending it. The issue includes the finding code or ID, severity and a link to Lux. The report, source code, notes and evidence stay in Lux.
 
-For Linear or Jira, you can choose **High and critical** or **All confirmed findings**. The count shows how many unlinked findings from the last 30 days match. **Preview issue contents** shows an example without sending it. Only new confirmations after you save can create issues automatically. Hosted reports qualify when a second check reproduces the bug. Choosing a tracker never starts a check. A changed connection needs a new selection.
+For Linear or Jira, you can choose **High and critical** or **All confirmed findings**. The count shows how many unlinked findings from the last 30 days match. **Preview issue contents** shows an example without sending it. Only new confirmations after you save can create issues automatically. For hosted reports, Lux files an issue only when an automatic second check reproduces the bug. New projects allow up to $0.25 per check and $1 in total by default. You can change these limits in Verification. Choosing a tracker never starts a check. A changed connection needs a new selection.
+
+Automatic filing pauses when your workspace requires single sign-on. If you have permission, sign in and file the issue from the finding.
 
 If a request is unconfirmed, use **Check for issue** to look for the original. In Jira, you can also enter the issue key from the original space to recover the link. Lux retries temporary outages before sending, and stops if the tracker might have received the issue.
 

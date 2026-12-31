@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { JiraRecovery } from "./jira-recovery.tsx";
+import { Banner } from "@cloudflare/kumo/components/banner";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import type { previewIssue } from "../src/issue-tracking.ts";
 import type { RequestFn } from "./model.ts";
 import { Button, LinkButton } from "./arc/button.tsx";
 import { Input } from "./arc/field.tsx";
 import { ServiceLogo } from "./icons.tsx";
+import { ConfirmDialog } from "./confirmation.tsx";
 import { DialogFrame, Disclosure } from "./ui.tsx";
 import { IssueContents, trackers } from "./issue-settings.tsx";
 import { readFailure } from "./read-error.tsx";
@@ -26,6 +28,9 @@ export function RoutedIssue({
   const [open, setOpen] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
+    // The tracker that just answered it has no issue for this finding.
+    [clear, setClear] = useState<"linear" | "jira">(),
+    [clearing, setClearing] = useState(false),
     [preview, setPreview] = useState<Preview>(),
     [query, setQuery] = useState(""),
     [results, setResults] = useState<Choice[]>();
@@ -35,6 +40,7 @@ export function RoutedIssue({
   const perform = async (action: () => Promise<void>) => {
     setBusy(true);
     setError("");
+    setClear(undefined);
     try {
       await action();
     } catch (e) {
@@ -54,17 +60,24 @@ export function RoutedIssue({
         throw new Error("The tracker changed. Reload this finding.");
       setPreview(value);
     });
-  const submit = (issueId?: string, jiraKey?: string) =>
+  const submit = (
+    issueId?: string,
+    jiraKey?: string,
+    clear?: "linear" | "jira",
+  ) =>
     void perform(async () => {
       const result = await request<{ draft?: string }>(path, "POST", {
         findingId: finding.id,
         preview: preview?.preview,
         issueId,
         jiraKey,
+        clear,
       }).catch(async (e) => {
         const current = await load().catch(() => undefined);
         if (current?.route.tracker === tracker) setPreview(current);
         if (current?.link) return { draft: undefined };
+        if (current?.pending)
+          setClear((e as { clear?: "linear" | "jira" }).clear);
         throw e;
       });
       if (result.draft) {
@@ -118,9 +131,15 @@ export function RoutedIssue({
             onClose={close}
             footer={
               <>
-                <Button onClick={close} disabled={busy}>
-                  {link ? "Close" : "Cancel"}
-                </Button>
+                {clear ? (
+                  <Button onClick={() => setClearing(true)}>
+                    Clear request
+                  </Button>
+                ) : (
+                  <Button onClick={close} disabled={busy}>
+                    {link ? "Close" : "Cancel"}
+                  </Button>
+                )}
                 {link ? (
                   <LinkButton href={link.url} target="_blank" rel="noreferrer">
                     Open {link.key}
@@ -160,6 +179,16 @@ export function RoutedIssue({
                   <p role="status">
                     Automatic filing failed. You can file this issue manually.
                   </p>
+                ) : preview.delivery === "skipped" && !preview.pending ? (
+                  <Banner
+                    role="status"
+                    title={
+                      "Lux skipped automatic filing." +
+                      (preview.skippedForSso
+                        ? " This workspace requires single sign-on."
+                        : "")
+                    }
+                  />
                 ) : null}
                 {preview.pending && tracker !== "jira" ? (
                   <p className="hint">
@@ -223,6 +252,20 @@ export function RoutedIssue({
             {error ? <p role="alert">{error}</p> : null}
           </DialogFrame>
         </Dialog.Root>
+      ) : null}
+      {clear && clearing ? (
+        <ConfirmDialog
+          confirmation={{
+            title: "Clear this request?",
+            description: `If ${trackers[clear]} did create the issue, filing again makes a duplicate.`,
+            action: "Clear request",
+            destructive: true,
+          }}
+          close={(confirmed) => {
+            setClearing(false);
+            if (confirmed) submit(undefined, undefined, clear);
+          }}
+        />
       ) : null}
     </>
   );

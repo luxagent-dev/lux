@@ -3,7 +3,8 @@ import type { Agent, Project } from "../src/domain.ts";
 import { projectRepository } from "../src/repository-address.ts";
 import { navigate, type RequestFn, type State } from "./model.ts";
 import { NativeSelect, SettingsList, SettingsRow } from "./ui.tsx";
-import { ReadError, useRead } from "./read-error.tsx";
+import { ReadError, transientRead, useRead } from "./read-error.tsx";
+import { canSwitchSettings } from "./use-unsaved-changes.ts";
 import { bugAlertEvents, shownAlerts } from "../src/bug-alerts.ts";
 
 export const scopedPages = [
@@ -127,7 +128,8 @@ export function SettingsScope({
     if (!projectId || (selected && !agentId))
       window.location.replace("#" + scopeRoute(page, project.id, selected));
   }, [loaded, error, project, agent, projectId, agentId, selected, page]);
-  if (error) return <ReadError {...error} />;
+  if (error && (!loaded || !transientRead(error.status)))
+    return <ReadError {...error} />;
   if (!loaded) return <p role="status">Loading settings…</p>;
   const message = !project
     ? "Project unavailable."
@@ -142,11 +144,15 @@ export function SettingsScope({
     );
   return (
     <div className="scoped-settings">
+      {error && <ReadError {...error} />}
       <div className="settings-scope-pickers">
         <NativeSelect
           aria-label="Project"
           value={project?.id ?? ""}
-          onChange={(e) => navigate(scopeRoute(page, e.currentTarget.value))}
+          onChange={(e) => {
+            if (canSwitchSettings())
+              navigate(scopeRoute(page, e.currentTarget.value));
+          }}
         >
           {!project && (
             <option value="" disabled>
@@ -163,9 +169,10 @@ export function SettingsScope({
           <NativeSelect
             aria-label="Agent"
             value={agent?.id ?? ""}
-            onChange={(e) =>
-              navigate(scopeRoute(page, project!.id, e.currentTarget.value))
-            }
+            onChange={(e) => {
+              if (canSwitchSettings())
+                navigate(scopeRoute(page, project!.id, e.currentTarget.value));
+            }}
           >
             {!agent && (
               <option value="" disabled>

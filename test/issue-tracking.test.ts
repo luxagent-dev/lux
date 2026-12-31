@@ -251,7 +251,16 @@ test(
       preview: (await preview(lost)).data.preview,
     };
     assert.equal((await call(base, "POST", retry)).status, 409);
-    assert.equal((await call(base, "POST", retry)).status, 200);
+    // Linear archived it before the retry. A deleted one is archived too, but
+    // it is no longer there to link.
+    const archived = linear.created.at(-1)!;
+    archived.archivedAt = new Date().toISOString();
+    archived.trashed = true;
+    assert.equal((await call(base, "POST", retry)).status, 409);
+    archived.trashed = false;
+    const relinked = await call(base, "POST", retry);
+    assert.equal(relinked.status, 200);
+    assert.equal(relinked.data.id, archived.id);
     assert.equal(linear.created.length, 3);
     // Drain the job whose manual retry already recovered its link.
     assert.equal(await deliverProjectIssue(f.pool), true);
@@ -332,6 +341,35 @@ test(
         );
       }
       assert.equal(linear.created.length, 4);
+    });
+    await t.test("an issue stays linked when its finding closes", async () => {
+      const closing = await finding({ severity: "low" });
+      const body = {
+        findingId: closing,
+        preview: (await preview(closing)).data.preview,
+      };
+      globalThis.fetch = async (input, init) => {
+        const response = await transport(input, init);
+        if (linear.created.length === 5)
+          await f.pool.query(
+            `UPDATE lux_records SET data=data||'{"closeReason":"fixed"}'::jsonb WHERE id=$1`,
+            [closing],
+          );
+        return response;
+      };
+      let result;
+      try {
+        result = await call(base, "POST", body, member);
+      } finally {
+        globalThis.fetch = transport;
+      }
+      assert.equal(result.status, 200, JSON.stringify(result.data));
+      assert.equal(linear.created.length, 5);
+      const links = await f.pool.query(
+        "SELECT issue_id FROM lux_linear_links WHERE finding_id=$1",
+        [closing],
+      );
+      assert.equal(links.rows[0]?.issue_id, linear.created[4]!.id);
     });
     const next = await save(route(jira, saved.data.revision, "all"));
     assert.equal(next.status, 200);

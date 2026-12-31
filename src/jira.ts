@@ -467,6 +467,50 @@ async function submitIssue(
   );
 }
 
+export const jiraUnconfirmed =
+  "Jira has not confirmed this request. Check Jira and link the issue by key.";
+// Only a project on Jira has a place to enter the key.
+export const jiraUnconfirmedElsewhere =
+  "Jira has not confirmed this request. Check again, or choose Jira in Issue tracking to link it by key.";
+
+// The key of an unconfirmed issue in the space it was sent to, or null once
+// Jira has answered that the space has none. Anything else is an error.
+export async function findSentJiraIssue(
+  store: PostgresStore,
+  findingId: string,
+  unconfirmed: string,
+) {
+  const row = await connection(store);
+  ensure(row, "Connect Jira in Settings first.", 409);
+  const { rows } = await store.query(
+    `SELECT site_url,project_key,
+       floor(extract(epoch FROM clock_timestamp()-created_at)/60)::int AS age_minutes
+     FROM lux_jira_creations WHERE owner=$1 AND finding_id=$2`,
+    [store.owner, findingId],
+  );
+  const [prior] = rows;
+  // Another site can't say whether the original one has the issue.
+  ensure(prior && prior.site_url === row.site_url, unconfirmed, 409);
+  const origin = appOrigin();
+  const links = await messageLinks(origin, "jira", store, [findingId]);
+  return findIssue(
+    row,
+    unseal(row.token_box, `${store.owner}:jira:token`),
+    prior.project_key,
+    prior.age_minutes,
+    links.paths("finding", findingId).map((path) => origin + path),
+  ).catch((cause: unknown) => {
+    // A space the connection has left may refuse the search. That isn't a "no".
+    if (
+      prior.project_key !== row.project_key &&
+      cause instanceof JiraRejection &&
+      (cause.jiraStatus === 400 || cause.jiraStatus === 404)
+    )
+      throw new UserError(unconfirmed, 409, { cause });
+    throw cause;
+  });
+}
+
 export async function createJiraIssue(
   store: PostgresStore,
   findingId: string,
@@ -541,8 +585,7 @@ export async function createJiraIssue(
       ensure(
         prior &&
           prior.site_url === row.site_url &&
-          prior.project_key === row.project_key &&
-          jiraKey.startsWith(row.project_key + "-"),
+          jiraKey.startsWith(prior.project_key + "-"),
         "Use the original Jira space and issue key.",
         409,
       );
@@ -562,7 +605,8 @@ export async function createJiraIssue(
           ),
         );
       ensure(
-        result.key === jiraKey && result.fields.project.key === row.project_key,
+        result.key === jiraKey &&
+          result.fields.project.key === prior.project_key,
         "Choose an issue in the original Jira space.",
         409,
       );
@@ -590,6 +634,7 @@ export async function createJiraIssue(
       // An empty search cannot prove that a timed-out write failed.
       return { waiting: true };
     }
+    if (payload?.pending) return { waiting: true };
     const attempt = await store.query(
       `INSERT INTO lux_jira_creations(owner,finding_id,site_url,project_key,state)
        VALUES($1,$2,$3,$4,'creating')
@@ -603,11 +648,7 @@ export async function createJiraIssue(
     const finding = await check();
     const existing = await jiraLink(store, findingId);
     if (existing) return existing;
-    ensure(
-      !reservation.waiting,
-      "Jira has not confirmed this request. Check Jira and link the issue by key.",
-      409,
-    );
+    ensure(!reservation.waiting, jiraUnconfirmed, 409);
     const row = await connection(store);
     ensure(row, "Connect Jira in Settings first.", 409);
     ensure(

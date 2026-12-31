@@ -182,6 +182,7 @@ test("repair progress keeps draft work separate from deployment and verification
     state: "running" as const,
     publishing: false,
     commit: null,
+    recorded: true,
     verification: null,
     pull: null,
     head: null,
@@ -201,6 +202,11 @@ test("repair progress keeps draft work separate from deployment and verification
   );
   const published = { ...attempt, state: "completed" as const, commit: "a" };
   assert.equal(repairProgress(published, undefined), "review");
+  // Without a review record there is nothing to review in Lux.
+  assert.equal(
+    repairProgress({ ...published, recorded: false }, undefined),
+    undefined,
+  );
   assert.equal(
     repairProgress({ ...published, head: "b" }, undefined),
     "changed",

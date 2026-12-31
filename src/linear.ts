@@ -319,18 +319,21 @@ export async function linearTeams(
 export async function linearIssues(
   store: PostgresStore,
   query: string,
-  allowedTeamId?: string,
+  // Every team when left out.
+  teams?: string[],
 ) {
   const text = z.string().trim().min(3).max(100).parse(query);
+  const token = await accessToken(store);
+  if (teams && !teams.length) return [];
   const data = await graphQL<{ issues: { nodes: unknown[] } }>(
-    await accessToken(store),
+    token,
     `query($filter: IssueFilter!) { issues(first: 10, filter: $filter) {
       nodes { id identifier title url }
     } }`,
     {
       filter: {
         title: { containsIgnoreCase: text },
-        ...(allowedTeamId ? { team: { id: { eq: allowedTeamId } } } : {}),
+        ...(teams ? { team: { id: { in: teams } } } : {}),
       },
     },
   );
@@ -341,6 +344,23 @@ async function originalFinding(store: PostgresStore, id: string) {
   return finding.duplicateOf
     ? store.get("finding", finding.duplicateOf)
     : finding;
+}
+
+// The team that holds an unconfirmed request, which the project may have left.
+// A finding with a linked issue has none.
+export async function pendingLinearTeam(
+  store: PostgresStore,
+  findingId: string,
+) {
+  const { rows } = await store.query(
+    `SELECT a.team_id::text AS team FROM lux_linear_creations a JOIN lux_linear_connections c
+     ON c.owner=a.owner AND c.workspace_id=a.workspace_id
+     WHERE a.owner=$1 AND a.finding_id=$2 AND a.state<>'linked'
+       AND NOT EXISTS(SELECT FROM lux_linear_links WHERE owner=$1 AND finding_id=$2)
+       AND NOT EXISTS(SELECT FROM lux_jira_links WHERE owner=$1 AND finding_id=$2)`,
+    [store.owner, findingId],
+  );
+  return rows[0]?.team as string | undefined;
 }
 
 export async function linearLink(store: PostgresStore, findingId: string) {
@@ -370,15 +390,21 @@ async function saveLink(
   findingId: string,
   value: z.infer<typeof issue>,
   payload?: IssuePayload,
+  // This request reserved the finding and Linear has created the issue.
+  // Record it even if the finding or its settings changed during the send.
+  created = false,
+  checkAccess?: () => Promise<void>,
 ) {
   return store.transaction(async () => {
     await requireAccountNotDeleted(store);
-    await guardIssue(
-      store,
-      await store.get("finding", findingId),
-      "linear",
-      payload,
-    );
+    await checkAccess?.();
+    if (!created)
+      await guardIssue(
+        store,
+        await store.get("finding", findingId),
+        "linear",
+        payload,
+      );
     await store.query(
       `INSERT INTO lux_linear_links(owner,finding_id,issue_id,issue_identifier,issue_url,issue_state_name,issue_state_type)
      VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(owner,finding_id) DO NOTHING`,
@@ -395,12 +421,42 @@ async function saveLink(
     return linearLink(store, findingId);
   });
 }
+async function anyIssue(store: PostgresStore, id: string) {
+  const data = await graphQL<{ issue: unknown }>(
+    await accessToken(store),
+    "query($id: String!) { issue(id: $id) { id identifier title url state { name type } } }",
+    { id },
+  );
+  ensure(data.issue, "Linear issue not found.", 404);
+  return issue.parse(data.issue);
+}
+// Asks for the issue inside the teams, so the answer is the same for an issue
+// in another team and for one that doesn't exist.
+async function issueInTeams(store: PostgresStore, id: string, teams: string[]) {
+  const data = await graphQL<{ issues: { nodes: unknown[] } }>(
+    await accessToken(store),
+    `query($filter: IssueFilter!) { issues(first: 1, includeArchived: true, filter: $filter) {
+      nodes { id identifier title url state { name type } team { id } }
+    } }`,
+    { filter: { id: { eq: id }, team: { id: { in: teams } } } },
+  );
+  const [node] = data.issues.nodes;
+  const found = node
+    ? issue.extend({ team: z.object({ id: z.string() }) }).parse(node)
+    : undefined;
+  ensure(
+    found && teams.includes(found.team.id),
+    "Choose an issue in this project's configured Linear team.",
+    403,
+  );
+  return found;
+}
 type Hold = <T>(work: () => Promise<T>) => Promise<T>;
 export async function linkLinearIssue(
   store: PostgresStore,
   findingId: string,
   input: unknown,
-  allowedTeamId?: string,
+  allowedTeamIds?: string[],
   // Checks who is asking, and keeps the link as it is while the work runs.
   hold: Hold = (work) => store.transaction(work),
   payload?: IssuePayload,
@@ -432,27 +488,16 @@ export async function linkLinearIssue(
       "Issue creation is still in progress. Check again before linking another issue.",
       409,
     );
+    // Refuse a project that has chosen a tracker before Linear is asked, so
+    // the refusal says nothing about the issue.
+    if (!payload) await guardIssue(store, finding, "linear");
   };
   const existing = await hold(linked);
   if (existing) return existing;
   // Linear can be slow, so ask before holding the account again.
-  const data = await graphQL<{ issue: unknown }>(
-    await accessToken(store),
-    "query($id: String!) { issue(id: $id) { id identifier title url state { name type } team { id } } }",
-    { id: issueId },
-  );
-  ensure(data.issue, "Linear issue not found.", 404);
-  if (allowedTeamId) {
-    const selected = issue
-      .extend({ team: z.object({ id: z.string().uuid() }) })
-      .parse(data.issue);
-    ensure(
-      selected.team.id === allowedTeamId,
-      "Choose an issue in this project's configured Linear team.",
-      403,
-    );
-  }
-  const found = issue.parse(data.issue);
+  const found = allowedTeamIds
+    ? await issueInTeams(store, issueId, allowedTeamIds)
+    : await anyIssue(store, issueId);
   ensure(found.id === issueId, "Linear returned another issue.", 409);
   return hold(
     async () =>
@@ -538,6 +583,134 @@ export async function findingLinearContext(
   };
 }
 
+export const askQueueOwner =
+  "Linear has not confirmed this issue yet. Check again or ask the findings queue owner to link it.";
+export const linkFromLinear =
+  "Linear has not confirmed this issue yet. Check again or link the issue from Linear.";
+
+// The issue that carries this finding's link, or null once Linear has answered
+// that the team has none. Anything else is an error, never "not found". An
+// archived issue counts. Linear reports a deleted one as archived too.
+async function sentIssue(
+  store: PostgresStore,
+  token: string,
+  teamId: string,
+  findingId: string,
+  otherTeams = false,
+) {
+  const links = await messageLinks(appOrigin(), "linear", store, [findingId]);
+  for (const path of links.paths("finding", findingId)) {
+    const prior = await graphQL<{ issues: { nodes: unknown[] } }>(
+      token,
+      `query($filter: IssueFilter!) { issues(first: 10, includeArchived: true, filter: $filter) {
+          nodes { id identifier title url trashed state { name type } team { id } }
+        } }`,
+      {
+        filter: {
+          team: { id: { [otherTeams ? "neq" : "eq"]: teamId } },
+          description: {
+            contains: path.startsWith("/#")
+              ? appOrigin() + path
+              : "(" + appOrigin() + path + ")",
+          },
+        },
+      },
+    );
+    const found = z
+      .array(
+        issue.extend({
+          team: z.object({ id: z.string() }),
+          trashed: z.boolean().nullish(),
+        }),
+      )
+      .safeParse(prior.issues.nodes);
+    ensure(found.success, "Linear is unavailable. Try again.", 502);
+    // Never link an issue from another team, even if Linear returns one.
+    const sent = found.data.find(
+      ({ team, trashed }) => (team.id !== teamId) === otherTeams && !trashed,
+    );
+    if (sent) return sent;
+  }
+  return null;
+}
+async function saveSentIssue(
+  store: PostgresStore,
+  findingId: string,
+  found: z.infer<typeof issue>,
+  payload?: IssuePayload,
+  checkAccess?: () => Promise<void>,
+) {
+  const linked = await saveLink(
+    store,
+    findingId,
+    found,
+    payload,
+    false,
+    checkAccess,
+  );
+  await store.query(
+    "UPDATE lux_linear_creations SET state='linked' WHERE owner=$1 AND finding_id=$2",
+    [store.owner, findingId],
+  );
+  return linked;
+}
+// Looks for an unconfirmed issue in the team it was sent to, and never sends
+// another. Returns what links it, so a caller can look elsewhere first.
+export async function findSentLinearIssue(
+  store: PostgresStore,
+  findingId: string,
+  payload?: IssuePayload,
+  // Checks who is asking when the link is saved.
+  checkAccess?: () => Promise<void>,
+) {
+  await requireAccountNotDeleted(store);
+  const finding = await store.get("finding", findingId);
+  ensure(
+    ["confirmed", "suspected"].includes(finding.status),
+    "Only reported findings can be sent to Linear.",
+  );
+  await openPrivateRepository(store, finding.projectId);
+  const teamId = await pendingLinearTeam(store, findingId);
+  ensure(teamId, "Connect Linear in Settings first.", 409);
+  const token = await accessToken(store);
+  ensure(
+    (await linearTeams(store)).some(
+      (team) => team.id === teamId && (!payload || team.private === true),
+    ),
+    "This Linear team is no longer available. Choose another team.",
+    409,
+  );
+  const found = await sentIssue(store, token, teamId, findingId);
+  return (
+    found &&
+    (() => saveSentIssue(store, findingId, found, payload, checkAccess))
+  );
+}
+// Whether the issue now belongs to another team. Says nothing else about it.
+export async function sentIssueLeftTeam(
+  store: PostgresStore,
+  findingId: string,
+) {
+  const teamId = await pendingLinearTeam(store, findingId);
+  ensure(teamId, "Connect Linear in Settings first.", 409);
+  const token = await accessToken(store);
+  return !!(await sentIssue(store, token, teamId, findingId, true));
+}
+export async function recoverLinearIssue(
+  store: PostgresStore,
+  findingId: string,
+  checkAccess: () => Promise<void>,
+) {
+  const link = await findSentLinearIssue(
+    store,
+    findingId,
+    undefined,
+    checkAccess,
+  );
+  ensure(link, askQueueOwner, 409);
+  return link();
+}
+
 export async function createLinearIssue(
   store: PostgresStore,
   findingId: string,
@@ -589,35 +762,8 @@ export async function createLinearIssue(
   const links = await messageLinks(appOrigin(), "linear", store, [findingId]);
   const marker = links.url("finding", findingId);
   const recover = async () => {
-    for (const path of links.paths("finding", findingId)) {
-      const prior = await graphQL<{ issues: { nodes: unknown[] } }>(
-        token,
-        `query($filter: IssueFilter!) { issues(first: 1, filter: $filter) {
-          nodes { id identifier title url state { name type } team { id } }
-        } }`,
-        {
-          filter: {
-            team: { id: { eq: teamId } },
-            description: {
-              contains: path.startsWith("/#")
-                ? appOrigin() + path
-                : "(" + appOrigin() + path + ")",
-            },
-          },
-        },
-      );
-      const recovered = issue
-        .extend({ team: z.object({ id: z.literal(teamId) }) })
-        .safeParse(prior.issues.nodes[0]);
-      if (!recovered.success) continue;
-      const linked = await saveLink(store, findingId, recovered.data, payload);
-      await store.query(
-        "UPDATE lux_linear_creations SET state='linked' WHERE owner=$1 AND finding_id=$2",
-        [store.owner, findingId],
-      );
-      return linked;
-    }
-    return null;
+    const found = await sentIssue(store, token, teamId, findingId);
+    return found && saveSentIssue(store, findingId, found, payload);
   };
   // Recover older creations as well as a provider success whose response was lost.
   const recovered = await recover();
@@ -627,7 +773,7 @@ export async function createLinearIssue(
     await checkAccess?.();
     await guardIssue(store, finding, "linear", payload);
     const link = await linearLink(store, findingId);
-    if (link) return { rowCount: 0 };
+    if (link || payload?.pending) return { rowCount: 0 };
     return store.query(
       `INSERT INTO lux_linear_creations(owner,finding_id,workspace_id,team_id,state)
      SELECT owner,$2,workspace_id,$3,'creating' FROM lux_linear_connections WHERE owner=$1
@@ -640,12 +786,7 @@ export async function createLinearIssue(
     if (linked) return linked;
     const recovered = await recover();
     if (recovered) return recovered;
-    throw new UserError(
-      allowedTeamId
-        ? "Linear has not confirmed this issue yet. Check again or ask the findings queue owner to link it."
-        : "Linear has not confirmed this issue yet. Check again or link the issue from Linear.",
-      409,
-    );
+    throw new UserError(allowedTeamId ? askQueueOwner : linkFromLinear, 409);
   }
   const description = payload?.body ?? linearIssueText(finding, marker);
   try {
@@ -682,6 +823,7 @@ export async function createLinearIssue(
       findingId,
       issue.parse(created.issueCreate.issue),
       payload,
+      true,
     );
     await store.query(
       "UPDATE lux_linear_creations SET state='linked' WHERE owner=$1 AND finding_id=$2",

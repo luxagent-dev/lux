@@ -31,6 +31,7 @@ import {
   dashboardHash,
   hasPageHash,
   replaceAddress,
+  runEntry,
 } from "./address.ts";
 import { findingHref } from "./finding-address.ts";
 import { readFindingTeam } from "./finding-team.ts";
@@ -951,7 +952,7 @@ export function Dashboard({
         response.headers.get("content-type")?.startsWith("text/csv")
       )
         return (await response.text()) as T;
-      let result: T & { error?: string };
+      let result: T & { error?: string; clear?: string };
       try {
         result = await response.json();
       } catch (error) {
@@ -966,7 +967,7 @@ export function Dashboard({
           new Error(
             `${result.error || "Request failed."}${response.status >= 500 && reference ? ` Reference: ${reference}.` : ""}`,
           ),
-          { status: response.status },
+          { status: response.status, clear: result.clear },
         );
       return result;
     },
@@ -2073,6 +2074,7 @@ export function Dashboard({
       (source === "investigation" || source === "github")
     ) {
       params.set("returnTo", "create-agent");
+      params.set("restartFrom", "agents");
     } else if (source === "investigation") {
       params.set("returnTo", "repositories");
       if (route.name === "agents") params.set("restartFrom", "agents");
@@ -7423,7 +7425,9 @@ function FindingView({
 
         <FindingActivity
           key={"activity:" + finding.id}
-          activity={activity}
+          activity={activity.filter(
+            ({ kind }) => kind !== "issue_request_cleared",
+          )}
           label={(event) => queueActivityLabel(event, workflow, memberItems)}
         />
         <FindingHistoryPanel
@@ -8069,7 +8073,7 @@ function RunView(
   const canEdit = allowed(state, "write");
   const [showContinue, setShowContinue] = useState(false);
   const [selectedFindingId, setSelectedFindingId] = useState(
-    () => history.state?.runFinding ?? props.returnFindingId ?? "",
+    () => runEntry().runFinding ?? props.returnFindingId ?? "",
   );
   useEffect(() => {
     const restore = () => {
@@ -8077,7 +8081,7 @@ function RunView(
       // in place until workspace navigation has saved the return position.
       const next = routeFromLocation(window.location);
       if (next.name === "run" && next.id === run.id)
-        setSelectedFindingId(history.state?.runFinding ?? "");
+        setSelectedFindingId(runEntry().runFinding ?? "");
     };
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);
@@ -8502,6 +8506,7 @@ function RunView(
                   key={run.id}
                   embedded
                   runId={run.id}
+                  revision={detail.revision}
                   request={request}
                   notify={notify}
                 />

@@ -20,6 +20,7 @@ import { randomUUID } from "node:crypto";
 import type { Page } from "playwright";
 import { enterpriseBrowser } from "./enterprise-browser.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
+import { cancelInvestigation } from "./cancel-investigation.ts";
 import { publicGithub } from "./public-github.ts";
 import { INVESTIGATION_TASK } from "../src/test-defaults.ts";
 import { testMatrix } from "../scripts/test-cases.mjs";
@@ -332,8 +333,8 @@ try {
       }
       await shot("saved");
 
-      // Both GitHub actions restart on Agents. A completed connection
-      // still opens the picker on Findings.
+      // Both GitHub actions return to Create agent. Keep the Agents
+      // restart hint separate from the repository picker below.
       if (!role) {
         await page.goto(new URL("/#agents", page.url()).href);
         for (const [state, name] of [
@@ -347,7 +348,7 @@ try {
             form.getByRole("button", { name }).click(),
           ]);
           const query = new URL(request.url()).searchParams;
-          assert.equal(query.get("returnTo"), "repositories");
+          assert.equal(query.get("returnTo"), "create-agent");
           assert.equal(query.get("restartFrom"), "agents");
           await page
             .getByRole("main")
@@ -664,7 +665,7 @@ try {
         .getByText(/^Lux already saved this investigation when you tried/)
         .waitFor();
       assert.equal((await agents()).length, 2);
-      await form.getByRole("button", { name: "Cancel" }).click();
+      await cancelInvestigation(page, form);
 
       // An app is not a page on GitHub.
       const invoices = (await agents()).find(

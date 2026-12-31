@@ -200,7 +200,7 @@ import { readRunDiagnostics } from "./run-diagnostics.ts";
 import { MODELS, MODEL_IDS, modelPrice, runModel } from "./models.ts";
 import {
   reviewGithub,
-  listReviews,
+  searchReviews,
   decideReview,
   hostedReviewMedia,
   reviewMedia,
@@ -360,6 +360,7 @@ import {
   issueClients,
   saveIssueAccess,
   issueGrant,
+  linkableTeams,
   auditIssueRequest,
 } from "./issue-access.ts";
 import { issuePreviewInput, tracker } from "./issue-inputs.ts";
@@ -391,6 +392,7 @@ import {
   findingViewWorkspaceSchema,
 } from "./finding-view-inputs.ts";
 import { DatabaseMigrationError, requireCurrentSchema } from "./schema.ts";
+import { IssueNotFound } from "./user-error.ts";
 import { accountCost, runCost, runSourceCosts } from "./costs.ts";
 import { costAlertSettings, monthlyCost, setCostAlert } from "./cost-alerts.ts";
 import {
@@ -413,6 +415,8 @@ import {
   linearStatus,
   linearTeams,
   linkLinearIssue,
+  pendingLinearTeam,
+  recoverLinearIssue,
 } from "./linear.ts";
 import {
   acceptFindingTeamInvite,
@@ -553,6 +557,7 @@ export function failure(error: unknown) {
       cause instanceof RateLimitError
         ? { code: cause.code }
         : {}),
+      ...(cause instanceof IssueNotFound ? { clear: cause.clear } : {}),
       error:
         serverFailure &&
         !(cause instanceof OpenAIKeyError) &&
@@ -1259,13 +1264,9 @@ async function handleHostedAPI(
   }
   if (path === "/api/reviews/search" && method === "POST") {
     const input = reviewSearchSchema.parse(await jsonBody(request, 1024));
-    const { api } = await reviewGithub(store, {
-      installationId: input.installationId,
-      repository: input.repository,
-    });
     return send(
       hostedReviewMedia(
-        await listReviews(api, input, store),
+        await searchReviews(store, input),
         input.installationId,
         access ? "/api/v1" : "/api",
         access ? undefined : store.owner,
@@ -1834,6 +1835,10 @@ async function handleHostedAPI(
   );
   if (issues) {
     const projectId = issues[1]!;
+    // Queue members file in the tracker the queue's owner chose, as with the
+    // finding shortcuts. An agent's access stays in its own workspace.
+    const issueStore = (findingId: string) =>
+      access ? store : storeForFindingMember(store, owner, userId, findingId);
     if (issues[2] === "issue-access" && method === "PUT") {
       ensure(!access, "Manage issue access in the dashboard.", 403);
       return send(
@@ -1853,7 +1858,9 @@ async function handleHostedAPI(
       const { findingId } = issuePreviewInput.parse(
         await jsonBody(request, 512),
       );
-      return send(await previewIssue(store, projectId, findingId));
+      return send(
+        await previewIssue(await issueStore(findingId), projectId, findingId),
+      );
     }
     if (method === "POST" && issues[2] === "issue") {
       const authorize = access
@@ -1867,12 +1874,19 @@ async function handleHostedAPI(
             );
           }
         : undefined;
+      const input = await jsonBody(request, 1024);
+      const { findingId } = issuePreviewInput.strip().parse(input);
+      const workspace = await issueStore(findingId);
       return send(
         await runIssueAction(
-          store,
+          workspace,
           projectId,
-          await jsonBody(request, 1024),
+          input,
           authorize,
+          access
+            ? undefined
+            : () => asQueueMember(workspace, userId, async () => {}),
+          !access && workspace.owner === owner,
         ),
       );
     }
@@ -2035,7 +2049,13 @@ async function handleHostedAPI(
       return send(await linearTeams(workspace, allowedTeamId));
     if (suffix === "search" && method === "POST") {
       const input = linearSearchSchema.parse(await jsonBody(request, 1024));
-      return send(await linearIssues(workspace, input.query, allowedTeamId));
+      let teams = allowedTeamId ? [allowedTeamId] : undefined;
+      if (route || access?.transport === "mcp") {
+        const { projectId } = await workspace.get("finding", id);
+        teams = await linkableTeams(workspace, access, projectId);
+        ensure(teams?.length, "Choose a private Linear team.", 409);
+      }
+      return send(await linearIssues(workspace, input.query, teams));
     }
     if (!suffix && method === "GET")
       return send(await linearLink(workspace, id));
@@ -2052,13 +2072,29 @@ async function handleHostedAPI(
       const input = linearFindingInputSchema.parse(
         await jsonBody(request, 1024),
       );
+      const member = () => asQueueMember(workspace, userId, async () => {});
+      if (!("issueId" in input) && !access && allowedTeamId) {
+        // A person can find the issue in a team the project has left. Agents
+        // keep to the project's team.
+        const team = await pendingLinearTeam(workspace, id);
+        if (team && team !== allowedTeamId)
+          return send(await recoverLinearIssue(workspace, id, member), 201);
+      }
       return send(
         "issueId" in input
-          ? await linkLinearIssue(workspace, id, input, allowedTeamId, (work) =>
-              asQueueMember(workspace, userId, work),
+          ? await linkLinearIssue(
+              workspace,
+              id,
+              input,
+              allowedTeamId ? [allowedTeamId] : undefined,
+              (work) => asQueueMember(workspace, userId, work),
             )
-          : await createLinearIssue(workspace, id, input, allowedTeamId, () =>
-              asQueueMember(workspace, userId, async () => {}),
+          : await createLinearIssue(
+              workspace,
+              id,
+              input,
+              allowedTeamId,
+              member,
             ),
         201,
       );
@@ -2075,6 +2111,7 @@ async function handleHostedAPI(
         await linearIssues(
           store,
           new URL(request.url).searchParams.get("query") || "",
+          await linkableTeams(store, access),
         ),
       );
     if (path === "/api/integrations/linear" && method === "DELETE")
@@ -2151,34 +2188,46 @@ async function handleHostedAPI(
   if (repairProject && method === "GET")
     return send(await repairStatus(store, repairProject));
   if (repairProject && method === "PUT") {
-    const project = await store.get("project", repairProject);
     const expected = request.headers.get("if-match");
-    ensure(
-      !expected || expected === repairRevision(project),
-      "Project settings changed. Reload before saving.",
-      412,
-    );
+    const readProject = async () => {
+      const project = await store.get("project", repairProject);
+      ensure(
+        !expected || expected === repairRevision(project),
+        "Project settings changed. Reload before saving.",
+        412,
+      );
+      return project;
+    };
+    const project = await readProject();
     const settings = repairSettingsSchema.parse(await jsonBody(request));
-    ensure(
-      !settings.enabled || !project.privateRepository,
-      PRIVATE_FIX_MESSAGE,
-      409,
-    );
+    const checkRepository = (current: typeof project) =>
+      ensure(
+        !settings.enabled || !current.privateRepository,
+        PRIVATE_FIX_MESSAGE,
+        409,
+      );
+    checkRepository(project);
     if (settings.enabled)
       await validateRepairRepository(
         await repairGithub(store, settings),
         settings.repository,
       );
-    await store.update("project", project.id, {
-      repairSettings: settings,
-      repairEnabledAt:
-        settings.enabled && !settings.manualOnly
-          ? project.repairSettings?.enabled &&
-            !project.repairSettings.manualOnly &&
-            project.repairEnabledAt
-            ? project.repairEnabledAt
-            : new Date().toISOString()
-          : undefined,
+    // Validate GitHub outside the account lock, then check the revision
+    // and use the latest project in the transaction that saves the choice.
+    await store.transaction(async () => {
+      const current = await readProject();
+      checkRepository(current);
+      await store.update("project", current.id, {
+        repairSettings: settings,
+        repairEnabledAt:
+          settings.enabled && !settings.manualOnly
+            ? current.repairSettings?.enabled &&
+              !current.repairSettings.manualOnly &&
+              current.repairEnabledAt
+              ? current.repairEnabledAt
+              : new Date().toISOString()
+            : undefined,
+      });
     });
     return send(await repairStatus(store, repairProject));
   }

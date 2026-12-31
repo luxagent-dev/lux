@@ -13,6 +13,7 @@ import type {
 import { SettingsRow, StatusBadge } from "./ui.tsx";
 import { Pending, Placeholder } from "./loading.tsx";
 import { FixPlaceholder } from "./repairs-placeholder.tsx";
+import { ExpiredReview } from "./expired-review.tsx";
 import { reviewPath } from "../src/review-route.ts";
 import {
   SparkleIcon as Sparkles,
@@ -28,6 +29,7 @@ type Status = {
     maxMinutes?: number;
     error?: string;
     published?: boolean;
+    reviewExpired?: boolean;
     mergeVerification?: "started" | "waiting_for_deploy" | "unavailable";
     publicationPending?: boolean;
     repair: RepairPlan;
@@ -260,7 +262,12 @@ export function Repairs({
               : phase === "setup"
                 ? "Let Lux draft this fix"
                 : "Fix this bug";
-  if (findingId && phase === "draft" && latest?.result && latest.published)
+  if (
+    findingId &&
+    phase === "draft" &&
+    latest?.result &&
+    (latest.published || latest.mergeVerification)
+  )
     return (
       <PublishedFix
         key={[
@@ -273,6 +280,16 @@ export function Repairs({
         result={latest.result}
         repository={latest.repair.repository}
         merged={!!latest.mergeVerification}
+        installationId={status?.settings.installationId}
+        request={request}
+      />
+    );
+  if (findingId && phase === "draft" && latest?.result && latest.reviewExpired)
+    return (
+      <ExpiredFix
+        key={latest.id}
+        repository={latest.repair.repository}
+        number={latest.result.number}
         installationId={status?.settings.installationId}
         request={request}
       />
@@ -507,6 +524,70 @@ export function Repairs({
   );
 }
 
+async function findInstallation(request: RequestFn, repository: string) {
+  const { installations } = await request<{
+    installations: { installation_id: number; account_login: string }[];
+  }>("/api/reviews");
+  const account = repository.split("/")[0]?.toLowerCase();
+  return installations.find(
+    (item) => item.account_login.toLowerCase() === account,
+  )?.installation_id;
+}
+
+// The link needs GitHub to confirm the pull request for this person. Until
+// then, or if it can't, the message stands alone.
+function ExpiredFix({
+  repository,
+  number,
+  installationId,
+  request,
+}: {
+  repository: string;
+  number: number;
+  installationId?: number;
+  request: RequestFn;
+}) {
+  // Unset until GitHub has answered, since a closed one isn't waiting anymore.
+  const [feed, setFeed] =
+    useState<Partial<import("../src/reviews.ts").ReviewFeed>>();
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      const installation =
+        installationId || (await findInstallation(request, repository));
+      if (!installation) return {};
+      return request<import("../src/reviews.ts").ReviewFeed>(
+        "/api/reviews/search",
+        "POST",
+        { installationId: installation, repository, number },
+      );
+    })()
+      .catch(() => ({}))
+      .then((value) => {
+        if (live) setFeed(value);
+      });
+    return () => {
+      live = false;
+    };
+  }, [repository, number, installationId, request]);
+  if (!feed) return null;
+  if (feed.closed)
+    return (
+      <div className="review-fix-links">
+        <PullReference
+          id={feed.closed.id}
+          state={feed.closed.merged ? "Merged" : "Closed"}
+          url={`https://github.com/${repository}/pull/${number}`}
+        />
+      </div>
+    );
+  return (
+    <LayerCard className="panel repair-panel finding-fix-panel">
+      <ExpiredReview url={feed.expired?.url} />
+    </LayerCard>
+  );
+}
+
 function PublishedFix({
   repository,
   result,
@@ -547,19 +628,7 @@ function PublishedFix({
       reading = true;
       try {
         const installation =
-          installationId ||
-          (
-            await request<{
-              installations: {
-                installation_id: number;
-                account_login: string;
-              }[];
-            }>("/api/reviews")
-          ).installations.find(
-            (item) =>
-              item.account_login.toLowerCase() ===
-              repository.split("/")[0]?.toLowerCase(),
-          )?.installation_id;
+          installationId || (await findInstallation(request, repository));
         if (!installation)
           return unavailable("Connect GitHub to refresh this pull request.");
         const feed = await request<import("../src/reviews.ts").ReviewFeed>(

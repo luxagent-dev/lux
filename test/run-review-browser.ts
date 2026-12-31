@@ -377,6 +377,12 @@ try {
   await back.click();
   await firstRow.waitFor();
   assert(await firstRow.evaluate((row) => row === document.activeElement));
+  // Leaving from the list comes back to the list, not to its first finding.
+  await screenshotPage.goto(`${app.origin}/#runs`);
+  await firstRow.waitFor({ state: "detached" });
+  await screenshotPage.goBack();
+  await firstRow.waitFor();
+  assert.equal(await back.isVisible(), false);
   await firstRow.click();
   const preview = screenshotPage.getByRole("img", {
     name: `Saved evidence for ${finding.title}`,

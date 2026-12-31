@@ -51,7 +51,11 @@ import type { DeploymentEnvironment } from "./deployment-inputs.ts";
 import { log } from "./operational-logs.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { digest } from "./secrets.ts";
-import { normalizeApiPath } from "./workspace-permissions.ts";
+import {
+  normalizeApiPath,
+  workspacePermission,
+} from "./workspace-permissions.ts";
+import { currentWorkspaceRequest } from "./workspace-request.ts";
 
 // Agents ask for sensitive actions here. A route listed below runs for an
 // agent only after the account owner approves that exact request in the
@@ -555,9 +559,18 @@ function approvalRequired(row: {
   expires_at: Date;
 }) {
   const url = approvalUrl(row.id);
+  const wait = `/approvals/requests/${row.id}/wait`;
+  // Most agents in a company workspace can't read the approval, so they can't
+  // wait for it either.
+  const context = currentWorkspaceRequest();
+  const canWait =
+    !context?.company ||
+    context.scopes.includes(workspacePermission("GET", wait, context.role));
   return Response.json(
     {
-      error: `Ask the account owner to approve this at ${url}. Then call GET /approvals/requests/${row.id}/wait until waiting is false. If it was approved, repeat the same request.`,
+      error: canWait
+        ? `Ask the account owner to approve this at ${url}. Then call GET ${wait} until waiting is false. If it was approved, repeat the same request.`
+        : `Ask a workspace administrator to approve this at ${url}. Then repeat the same request.`,
       approval: {
         id: row.id,
         action: row.action,

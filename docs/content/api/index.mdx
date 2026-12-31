@@ -74,7 +74,7 @@ Every error has a sentence you can show to a person:
 | `429` | Too many requests. Wait the number of seconds in the `Retry-After` header |
 | `500`, `503` | Lux can't answer right now. Try again with the same idempotency key |
 
-If a `403` has an `approval.url`, open it in your browser and approve the action. Then send the same request again within an hour.
+If a `403` has an `approval.url`, open it in your browser and approve the action. Then send the same request again within an hour. In a company workspace, an administrator has to approve it.
 
 You can send 1,200 requests a minute that read and 300 that write.
 

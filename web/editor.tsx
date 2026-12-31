@@ -748,7 +748,8 @@ export function EditorDialog({
         );
         notify("Credential saved.");
         await refresh();
-        close();
+        if (inline) setDraft(defaults);
+        else close();
         return;
       }
       if (editor.type === "project") {

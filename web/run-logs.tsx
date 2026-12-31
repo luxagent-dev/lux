@@ -95,6 +95,7 @@ export function RunLogs({
   findingId,
   request,
   record,
+  revision,
   notify,
 }: {
   embedded?: boolean;
@@ -104,6 +105,8 @@ export function RunLogs({
   request: RequestFn;
   /** A record to open first. */
   record?: string;
+  /** Changes as the run saves more, so an empty list is read again. */
+  revision?: string;
   notify?: (message: string) => void;
 }) {
   const [filters, setFilters] = useState<Filters>({
@@ -191,6 +194,12 @@ export function RunLogs({
     // filters.linked is part of query.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runId, query, request, attempt]);
+
+  const empty = useRef(false);
+  empty.current = state.state === "ready" && !data?.total;
+  useEffect(() => {
+    if (empty.current) setAttempt((value) => value + 1);
+  }, [revision]);
 
   // The run tab already follows the run's retention revision. A direct link
   // has no parent run, so check availability without resetting filters or

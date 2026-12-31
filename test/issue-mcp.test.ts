@@ -168,6 +168,16 @@ test(
         const pending = await send();
         assert.equal(pending.status, 403, JSON.stringify(pending));
         const approval = pending.result.approval.id;
+        const { url } = pending.result.approval;
+        const waitText = (key: string, at: string) =>
+          `Ask the account owner to approve this at ${at}. Then call GET /approvals/requests/${key}/wait until waiting is false. If it was approved, repeat the same request.`;
+        // In a company, this agent can't read the approval or wait for it.
+        assert.equal(
+          pending.result.error,
+          workspace
+            ? `Ask a workspace administrator to approve this at ${url}. Then repeat the same request.`
+            : waitText(approval, url),
+        );
         assert.equal((await send()).result.approval.id, approval);
         const request = await withApprovalStore(
           { owner: actor },
@@ -270,8 +280,8 @@ test(
           linear.existing.id,
         );
         await approve(deny, "once", "deny");
-        const wait = (who = access) =>
-          tool("lux_get_approvals_requests_by_id_wait", { id: deny }, who);
+        const wait = (who = access, key = deny) =>
+          tool("lux_get_approvals_requests_by_id_wait", { id: key }, who);
         let reviewer = access;
         if (workspace) {
           // Requesting an issue does not grant access to company approvals.
@@ -281,6 +291,37 @@ test(
             "INSERT INTO lux_customer_tokens(id,owner,name,scopes,token_hash,expires_at) VALUES($1,$2,'Reviewer',$3,$1::uuid::text,now()+interval '1 day')",
             [reviewer.id, actor, reviewer.scopes],
           );
+          // One that can read approvals is still told to wait.
+          const lead = {
+            ...access,
+            id: randomUUID(),
+            scopes: ["read", "write", "admin"],
+          };
+          await f.pool.query(
+            "INSERT INTO lux_customer_tokens(id,owner,name,scopes,token_hash,expires_at) VALUES($1,$2,'Lead',$3,$1::uuid::text,now()+interval '1 day')",
+            [lead.id, actor, lead.scopes],
+          );
+          const allowed = await api(path + "-access", {
+            accessId: lead.id,
+            revision: saved.data.revision,
+            allowed: true,
+          });
+          assert.equal(allowed.status, 200, JSON.stringify(allowed.data));
+          const waiting = await tool(
+            "lux_post_projects_by_id_issue",
+            {
+              id,
+              body: {
+                findingId: second,
+                preview: (await preview(second)).result.preview,
+              },
+              idempotencyKey: randomUUID(),
+            },
+            lead,
+          );
+          const { id: key, url: at } = waiting.result.approval;
+          assert.equal(waiting.result.error, waitText(key, at));
+          assert.equal((await wait(lead, key)).status, 200);
         }
         const denied = await wait(reviewer);
         assert.equal(denied.status, 200, JSON.stringify(denied));

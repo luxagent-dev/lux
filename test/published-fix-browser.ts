@@ -930,6 +930,51 @@ try {
           await fits();
           await shot("narrow");
         }
+        if (personal) {
+          // The pull request closes while two comments are still unsent.
+          const text = [
+            "This stops the double charge. Please add a test for a declined card before we merge.",
+            "Two partial payments on one order would share this key. Can we add the payment number?",
+          ];
+          pr.body = evidence;
+          await refresh(200);
+          await page.setViewportSize({ width, height: phone ? 844 : 900 });
+          await page.emulateMedia({ colorScheme: "dark" });
+          await page.reload();
+          await conversation.click();
+          await general.fill(text[0]!);
+          await code.click();
+          await page
+            .getByLabel("Jump to file")
+            .selectOption(files[2]!.filename);
+          await inline.waitFor();
+          await inline.click();
+          await page
+            .getByRole("textbox", { name: /Comment on src/ })
+            .fill(text[1]!);
+          pr.state = "closed";
+          await refresh(200);
+          await page.getByText("Closed #7", { exact: true }).waitFor();
+          const unsent = page.locator(".review-landing details");
+          assert.equal(await unsent.count(), 2);
+          await page.evaluate(() => window.scrollTo(0, 0));
+          await fits();
+          await shot("closed-unsent");
+          assert.deepEqual(await unsent.locator("summary").allTextContents(), [
+            "Unsent comment",
+            "Unsent comment on src/payments/charge.ts, line 23",
+          ]);
+          await page.emulateMedia({ colorScheme: phone ? "light" : "dark" });
+          for (const value of text)
+            assert(await page.getByText(value, { exact: true }).isVisible());
+          const discard = button("Discard comment");
+          await discard.first().click();
+          await discard.click();
+          assert.equal(await unsent.count(), 0);
+          pr.state = "open";
+          await refresh(200);
+          await page.getByText("Can we reuse the original key?").waitFor();
+        }
         pr.head.sha = "b".repeat(40);
         await refresh(200);
         await page

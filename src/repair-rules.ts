@@ -26,6 +26,18 @@ export function effectiveFixRule(
   return settings.minimumSeverity ?? "low";
 }
 
+export function withinDraftLimits(
+  settings: RepairSettings,
+  recent: number,
+  reservedCents: number,
+) {
+  return (
+    recent < (settings.dailyLimit ?? 3) &&
+    (settings.dailyBudgetCents === undefined ||
+      reservedCents + settings.maxCostCents <= settings.dailyBudgetCents)
+  );
+}
+
 export function eligibleForDraft(
   settings: RepairSettings,
   finding: Pick<Finding, "severity" | "regressionOf">,
@@ -45,9 +57,5 @@ export function eligibleForDraft(
     (settings.findingType === "regression") !== Boolean(finding.regressionOf)
   )
     return false;
-  return (
-    recent < (settings.dailyLimit ?? 3) &&
-    (settings.dailyBudgetCents === undefined ||
-      reservedCents + settings.maxCostCents <= settings.dailyBudgetCents)
-  );
+  return withinDraftLimits(settings, recent, reservedCents);
 }
