@@ -104,6 +104,33 @@ Operators can run `SELECT * FROM lux_outcome_backlog` to inspect queue depth, ol
 
 A local PostgreSQL 17 sample with 10,000 synthetic pulls and 100,000 commit events used about 34 MiB including indexes. This excludes publication links, existing run data, database churn, backups and compute. Tracking requires no model calls or extra services.
 
+## Private connectors
+
+Use a machine in your private network with Git, Node.js 24, Bun 1.5 or later and Podman. Start the Podman machine on macOS. On Linux, install `passt`. Build the worker and print its full image ID.
+
+```sh
+git clone https://github.com/luxagent-dev/lux
+cd lux
+bun install --frozen-lockfile
+podman build -f Dockerfile.worker -t lux-worker:test .
+id=$(podman image inspect --format '{{.Id}}' lux-worker:test)
+echo "sha256:${id#sha256:}"
+```
+
+As a company administrator, open **Workspace settings** → **Private connectors** → **Add connector**. Enter a name, each approved origin on its own line and the full image ID, including `sha256:`. Choose **Create connector** and save the token. Lux shows it once.
+
+Set `LUX_CONNECTOR_TOKEN` in the host's environment. From the same checkout, replace the example target with your approved origin. Repeat `--allow-origin` for each additional origin. For self-hosted Lux, replace `https://luxagent.dev` with your server's origin.
+
+```sh
+bun run lux connector init --config "$HOME/.lux/connector.json" \
+  --origin https://luxagent.dev --image lux-worker:test \
+  --allow-origin https://staging.example.com
+unset LUX_CONNECTOR_TOKEN
+bun run lux connector run --config "$HOME/.lux/connector.json"
+```
+
+Keep the config file private. It contains the token. To replace a token, stop the connector, choose **Rotate token**, set `LUX_CONNECTOR_TOKEN` to the new value and run `bun run lux connector rotate --config "$HOME/.lux/connector.json"`. Unset the variable and restart the connector. For other commands, run `bun run lux connector --help`.
+
 ## Repository checks
 
 Start with the [contributor checks](CONTRIBUTING.md#setup). Use these commands to check the hosted build and worker image.
