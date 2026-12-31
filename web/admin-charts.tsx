@@ -542,7 +542,7 @@ export function Row({
 }: {
   k: string;
   label: string;
-  value: string;
+  value: ReactNode;
 }) {
   return (
     <p>

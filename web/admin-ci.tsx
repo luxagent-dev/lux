@@ -1,5 +1,6 @@
 "use client";
 
+import { Readout } from "./uiarc/animated-counter/animated-counter";
 import { useEffect, useMemo, useState } from "react";
 import { Table } from "@cloudflare/kumo/components/table";
 import { median, summarizeCi, type CiRun } from "../src/ci-summary.ts";
@@ -245,8 +246,23 @@ export default function AdminCi({ initial }: { initial: Ci | null }) {
             {tiles.map(([label, value, format]) => (
               <div key={label}>
                 <dt>{label}</dt>
-                <dd>{value ? format(value.last) : "–"}</dd>
-                <dd>{value ? `Was ${format(value.first)}` : "No data"}</dd>
+                <dd>
+                  {value ? (
+                    <Readout value={value.last} text={format(value.last)} />
+                  ) : (
+                    "–"
+                  )}
+                </dd>
+                <dd>
+                  {value ? (
+                    <>
+                      Was{" "}
+                      <Readout value={value.first} text={format(value.first)} />
+                    </>
+                  ) : (
+                    "No data"
+                  )}
+                </dd>
               </div>
             ))}
           </dl>
