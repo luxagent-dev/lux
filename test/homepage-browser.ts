@@ -1487,7 +1487,7 @@ try {
           const watch = await place.evaluateHandle((el) => {
             const seen = { texts: [] as string[], rolling: 0 };
             new MutationObserver(() => {
-              seen.texts.push(el.textContent!);
+              seen.texts.push(el.textContent);
               seen.rolling = Math.max(
                 seen.rolling,
                 new Set(
