@@ -5,6 +5,10 @@ import {
   resolveAdvancedCommand,
   normalizeSlackCommand,
 } from "../src/advanced-command.ts";
+import {
+  typedAddress,
+  typedAddressMessage,
+} from "../src/repository-address.ts";
 
 // Failure cases: escaped/foreign paths, malformed bodies, secret-bearing URLs,
 // unsafe GET bodies, ambiguous names, and silently overriding explicit settings.
@@ -95,6 +99,24 @@ test("a long API path that isn't allowed is refused quickly", () => {
 
 test("Slack formatting preserves command JSON and target URLs", () => {
   assert.equal(
+    normalizeSlackCommand("launch <http://readme.md/|readme.md>"),
+    "launch readme.md",
+  );
+  assert.equal(
+    normalizeSlackCommand("create <http://readme.md|readme.md> | Shop | Check"),
+    "create readme.md | Shop | Check",
+  );
+  assert.equal(
+    normalizeSlackCommand("launch <https://shop.example|other.example>"),
+    "launch https://shop.example",
+  );
+  assert.equal(
+    normalizeSlackCommand(
+      'launch <https://readme.md> {"task":"Read <http://readme.md|readme.md>"}',
+    ),
+    'launch https://readme.md {"task":"Read http://readme.md"}',
+  );
+  assert.equal(
     normalizeSlackCommand(
       'launch <https://docs.stripe.com|Stripe> {"task":"Check A &amp; B"}',
     ),
@@ -106,4 +128,25 @@ test("Slack formatting preserves command JSON and target URLs", () => {
     ),
     'api POST /projects {"origin":"https://example.com"}',
   );
+});
+
+test("launch keeps the existing address and query replies", () => {
+  for (const target of [
+    "localhost:3000",
+    "http://staging:3000",
+    "http://intranet",
+  ])
+    assert.throws(() => parseAdvancedCommand(`launch ${target}`), {
+      message: typedAddressMessage,
+    });
+  for (const target of [
+    "https://shop.example/items?ids=1,2",
+    "https://shop.example/login?next=https://shop.example/cart",
+  ]) {
+    assert.equal(typedAddress(target)?.href, target);
+    assert.throws(
+      () => parseAdvancedCommand(`launch ${target}`),
+      /without credentials, query, or fragment/,
+    );
+  }
 });
