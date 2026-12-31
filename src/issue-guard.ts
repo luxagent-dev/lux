@@ -11,6 +11,7 @@ export type IssuePayload = {
 
 // Both providers reserve under the same workspace transaction lock. An intent
 // with no link may already have succeeded remotely and blocks the other writer.
+// Until a project saves a tracker, each existing shortcut works on its own.
 export async function guardIssue(
   store: PostgresStore,
   finding: Finding,
@@ -25,7 +26,7 @@ export async function guardIssue(
     [store.owner, finding.id, finding.projectId],
   );
   ensure(
-    !rows[0].taken,
+    !payload || !rows[0].taken,
     "This finding already has an issue or a pending request in another tracker.",
     409,
   );
