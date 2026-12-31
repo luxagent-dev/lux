@@ -46080,11 +46080,19 @@
       "number": 2051,
       "head": "76adb2171c221ff8bbe60f1ac1163fa6a547eb7e",
       "devSha": "76adb2171c221ff8bbe60f1ac1163fa6a547eb7e",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2026-12-31T15:12:56.508Z",
       "requestedAt": "2026-12-31T15:12:42.000Z",
       "separateRelease": false,
-      "checkId": 164064531372
+      "checkId": 164064531372,
+      "base": "807b04655b72e1cf8356a15f952c03b8c16e3061",
+      "candidate": {
+        "sha": "12233c8587087207b57ce280255e0462e49d967d",
+        "tree": "794dec1fca2bd15b02ef11a4f19e69a26dfe7a8a",
+        "base": "807b04655b72e1cf8356a15f952c03b8c16e3061",
+        "head": "76adb2171c221ff8bbe60f1ac1163fa6a547eb7e",
+        "branch": "lux-queue/candidate/2051-76adb2171c22-807b04655b72"
+      }
     }
   ],
   "release": null,
