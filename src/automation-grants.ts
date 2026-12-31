@@ -33,14 +33,47 @@ export function withAutomationDispatch<T>(work: () => Promise<T>) {
   return failedDirectories.run(new Set(), work);
 }
 
-// Parallel checks share a wall clock deadline. Reserve one possible failure
-// per in-flight schedule so even a complete outage costs at most three tries.
-const scheduleBudget = new AsyncLocalStorage<{
+// All batches share a deadline across their checks. Only scheduled runs
+// reserve one possible failure per in-flight start.
+const directoryBudget = new AsyncLocalStorage<{
   deadline: number;
-  failuresLeft: number;
-  parallelReads: boolean;
+  failuresLeft?: number;
+  parallelReads?: boolean;
 }>();
-const scheduleDeadline = Symbol();
+const batchDeadline = Symbol();
+const maxOwners = 3;
+
+// Keep workspace order. Starts in the same workspace would just hold extra
+// database connections waiting on the same lock.
+function takeBatch<Row extends { owner: string }>(
+  pending: Row[],
+  limit: number,
+) {
+  const batch: Row[] = [];
+  while (batch.length < limit) {
+    const index = pending.findIndex(
+      (row) => !batch.some((other) => other.owner === row.owner),
+    );
+    if (index < 0) break;
+    batch.push(...pending.splice(index, 1));
+  }
+  return batch;
+}
+
+// A failed directory only postpones that company's follow-ups. Keep the
+// dispatch's per-company failures and bound every lookup by the same deadline.
+export function runFollowUpBatch<Row extends { owner: string }>(
+  rows: Row[],
+  deadline: number,
+  start: (row: Row) => Promise<void>,
+) {
+  return directoryBudget.run({ deadline }, async () => {
+    const pending = rows.slice();
+    while (pending.length)
+      await Promise.all(takeBatch(pending, maxOwners).map(start));
+  });
+}
+
 export function runScheduleBatch<
   Schedule extends {
     owner: string;
@@ -49,8 +82,8 @@ export function runScheduleBatch<
     directory?: boolean;
   },
 >(rows: Schedule[], deadline: number, start: (row: Schedule) => Promise<void>) {
-  const budget = { deadline, failuresLeft: 3, parallelReads: false };
-  return scheduleBudget.run(budget, async () => {
+  const budget = { deadline, failuresLeft: maxOwners, parallelReads: false };
+  return directoryBudget.run(budget, async () => {
     const pending = rows.filter((row) => !row.standby);
     const standby = rows.filter((row) => row.standby);
     while (pending.length) {
@@ -65,17 +98,8 @@ export function runScheduleBatch<
           pending.push(standby.shift()!);
         }
       }
-      // Keep workspace order. Starts in the same workspace would just
-      // hold extra database connections waiting on the same lock.
-      const batch: Schedule[] = [];
       // After three failures, schedules without a directory still run.
-      while (batch.length < Math.max(1, budget.failuresLeft)) {
-        const index = pending.findIndex(
-          (row) => !batch.some((other) => other.owner === row.owner),
-        );
-        if (index < 0) break;
-        batch.push(...pending.splice(index, 1));
-      }
+      const batch = takeBatch(pending, Math.max(1, budget.failuresLeft));
       await Promise.all(batch.map(start));
       // With two slots available, a batch of one means only one workspace
       // remains. Its first start probed membership alone in case of outage.
@@ -206,10 +230,10 @@ export async function requireActiveAutomationGrant(
   if (grant.directory && !grant.actor.startsWith("service:")) {
     const failed = failedDirectories.getStore();
     if (failed?.has(store.owner)) throw new AutomationLookupError();
-    const budget = scheduleBudget.getStore();
+    const budget = directoryBudget.getStore();
     const { workspaceOwnerActive } = await import("./workspace-directory.ts");
     const remaining = budget ? budget.deadline - Date.now() : Infinity;
-    if (budget && (!budget.failuresLeft || remaining <= 0))
+    if (budget?.failuresLeft === 0 || remaining <= 0)
       throw new AutomationLookupError();
     // The SDK has no abort option. Bound both read-only requests together
     // so a late response cannot hold the transaction or authorize a run.
@@ -221,16 +245,16 @@ export async function requireActiveAutomationGrant(
         new Promise<never>((_, reject) => {
           timer =
             remaining < 1000
-              ? setTimeout(reject, remaining, scheduleDeadline)
+              ? setTimeout(reject, remaining, batchDeadline)
               : setTimeout(reject, 1000);
         }),
       ]);
     } catch (error) {
-      // Running out of schedule time says nothing about this directory.
+      // Running out of batch time says nothing about this directory.
       // Waiting starts and follow-ups can still check it in this tick.
-      if (error !== scheduleDeadline) {
+      if (error !== batchDeadline) {
         failed?.add(store.owner);
-        if (budget) budget.failuresLeft--;
+        if (budget?.failuresLeft !== undefined) budget.failuresLeft--;
       }
       throw new AutomationLookupError();
     } finally {

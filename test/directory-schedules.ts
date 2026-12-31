@@ -22,6 +22,7 @@ import { PostgresStore } from "../src/postgres.ts";
 import { seal } from "../src/secrets.ts";
 import { noHostedWorkers } from "../src/worker-host.ts";
 import type { nativeIdentityFixture } from "./enterprise-identity.ts";
+import { directoryCompany, directoryGrant } from "./directory-company.ts";
 import { publicGithub } from "./public-github.ts";
 
 export async function directorySchedules(
@@ -48,7 +49,6 @@ export async function directorySchedules(
     index: number,
     scheduledRuns: number,
   ) => {
-    const { owner } = store;
     const project = await store.insert(
       "project",
       projectSchema.parse({ origin: `https://directory${index}.example.test` }),
@@ -65,45 +65,12 @@ export async function directorySchedules(
       scheduledMonth: new Date().toISOString().slice(0, 7),
       scheduledRuns,
     });
-    // Offline setup has no signed-in administrator, so it selects the account
-    // in the stored record. The grant below is what the schedule checks.
-    await store.query(
-      "UPDATE lux_records SET data=data||jsonb_build_object('automationId',$3::text) WHERE owner=$1 AND kind='agent' AND id=$2",
-      [owner, id, automationId],
-    );
-    await personal.query(
-      "INSERT INTO lux_automation_grants(owner,agent_id,service_account_id,actor) VALUES($1,$2,$3,$4)",
-      [owner, id, automationId, personal.owner],
-    );
+    await directoryGrant(store, personal.owner, id, automationId);
     return id;
   };
   for (const [index, owner] of owners.entries()) {
     const store = new PostgresStore(owner);
-    const automationId = randomUUID();
-    await personal.query(
-      "INSERT INTO lux_workspaces(owner,name,owner_actor) VALUES($1,'Offline','clerk:user_batch')",
-      [owner],
-    );
-    await personal.query(
-      "INSERT INTO lux_workspace_members(id,owner,actor,role) VALUES(gen_random_uuid(),$1,$2,'admin')",
-      [owner, personal.owner],
-    );
-    await personal.query(
-      "INSERT INTO lux_workspace_sso(owner,organization_id,connection_id,revision,required_since) VALUES($1,$2,$3,gen_random_uuid(),now())",
-      [owner, `org_fixture${index}`, `ent_fixture${index}`],
-    );
-    await personal.query(
-      "INSERT INTO lux_workspace_directory(owner,enabled,roles,revision) VALUES($1,true,$2,gen_random_uuid())",
-      [owner, { "org:admin": "admin" }],
-    );
-    await personal.query(
-      "INSERT INTO lux_workspace_service_accounts(id,owner,name,role,created_by) VALUES($1,$2,'Checks','operator',$3)",
-      [automationId, owner, personal.owner],
-    );
-    await store.query(
-      "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
-      [owner, seal("offline", `${owner}:openai`)],
-    );
+    const automationId = await directoryCompany(store, personal.owner, index);
     await seedSchedule(store, automationId, index, 2);
   }
   const schedules = async () =>

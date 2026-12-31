@@ -4,6 +4,7 @@ import { codeReader, quotedCodeSchema } from "./code-evidence.ts";
 import { codeUrl } from "./repository-address.ts";
 import { findingResolutions } from "./fix-check.ts";
 import { softwareSurfaces } from "./software-plan.ts";
+import { eachTogether } from "./settled.ts";
 import * as z from "zod";
 import { ensure, fingerprint, inScope, UserError } from "./domain.ts";
 import type { CodeExcerpt, Evidence, Run, Finding } from "./domain.ts";
@@ -338,13 +339,31 @@ export async function saveAutonomousFindings(
   // Wrong evidence must not cost the other findings, so that finding is left
   // out with a reason. An agent that names an unrelated target is still refused.
   const refused: { index: number; error: UserError }[] = [];
+  // Checking a quote downloads its file, so the findings' files download
+  // together. The findings are still judged one by one, in order.
+  const reported: (typeof report.findings)[number][] = report.findings;
+  const quotedCode = new Map<
+    (typeof reported)[number],
+    CodeExcerpt[] | UserError
+  >();
+  if (readCode)
+    await eachTogether(reported, async (input) => {
+      if (!("code" in input) || !worthwhileAssessment(input)) return;
+      try {
+        quotedCode.set(input, await readCode(input.code));
+      } catch (error) {
+        if (!(error instanceof UserError)) throw error;
+        quotedCode.set(input, error);
+      }
+    });
   for (const [index, input] of report.findings.entries()) {
     if (!worthwhileAssessment(input)) continue;
     if ("code" in input) {
       try {
         ensure(readCode, "This run has no repository to check the code in.");
-        const { code, ...fields } = input;
-        const sourceCode = await readCode(code);
+        const { code: _code, ...fields } = input;
+        const sourceCode = quotedCode.get(input)!;
+        if (sourceCode instanceof UserError) throw sourceCode;
         findings.push({
           ...fields,
           sourceCode,

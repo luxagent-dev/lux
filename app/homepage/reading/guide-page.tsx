@@ -10,11 +10,13 @@ import { ReadingPage } from "./reading-page.tsx";
 
 const shortLabels: Partial<Record<ContentPath, string>> = {
   "guides/preview-deployments": "Test pull requests",
-  "guides/beyond-code-review": "Beyond code review",
+  "guides/beyond-code-review": "Outside the pull request",
+  "guides/keep-bugs-fixed": "Keep a bug fixed",
   "guides/claude-code-and-codex": "Claude Code and Codex",
 };
 
 const guides = [
+  { label: "Docs", href: "https://docs.luxagent.dev" },
   { label: "All guides", href: "/guides" },
   ...guidePaths.map((path) => ({
     label: shortLabels[path] ?? contentPages[path],

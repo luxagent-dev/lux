@@ -58,41 +58,46 @@ export async function repairGithub(
   settings: RepairSettings,
   signal?: AbortSignal,
 ): Promise<GithubRequest> {
+  const { api, permitted } = await repairConnection(store, settings, signal);
+  await permitted;
+  return api;
+}
+// The same, with a repository the person can push to. GitHub answers both
+// questions at once. Missing app access is reported first.
+export async function repairRepository(
+  store: PostgresStore,
+  settings: RepairSettings,
+  repository: string | undefined,
+) {
+  const { api, permitted } = await repairConnection(store, settings);
+  const reading = validateRepairRepository(api, repository);
+  reading.catch(() => {});
+  await permitted;
+  return { api, repo: await reading };
+}
+async function repairConnection(
+  store: PostgresStore,
+  settings: RepairSettings,
+  signal?: AbortSignal,
+): Promise<{ api: GithubRequest; permitted?: Promise<void> }> {
   signal?.throwIfAborted();
   if (settings.installationId) {
     const token = await userAccessToken(store, settings.installationId, signal);
-    let permitted = false;
-    for (let page = 1; page <= 10; page++) {
-      const value = await github(
-        gh.installations,
-        `/user/installations?per_page=100&page=${page}`,
+    return {
+      api: githubClient(token, signal),
+      permitted: requireRepairPermission(
+        settings.installationId,
         token,
-        { signal },
-      );
-      const installation = value.installations.find(
-        (item) => item.id === settings.installationId,
-      );
-      if (installation) {
-        permitted =
-          installation.permissions?.contents === "write" &&
-          installation.permissions?.pull_requests === "write";
-        break;
-      }
-      if (value.installations.length < 100) break;
-    }
-    ensure(
-      permitted,
-      "The connected GitHub app needs Contents and Pull requests write access.",
-      409,
-    );
-    return githubClient(token, signal);
+        signal,
+      ),
+    };
   }
   ensure(
     localRuntime() && process.env.LUX_REPAIR_GH_CLI === "1",
     "Connect GitHub with repository contents and pull request write access before enabling fixes.",
     409,
   );
-  return async (path, method = "GET", body) => {
+  const api: GithubRequest = async (path, method = "GET", body) => {
     const args = ["api", path, "--method", method];
     if (body) args.push("--input", "-");
     return new Promise<unknown>((accept, reject) => {
@@ -108,6 +113,37 @@ export async function repairGithub(
       if (body) child.stdin!.end(JSON.stringify(body));
     });
   };
+  return { api };
+}
+async function requireRepairPermission(
+  installationId: number,
+  token: string,
+  signal?: AbortSignal,
+) {
+  let permitted = false;
+  for (let page = 1; page <= 10; page++) {
+    const value = await github(
+      gh.installations,
+      `/user/installations?per_page=100&page=${page}`,
+      token,
+      { signal },
+    );
+    const installation = value.installations.find(
+      (item) => item.id === installationId,
+    );
+    if (installation) {
+      permitted =
+        installation.permissions?.contents === "write" &&
+        installation.permissions?.pull_requests === "write";
+      break;
+    }
+    if (value.installations.length < 100) break;
+  }
+  ensure(
+    permitted,
+    "The connected GitHub app needs Contents and Pull requests write access.",
+    409,
+  );
 }
 export const PRIVATE_FIX_MESSAGE =
   "Draft fixes are not available for private repositories yet.";
@@ -151,8 +187,7 @@ export async function repairPublisher(
     "Repair access changed. Review the project before publishing.",
     409,
   );
-  const person = await repairGithub(store, settings);
-  await validateRepairRepository(person, repository);
+  const { api: person } = await repairRepository(store, settings, repository);
   if (!settings.installationId) return person;
   return githubClient(
     await installationAccessToken(settings.installationId, repository, {
