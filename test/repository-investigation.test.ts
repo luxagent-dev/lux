@@ -2,7 +2,8 @@
 // PostgreSQL, run lifecycle and report saving; only GitHub and the model
 // provider are stand-ins.
 //
-// Failures: a repository address loses its name and becomes all of github.com;
+// Failures: a run reports a bug that an unmerged branch already fixes, or the
+// check of a saved bug is told to leave it out for that reason; a repository address loses its name and becomes all of github.com;
 // a run gets a saved sign-in, a tool or an address that code in a repository
 // could misuse; the agent reads a later commit than the one its report is
 // checked against; it is told to test an app; a repository Lux can't read
@@ -770,6 +771,7 @@ test(
       assert(first.api.input.includes(`origin ${FIRST} `));
       assert.match(first.api.input, /Check the order totals\./);
       assert.doesNotMatch(first.api.input, /primaryEvidenceId|viewport/);
+      assert.match(first.api.input, /branch that is not merged/);
       assert.equal(savedLogin(first.api), undefined);
       assert.match(
         first.api.request!.agent.instructions,
@@ -859,6 +861,7 @@ test(
         saved[0]!.id,
       );
       assert.match(check.api.input, /try to disprove the report/);
+      assert.doesNotMatch(check.api.input, /branch that is not merged/);
       assert(check.api.input.includes(FIRST));
       assert.equal(check.run.fixResult?.status, "still_failing");
 
