@@ -489,6 +489,7 @@ async function waitingCrons(
           else {
             assert.equal(runs[0]!.agentId, cron.id);
             assert.equal(runs[0]!.billing?.mode, "customer_key");
+            assert.equal(saved.lastScheduledRunAt, due + 12 * minute);
             assert.equal(saved.scheduleWaitingSince, undefined);
             assert.equal(saved.scheduledRunsTotal, 1);
           }
