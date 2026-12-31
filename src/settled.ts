@@ -54,3 +54,24 @@ export async function claimTogether<T>(
     await allSettled(started);
   }
 }
+
+// Works on rows of three accounts at once until the deadline. Rows of one
+// account would only wait for its lock, so they go one after another, and three
+// leaves database connections for other work.
+export async function eachOwnerTogether<T extends { owner: string }>(
+  rows: readonly T[],
+  deadline: number,
+  work: (row: T) => Promise<unknown>,
+) {
+  const waiting = [...rows];
+  await claimTogether(
+    rows.length,
+    async (busy) => {
+      if (Date.now() >= deadline) return;
+      const next = waiting.findIndex((row) => !busy.includes(row.owner));
+      return next < 0 ? undefined : waiting.splice(next, 1)[0];
+    },
+    work,
+    { group: (row) => row.owner, atOnce: 3 },
+  );
+}

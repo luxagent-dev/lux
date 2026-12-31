@@ -85,6 +85,10 @@ function configured() {
   ].every((name) => Boolean(process.env[name]));
 }
 
+export function privateRepositoriesAvailable() {
+  return configured() && privateRepositoriesEnabled();
+}
+
 export function githubJwt() {
   const now = Math.floor(Date.now() / 1000);
   const body = `${Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url")}.${Buffer.from(JSON.stringify({ iat: now - 60, exp: now + 540, iss: setting("GITHUB_APP_ID") })).toString("base64url")}`;
@@ -617,7 +621,7 @@ export async function deploymentSettings(store: PostgresStore) {
   ]);
   return {
     configured: configured(),
-    privateRepositories: configured() && privateRepositoriesEnabled(),
+    privateRepositories: privateRepositoriesAvailable(),
     installations: installations.rows.map((item) => ({
       ...item,
       installation_id: id.parse(item.installation_id),

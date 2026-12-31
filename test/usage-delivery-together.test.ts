@@ -8,13 +8,13 @@ import { randomUUID } from "node:crypto";
 import { pageFixture, person } from "./page-fixture.ts";
 import { deliverPrepaidUsage } from "../src/prepaid.ts";
 import { PostgresStore } from "../src/postgres.ts";
+import { workTogether } from "./work-together.ts";
 
 test("usage charges are sent together", { timeout: 120000 }, async (t) => {
   const f = await pageFixture();
   const store = new PostgresStore(person(), f.pool);
   process.env.METRONOME_API_TOKEN = "synthetic";
-  let open = 0,
-    most = 0;
+  const sends = workTogether();
   const sent: string[] = [];
   const refuse = new Set<string>();
   t.mock.method(console, "error", () => {});
@@ -23,9 +23,7 @@ test("usage charges are sent together", { timeout: 120000 }, async (t) => {
     "fetch",
     async (_input: unknown, init: RequestInit) => {
       const [event] = JSON.parse(String(init.body)) as { id: string }[];
-      most = Math.max(most, ++open);
-      await new Promise((done) => setTimeout(done, 40));
-      open--;
+      await sends.work();
       sent.push(event!.id);
       if (refuse.has(event!.id)) throw new TypeError("fetch failed");
       return Response.json({});
@@ -54,9 +52,10 @@ test("usage charges are sent together", { timeout: 120000 }, async (t) => {
       );
     const first = await add(3);
     refuse.add(first[1]!);
+    sends.expect(3);
     await deliverPrepaidUsage(store);
-    assert.equal(open, 0);
-    assert.equal(most, 3);
+    assert.equal(sends.open, 0);
+    assert.equal(sends.most, 3);
     assert.deepEqual([...sent].sort(), [...first].sort());
     let now = await states();
     assert.equal(now[first[0]!], "delivered 1");
@@ -67,10 +66,10 @@ test("usage charges are sent together", { timeout: 120000 }, async (t) => {
     // same time don't send the same charge.
     await add(24);
     sent.length = 0;
-    most = 0;
+    sends.expect(8);
     await deliverPrepaidUsage(store, 10);
     assert.equal(sent.length, 10);
-    assert.equal(most, 8);
+    assert.equal(sends.most, 8);
     await Promise.all([
       deliverPrepaidUsage(store, 10),
       deliverPrepaidUsage(store, 10),
