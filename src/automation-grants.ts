@@ -41,16 +41,30 @@ const scheduleBudget = new AsyncLocalStorage<{
   parallelReads: boolean;
 }>();
 const scheduleDeadline = Symbol();
-type Schedule = { owner: string; id: string };
-export function runScheduleBatch(
-  rows: Schedule[],
-  deadline: number,
-  start: (row: Schedule) => Promise<void>,
-) {
+export function runScheduleBatch<
+  Schedule extends {
+    owner: string;
+    id: string;
+    standby?: boolean;
+    directory?: boolean;
+  },
+>(rows: Schedule[], deadline: number, start: (row: Schedule) => Promise<void>) {
   const budget = { deadline, failuresLeft: 3, parallelReads: false };
   return scheduleBudget.run(budget, async () => {
-    const pending = [...rows];
+    const pending = rows.filter((row) => !row.standby);
+    const standby = rows.filter((row) => row.standby);
     while (pending.length) {
+      // Once no directory calls remain, spend those checks on waits
+      // instead. The hint can postpone a check, never authorize a start.
+      if (!budget.failuresLeft && standby.length) {
+        for (let i = pending.length - 1; i >= 0 && standby.length; i--) {
+          if (!pending[i]!.directory || pending[i]!.standby) continue;
+          while (standby[0]?.directory) standby.shift();
+          if (!standby.length) break;
+          pending.splice(i, 1);
+          pending.push(standby.shift()!);
+        }
+      }
       // Keep workspace order. Starts in the same workspace would just
       // hold extra database connections waiting on the same lock.
       const batch: Schedule[] = [];
@@ -67,6 +81,12 @@ export function runScheduleBatch(
       // remains. Its first start probed membership alone in case of outage.
       // Overlap the two reads on subsequent starts, keeping starts serial.
       budget.parallelReads = batch.length === 1 && budget.failuresLeft >= 2;
+    }
+    // Only renew waits, never admit extra starts. Stay inside the original
+    // lookup deadline and failure budget.
+    for (const row of standby.slice(0, 2)) {
+      if (Date.now() >= deadline) break;
+      await start(row);
     }
   });
 }

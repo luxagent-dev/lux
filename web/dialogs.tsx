@@ -28,6 +28,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type ReactNode,
 } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
@@ -59,6 +60,8 @@ export interface Confirmation {
   description: string;
   action: string;
   destructive?: boolean;
+  details?: ReactNode;
+  pending?: boolean;
   resolve: (confirmed: boolean) => void;
 }
 
@@ -94,13 +97,19 @@ export function ConfirmDialog({
               className={
                 confirmation.destructive ? undefined : "primary-action"
               }
+              aria-label={
+                confirmation.pending ? confirmation.action : undefined
+              }
+              loading={confirmation.pending}
               onClick={() => close(true)}
             >
               {confirmation.action}
             </Button>
           </>
         }
-      />
+      >
+        {confirmation.details}
+      </DialogFrame>
     </Dialog.Root>
   );
 }

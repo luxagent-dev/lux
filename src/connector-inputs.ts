@@ -50,4 +50,7 @@ export type ConnectorView = ConnectorSettings & {
   heartbeatAt: string | null;
   healthy: boolean;
   revokedAt: string | null;
+  // The member who last created or rotated its token. Only administrators get
+  // this, and it is empty when Lux can't tell.
+  tokenCreatedBy?: { memberId: string; email: string | null } | null;
 };

@@ -1,11 +1,16 @@
 import { ReadError, useRead } from "./read-error.tsx";
 import { useCallback, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
+import { Link } from "@cloudflare/kumo/components/link";
 import { Input, InputArea } from "@cloudflare/kumo/components/input";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { SettingsSurface } from "./ui.tsx";
 import type { RequestFn } from "./model.ts";
 import type { ConnectorView } from "../src/connector-inputs.ts";
+import { repository } from "../src/repository.ts";
+
+const setup = `https://github.com/${repository}/blob/main/DEPLOYMENT.md#private-connectors`;
+
 export function ConnectorsDialog({
   request,
   close,
@@ -88,10 +93,12 @@ export function ConnectorsDialog({
             <Button onClick={() => setToken("")}>Done</Button>
           </div>
           <p>
-            On a machine in the private network, install the{" "}
-            <code>luxagent</code> package, set <code>LUX_CONNECTOR_TOKEN</code>,
-            and run <code>lux connector --help</code>. The machine needs Podman
-            and the approved worker image.
+            On the connector host, set <code>LUX_CONNECTOR_TOKEN</code> to this
+            token. Follow the{" "}
+            <Link href={setup} target="_blank" rel="noopener noreferrer">
+              setup instructions
+            </Link>{" "}
+            to start the connector or replace its token.
           </p>
         </section>
       ) : editing ? (
@@ -123,6 +130,15 @@ export function ConnectorsDialog({
             });
           }}
         >
+          {editing === "new" ? (
+            <p>
+              On a machine in your private network,{" "}
+              <Link href={setup} target="_blank" rel="noopener noreferrer">
+                build the worker image
+              </Link>{" "}
+              with Podman. Paste the full image ID below.
+            </p>
+          ) : null}
           <Input
             label="Connector name"
             value={name}
@@ -203,6 +219,13 @@ export function ConnectorsDialog({
                         : "Offline or needs upgrade"}
                   </p>
                   <p className="connector-origins">{item.origins.join(", ")}</p>
+                  {!item.revokedAt && item.tokenCreatedBy !== undefined ? (
+                    <p>
+                      {item.tokenCreatedBy?.email
+                        ? `Token created by ${item.tokenCreatedBy.email}`
+                        : "Token creator unknown"}
+                    </p>
+                  ) : null}
                   {item.heartbeatAt ? (
                     <p>
                       Last seen {new Date(item.heartbeatAt).toLocaleString()}

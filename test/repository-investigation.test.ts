@@ -985,7 +985,8 @@ test(
       assert.equal(later.sessions, 1);
 
       // Reading code needs no browser, so one that never starts ends nothing.
-      const reading = await makeRun(await makeAgent(shop));
+      await assert.rejects(makeRun(await makeAgent(shop)), /scope overlaps/);
+      const reading = await makeRun(await makeAgent(shop, "next"));
       const reader = new ReportingAPI(report());
       reader.retrieve = async () => reader.view("in_progress");
       await reconcileVanillaRun(store, reading.id, reader);

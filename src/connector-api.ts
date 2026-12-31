@@ -8,6 +8,7 @@ import { connectorInput, connectorHeartbeatInput } from "./connector-inputs.ts";
 import {
   connectorHealthy,
   connectorTargetOrigins,
+  connectorTokenCreators,
   listConnectors,
   requireAgentExecution,
 } from "./connectors.ts";
@@ -24,13 +25,21 @@ export async function workspaceConnectorAPI(
   path: string,
 ) {
   if (!path.startsWith("/api/workspace/connectors")) return;
-  ensure(
-    currentWorkspaceRequest()?.company,
-    "Select a company workspace.",
-    409,
-  );
-  if (request.method === "GET" && path === "/api/workspace/connectors")
-    return send(await listConnectors(store));
+  const context = currentWorkspaceRequest();
+  ensure(context?.company, "Select a company workspace.", 409);
+  if (request.method === "GET" && path === "/api/workspace/connectors") {
+    if (context.role !== "admin") return send(await listConnectors(store));
+    const [connectors, creators] = await Promise.all([
+      listConnectors(store),
+      connectorTokenCreators(store),
+    ]);
+    return send(
+      connectors.map((connector) => ({
+        ...connector,
+        tokenCreatedBy: creators.get(connector.id) ?? null,
+      })),
+    );
+  }
   return store.transaction(async () => {
     if (path === "/api/workspace/connectors" && request.method === "POST") {
       const input = connectorInput.parse(await jsonBody(request));

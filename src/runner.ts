@@ -1,3 +1,4 @@
+import { defaultInvestigation } from "./repository-admission.ts";
 import { prepareVerification } from "./verification.ts";
 import { toolCallPhase } from "./tools.ts";
 import type {
@@ -33,6 +34,7 @@ import {
   recentTestEvidence,
   ensure,
   scopeOverlap,
+  runScope,
   ScopeConflictError,
   sameEndpoint,
   inScope,
@@ -188,8 +190,14 @@ export class Runner {
         "This agent already has an unfinished run.",
         409,
       );
+      const investigation = !fix
+        ? defaultInvestigation(agent, project)
+        : undefined;
+      const oneBug = Boolean(
+        fix && ("nativeCheck" in fix || "check" in fix || "repair" in fix),
+      );
       const conflict = active.find((r) =>
-        scopeOverlap({ agent, project }, r.snapshot),
+        scopeOverlap({ agent, project, investigation, oneBug }, runScope(r)),
       );
       if (conflict)
         throw new ScopeConflictError(conflict.id, conflict.snapshot.agent.name);
@@ -199,6 +207,7 @@ export class Runner {
       const model = runModel(agent.model);
       const run = await this.store.insert("run", {
         agentId,
+        ...(investigation ? { investigation } : {}),
         ...(agent.execution === "local_worker"
           ? { execution: "local_worker" as const }
           : {}),
@@ -287,6 +296,7 @@ export class Runner {
               lastScheduledRunAt: now,
               lastScheduleSkipReason: undefined,
               scheduleWaitingSince: undefined,
+              scheduleBranchRetryAt: undefined,
               scheduledRunsTotal,
               scheduledReservedMinutes,
               scheduledCostCapacityCents,
@@ -587,7 +597,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         const conflict = (await this.store.active()).some(
           (run) =>
             run.agentId === agent.id ||
-            scopeOverlap({ agent, project }, run.snapshot),
+            scopeOverlap({ agent, project }, runScope(run)),
         );
         if (
           conflict ||
