@@ -1,8 +1,14 @@
 import { identityDirectory, memberId } from "./identity.ts";
-import { creator, fingerprint, usableAt } from "./administrator-conditions.ts";
+import {
+  activeAdministrator,
+  creator,
+  fingerprint,
+  usableAt,
+} from "./administrator-conditions.ts";
 import { cancelInvitationsFrom } from "./invitation-access.ts";
 import { log } from "./operational-logs.ts";
 import { PostgresStore } from "./postgres.ts";
+import type { TokenCreator } from "./service-account-inputs.ts";
 
 // A fingerprint of the person a service token leads back to, or nothing when it
 // could lead to several.
@@ -21,6 +27,42 @@ export async function tokenOrigin(store: PostgresStore, id: string) {
     [store.owner, id],
   );
   return rows.length === 1 ? (rows[0].creator as string) : undefined;
+}
+
+// The people each unexpired service token can be traced back to, and whether it
+// has stopped. This follows the same rule as TOKEN_CREATOR_ACTIVE. A token made
+// with another token leads to whoever created that one.
+export async function tokenCreators(store: PostgresStore) {
+  const { rows } = await store.query(
+    `WITH RECURSIVE services AS MATERIALIZED (
+       SELECT s.id,${fingerprint("'service:'||s.id")} AS creator
+       FROM lux_workspace_service_accounts s WHERE s.owner=$1
+     ), people AS MATERIALIZED (
+       SELECT m.id,m.email,(${activeAdministrator}) AS administrator,${fingerprint("m.actor")} AS creator
+       FROM lux_workspace_members m WHERE m.owner=$1
+     ), origins(token,admin,created_at,creator) AS (
+       SELECT t.id,'admin'=ANY(t.scopes),t.created_at,${creator("t")} FROM lux_customer_tokens t
+       WHERE t.owner=$1 AND t.service_account_id IS NOT NULL AND t.revoked_at IS NULL AND t.expires_at>now()
+       UNION
+       SELECT o.token,o.admin,p.created_at,${creator("p")} FROM origins o
+       JOIN services s ON s.creator=o.creator
+       JOIN lux_customer_tokens p ON p.owner=$1 AND p.service_account_id=s.id AND ${usableAt("o.created_at")})
+     SELECT DISTINCT o.token,p.id AS "memberId",p.email,COALESCE(p.administrator,false) AS administrator,o.admin
+     FROM origins o LEFT JOIN people p ON p.creator=o.creator
+     WHERE o.creator NOT IN (SELECT creator FROM services) ORDER BY p.email,p.id`,
+    [store.owner],
+  );
+  const tokens = new Map<
+    string,
+    { creators: TokenCreator[]; stopped: boolean }
+  >();
+  for (const { token, admin, ...person } of rows) {
+    const entry = tokens.get(token) ?? { creators: [], stopped: false };
+    if (person.memberId) entry.creators.push(person);
+    entry.stopped ||= admin && !person.administrator;
+    tokens.set(token, entry);
+  }
+  return (id: string) => tokens.get(id) ?? { creators: [], stopped: false };
 }
 
 // Stops the admin tokens an actor created, the ones created with those, and
@@ -128,6 +170,10 @@ export async function endAdministratorAccess(
   owner?: string,
 ) {
   await stopAdministratorTokens(store, actor, owner);
+  await store.query(
+    "DELETE FROM lux_automation_grants WHERE actor=$1 AND ($2::text IS NULL OR owner=$2)",
+    [actor, owner ?? null],
+  );
   await cancelInvitationsFrom(store, actor, owner);
 }
 

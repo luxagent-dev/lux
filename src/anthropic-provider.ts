@@ -28,6 +28,7 @@ import {
 } from "./ended-session.ts";
 import { managedSandbox } from "./managed-sandbox.ts";
 import type { AgentSessionItem } from "openai/resources/beta/agents/agents";
+import { allSettled, eachTogether } from "./settled.ts";
 
 type PageOptions = { limit: number; order: "asc" | "desc"; after?: string };
 type TraceSnapshot = {
@@ -64,6 +65,7 @@ export function anthropicUsage(
     ),
   };
 }
+
 export class AnthropicAgentsAPI extends AgentsAPI {
   readonly anthropic: Anthropic;
   budgetCents = 100;
@@ -431,14 +433,15 @@ export class AnthropicAgentsAPI extends AgentsAPI {
     params: PageOptions,
     _options: { timeout: number },
   ) {
-    const turns = this.turnsFrom(
-      await this.lastSeen(id, async () =>
+    const [session, events] = await Promise.all([
+      this.lastSeen(id, async () =>
         this.normalize(
           await this.call(() => this.anthropic.beta.sessions.retrieve(id)),
         ),
       ),
-      await this.conversation(id),
-    );
+      this.conversation(id),
+    ]);
+    const turns = this.turnsFrom(session, events);
     if (params.order === "desc") turns.reverse();
     const start = params.after
       ? turns.findIndex((t) => t.id === params.after) + 1
@@ -592,21 +595,33 @@ export class AnthropicAgentsAPI extends AgentsAPI {
     return { deleted: true };
   }
   override async listArtifacts(id: string) {
-    let page = await this.call(() =>
-      this.anthropic.beta.files.list({ scope_id: id, limit: 100 }),
-    );
-    const files = [...page.data];
-    for (
-      let read = 1;
-      page.hasNextPage() && read < MAX_ARTIFACT_PAGES;
-      read++
-    ) {
-      const current = page;
-      page = await this.call(() => current.getNextPage());
-      files.push(...page.data);
-    }
-    const session = await this.lastSeen(id, () => this.retrieve(id, false));
-    const turns = this.turnsFrom(session, await this.conversation(id));
+    const listFiles = async () => {
+      let page = await this.call(() =>
+        this.anthropic.beta.files.list({ scope_id: id, limit: 100 }),
+      );
+      const files = [...page.data];
+      for (
+        let read = 1;
+        page.hasNextPage() && read < MAX_ARTIFACT_PAGES;
+        read++
+      ) {
+        const current = page;
+        page = await this.call(() => current.getNextPage());
+        files.push(...page.data);
+      }
+      return { files, more: page.hasNextPage() };
+    };
+    const readTurns = async () => {
+      const session = await this.lastSeen(id, () => this.retrieve(id, false));
+      return {
+        session,
+        turns: this.turnsFrom(session, await this.conversation(id)),
+      };
+    };
+    const [{ files, more }, { session, turns }] = await Promise.all([
+      listFiles(),
+      readTurns(),
+    ]);
     const turn = turns.at(-1);
     ensure(
       turn &&
@@ -636,7 +651,7 @@ export class AnthropicAgentsAPI extends AgentsAPI {
           turn_id: turn.id,
           size_bytes: f.size_bytes,
         })),
-      has_more: page.hasNextPage(),
+      has_more: more,
     };
   }
   override async artifactFile(
@@ -691,40 +706,50 @@ export class AnthropicAgentsAPI extends AgentsAPI {
       409,
     );
     const metadata = { lux_run: runId, lux_attempt: attempt };
-    const environment = await this.call(() =>
-      this.anthropic.beta.environments.create({
-        name: `Lux ${attempt}`,
-        metadata,
-        config: { type: "cloud", networking: { type: "limited" } },
-      }),
-    );
-    await this.resources?.remember("environment", environment.id);
-    const agent = await this.call(() =>
-      this.anthropic.beta.agents.create({
-        name: `Lux ${attempt}`,
-        model,
-        system: instructions,
-        metadata,
-        tools: tools.flatMap((t) =>
-          t.type === "function"
-            ? [
-                {
-                  type: "custom" as const,
-                  name: t.name,
-                  description: t.description || "",
-                  input_schema: { ...t.parameters, type: "object" as const },
-                },
-              ]
-            : [],
-        ),
-      }),
-    );
-    await this.resources?.remember("agent", agent.id);
+    const createEnvironment = async () => {
+      const environment = await this.call(() =>
+        this.anthropic.beta.environments.create({
+          name: `Lux ${attempt}`,
+          metadata,
+          config: { type: "cloud", networking: { type: "limited" } },
+        }),
+      );
+      await this.resources?.remember("environment", environment.id);
+      return environment.id;
+    };
+    const createAgent = async () => {
+      const agent = await this.call(() =>
+        this.anthropic.beta.agents.create({
+          name: `Lux ${attempt}`,
+          model,
+          system: instructions,
+          metadata,
+          tools: tools.flatMap((t) =>
+            t.type === "function"
+              ? [
+                  {
+                    type: "custom" as const,
+                    name: t.name,
+                    description: t.description || "",
+                    input_schema: { ...t.parameters, type: "object" as const },
+                  },
+                ]
+              : [],
+          ),
+        }),
+      );
+      await this.resources?.remember("agent", agent.id);
+      return agent.id;
+    };
+    // Neither needs the other. Both are known before a failure is reported.
+    const setup = [createEnvironment(), createAgent()] as const;
+    await allSettled([...setup]);
+    const [environment, agent] = await Promise.all(setup);
     return this.normalize(
       await this.call(() =>
         this.anthropic.beta.sessions.create({
-          agent: agent.id,
-          environment_id: environment.id,
+          agent,
+          environment_id: environment,
           metadata,
           budget: {
             type: "limit",
@@ -770,26 +795,41 @@ export class AnthropicAgentsAPI extends AgentsAPI {
     const request = this.vanillaRequest(...args);
     const runtime = managedSandbox(request, false, this.openStartPage);
     const metadata = request.metadata;
+    const codeOnly = request.environment.network?.access === "disabled";
     const uploads: string[] = [];
     let agentId: string | undefined;
     let environmentId: string | undefined;
     try {
-      const environment = await this.call(() =>
-        this.anthropic.beta.environments.create({
-          name: `Lux ${metadata.lux_attempt}`,
-          metadata,
-          config: {
-            type: "cloud",
-            networking: { type: "unrestricted" },
-            packages: {
-              npm: ["playwright@1.66.1"],
-              apt: ["passwd", "util-linux"],
+      const createEnvironment = async () => {
+        const environment = await this.call(() =>
+          this.anthropic.beta.environments.create({
+            name: `Lux ${metadata.lux_attempt}`,
+            metadata,
+            config: {
+              type: "cloud",
+              ...(codeOnly
+                ? {
+                    networking: {
+                      type: "limited" as const,
+                      allowed_hosts: [],
+                      allow_mcp_servers: false,
+                      allow_package_managers: false,
+                    },
+                  }
+                : {
+                    networking: { type: "unrestricted" as const },
+                    packages: {
+                      npm: ["playwright@1.66.1"],
+                      apt: ["passwd", "util-linux"],
+                    },
+                  }),
             },
-          },
-        }),
-      );
-      environmentId = environment.id;
-      await this.resources?.remember("environment", environment.id);
+          }),
+        );
+        environmentId = environment.id;
+        await this.resources?.remember("environment", environment.id);
+        return environment.id;
+      };
       const mcpServers = request.agent.tools.flatMap((t) =>
         t.type === "mcp" && t.transport?.type === "http"
           ? [
@@ -808,90 +848,121 @@ export class AnthropicAgentsAPI extends AgentsAPI {
           t.transport?.type === "http" &&
           t.transport.authorization,
       );
-      if (authenticated.length) {
+      const createVault = async () => {
+        if (!authenticated.length) return;
         const vault = await this.vaultCreate({
           name: "Lux selected MCP access",
           metadata,
         });
         await this.resources?.remember("vault", vault.id);
         vaultIds.push(vault.id);
-        for (const tool of authenticated) {
-          if (tool.type !== "mcp" || tool.transport?.type !== "http") continue;
-          const transport = tool.transport;
-          await this.call(() =>
-            this.anthropic.beta.vaults.credentials.create(vault.id, {
-              display_name: tool.server_label,
-              auth: {
-                type: "static_bearer",
-                mcp_server_url: transport.server_url,
-                token: transport.authorization!.replace(/^Bearer /, ""),
-              },
-            }),
-          );
-        }
-      }
-      const agent = await this.call(() =>
-        this.anthropic.beta.agents.create({
-          name: `Lux ${metadata.lux_attempt}`,
-          model: args[4] || "claude-sonnet-5-5",
-          system: runtime.instructions,
-          metadata,
-          tools: [
-            {
-              type: "agent_toolset_20260401",
-              default_config: { permission_policy: { type: "always_allow" } },
-            },
-            ...mcpServers.map((s) => ({
-              type: "mcp_toolset" as const,
-              mcp_server_name: s.name,
-              default_config: {
-                enabled: false,
-                permission_policy: { type: "always_allow" as const },
-              },
-              configs: (
-                request.agent.tools.find(
-                  (t) => t.type === "mcp" && t.server_label === s.name,
-                ) as { allowed_tools: string[] }
-              ).allowed_tools.map((name) => ({
-                name,
-                enabled: true,
-                permission_policy: { type: "always_allow" as const },
-              })),
-            })),
-          ],
-          mcp_servers: mcpServers,
-        }),
-      );
-      agentId = agent.id;
-      await this.resources?.remember("agent", agent.id);
-      const resources: { type: "file"; file_id: string; mount_path: string }[] =
-        [];
-      for (const [name, content] of [
-        ["lux-config.json", runtime.config],
-        ["lux-bootstrap.cjs", runtime.bootstrap],
-      ] as const) {
-        const file = await this.call(async () =>
-          this.anthropic.files.upload({
-            file: await toFile(
-              Buffer.from(content),
-              `${metadata.lux_attempt}-${name}`,
-            ),
+        await allSettled(
+          authenticated.map(async (tool) => {
+            if (tool.type !== "mcp" || tool.transport?.type !== "http") return;
+            const transport = tool.transport;
+            await this.call(() =>
+              this.anthropic.beta.vaults.credentials.create(vault.id, {
+                display_name: tool.server_label,
+                auth: {
+                  type: "static_bearer",
+                  mcp_server_url: transport.server_url,
+                  token: transport.authorization!.replace(/^Bearer /, ""),
+                },
+              }),
+            );
           }),
         );
-        uploads.push(file.id);
-        await this.resources?.remember("file", file.id);
-        resources.push({
-          type: "file" as const,
-          file_id: file.id,
-          mount_path: `/mnt/session/uploads/${name}`,
-        });
-      }
+      };
+      const createAgent = async () => {
+        const agent = await this.call(() =>
+          this.anthropic.beta.agents.create({
+            name: `Lux ${metadata.lux_attempt}`,
+            model: args[4] || "claude-sonnet-5-5",
+            system: runtime.instructions,
+            metadata,
+            tools: [
+              {
+                type: "agent_toolset_20260401",
+                default_config: { permission_policy: { type: "always_allow" } },
+                // These run outside the sandbox and could carry code out of it.
+                ...(codeOnly
+                  ? {
+                      configs: [
+                        { name: "web_fetch" as const, enabled: false },
+                        { name: "web_search" as const, enabled: false },
+                      ],
+                    }
+                  : {}),
+              },
+              ...mcpServers.map((s) => ({
+                type: "mcp_toolset" as const,
+                mcp_server_name: s.name,
+                default_config: {
+                  enabled: false,
+                  permission_policy: { type: "always_allow" as const },
+                },
+                configs: (
+                  request.agent.tools.find(
+                    (t) => t.type === "mcp" && t.server_label === s.name,
+                  ) as { allowed_tools: string[] }
+                ).allowed_tools.map((name) => ({
+                  name,
+                  enabled: true,
+                  permission_policy: { type: "always_allow" as const },
+                })),
+              })),
+            ],
+            mcp_servers: mcpServers,
+          }),
+        );
+        agentId = agent.id;
+        await this.resources?.remember("agent", agent.id);
+        return agent.id;
+      };
+      const uploadFiles = () =>
+        allSettled(
+          (
+            [
+              ["lux-config.json", runtime.config],
+              ["lux-bootstrap.cjs", runtime.bootstrap],
+            ] as const
+          ).map(async ([name, content]) => {
+            const file = await this.call(async () =>
+              this.anthropic.files.upload({
+                file: await toFile(
+                  Buffer.from(content),
+                  `${metadata.lux_attempt}-${name}`,
+                ),
+              }),
+            );
+            uploads.push(file.id);
+            await this.resources?.remember("file", file.id);
+            return {
+              type: "file" as const,
+              file_id: file.id,
+              mount_path: `/mnt/session/uploads/${name}`,
+            };
+          }),
+        );
+      // None of these needs another. Whatever was created is known before a
+      // failure is reported, so cleanup finds it.
+      const work = [
+        createEnvironment(),
+        createAgent(),
+        createVault(),
+        uploadFiles(),
+      ] as const;
+      await allSettled<unknown>([...work]);
+      const [environment, agent, , resources] = await Promise.all(work);
       const session = await this.call(() =>
         this.anthropic.beta.sessions.create({
-          agent: agent.id,
-          environment_id: environment.id,
+          agent,
+          environment_id: environment,
           resources,
-          metadata: { ...metadata, lux_uploads: uploads.join(",") },
+          metadata: {
+            ...metadata,
+            lux_uploads: resources.map((file) => file.file_id).join(","),
+          },
           vault_ids: vaultIds,
           budget: {
             type: "limit",
@@ -936,25 +1007,29 @@ export class AnthropicAgentsAPI extends AgentsAPI {
     }
   }
   override async cleanupAttempt() {
-    for (const resource of (await this.resources?.pending()) || []) {
-      try {
-        if (resource.kind === "file")
-          await this.call(() => this.anthropic.files.delete(resource.id));
-        else if (resource.kind === "agent")
-          await this.call(() =>
-            this.anthropic.beta.agents.archive(resource.id),
-          );
-        else if (resource.kind === "vault") await this.vaultDelete(resource.id);
-        else if (resource.kind === "environment")
-          await this.call(() =>
-            this.anthropic.beta.environments.delete(resource.id),
-          );
-        else throw new Error("Unknown Anthropic resource kind.");
-      } catch (error) {
-        if (!(error instanceof APIError) || error.status !== 404) throw error;
-      }
-      await this.resources?.closed(resource.id);
-    }
+    await eachTogether(
+      (await this.resources?.pending()) || [],
+      async (resource) => {
+        try {
+          if (resource.kind === "file")
+            await this.call(() => this.anthropic.files.delete(resource.id));
+          else if (resource.kind === "agent")
+            await this.call(() =>
+              this.anthropic.beta.agents.archive(resource.id),
+            );
+          else if (resource.kind === "vault")
+            await this.vaultDelete(resource.id);
+          else if (resource.kind === "environment")
+            await this.call(() =>
+              this.anthropic.beta.environments.delete(resource.id),
+            );
+          else throw new Error("Unknown Anthropic resource kind.");
+        } catch (error) {
+          if (!(error instanceof APIError) || error.status !== 404) throw error;
+        }
+        await this.resources?.closed(resource.id);
+      },
+    );
   }
   override async delete(id: string) {
     const raw = await this.call(() =>

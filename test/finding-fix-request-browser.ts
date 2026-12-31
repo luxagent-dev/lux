@@ -5,6 +5,7 @@
 // a passing check leaving the finding open; a failing or unfinished check
 // closing it; Undo erasing a settled result; the list keeping a settled
 // finding under Checking fix; a failed Check now hiding its error.
+import { releaseCases } from "../scripts/test-cases.mjs";
 import { pickInFindingMenu, pickInRowMenu } from "./findings-page.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -252,121 +253,134 @@ try {
     "Settlement: still failing and unfinished checks settle without closing the finding; Undo keeps settled results.",
   );
 
-  for (const width of [1440, 390])
-    for (const theme of ["dark", "light"] as const) {
-      const page = await browser.newPage({
-        viewport: { width, height: 960 },
-        colorScheme: theme,
-        reducedMotion: "reduce",
-        hasTouch: width === 390,
-      });
-      await page.addInitScript(
-        (mode) =>
-          window.addEventListener("DOMContentLoaded", () => {
-            document.documentElement.dataset.mode = mode;
-            document.documentElement.style.colorScheme = mode;
-          }),
-        theme,
-      );
-      const errors: string[] = [];
-      page.on("pageerror", (e) => errors.push(e.message));
-      const audit = async (state: string) => {
-        const report = await checkPage(page, policy);
-        const controls = await reviewBoxlessControlContrast(
-            page,
-            report.findings,
-          ),
-          measured = new Set(controls.map((p) => p.selector));
-        const contrastProof = [
-          ...controls,
-          ...(await reviewUnmeasuredContrast(
-            page,
-            report.findings.filter((f) => !measured.has(f.selector)),
-          )),
-        ];
-        for (const item of contrastProof) measured.add(item.selector);
-        await writeFile(
-          `${output}/${width}-${theme}-${state}.json`,
-          JSON.stringify({ ...report, contrastProof }, null, 2),
-        );
-        assert.deepEqual(
+  for (const [width, theme] of releaseCases([1440, 390], [
+    "dark",
+    "light",
+  ] as const)) {
+    const page = await browser.newPage({
+      viewport: { width, height: 960 },
+      colorScheme: theme,
+      reducedMotion: "reduce",
+      hasTouch: width === 390,
+    });
+    await page.addInitScript(
+      (mode) =>
+        window.addEventListener("DOMContentLoaded", () => {
+          document.documentElement.dataset.mode = mode;
+          document.documentElement.style.colorScheme = mode;
+        }),
+      theme,
+    );
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    const audit = async (state: string) => {
+      const report = await checkPage(page, policy);
+      const controls = await reviewBoxlessControlContrast(
+          page,
+          report.findings,
+        ),
+        measured = new Set(controls.map((p) => p.selector));
+      const contrastProof = [
+        ...controls,
+        ...(await reviewUnmeasuredContrast(
+          page,
           report.findings.filter((f) => !measured.has(f.selector)),
-          [],
-          state,
-        );
-        await page.screenshot({
-          path: `${output}/${width}-${theme}-${state}.png`,
-          fullPage: true,
-        });
-      };
-      // Waiting: Mark fixed from the list, then Undo and Check now on the page.
-      await page.goto(app.origin + "/#findings");
-      const row = page.locator(`[data-finding-id="${second.id}"]`);
-      await row.waitFor();
-      if (width === 1440) await pickInRowMenu(page, row, "Mark fixed");
-      else {
-        // Nothing hovers on touch, so the finding's own menu holds it.
-        await row.getByRole("link", { name: second.title }).click();
-        await pickInFindingMenu(page, "Mark fixed");
-        await page.getByRole("region", { name: "Fix check" }).waitFor();
-        await page.goto(app.origin + "/#findings");
-      }
-      await row
-        .getByRole("img", { name: "Checking fix", exact: true })
-        .waitFor();
-      await audit("list");
-      await page.goto(app.origin + `/#finding/${second.id}`);
-      const block = page.getByRole("region", { name: "Fix check" });
-      await block.getByText("Waiting for deploy").waitFor();
-      await block.getByText(/No deploys are connected/).waitFor();
-      await block.getByRole("button", { name: "Check now" }).click();
-      await block.getByRole("alert").waitFor();
-      await audit("waiting");
-      await block.getByRole("button", { name: "Undo" }).click();
-      await block.waitFor({ state: "detached" });
-      assert.equal(
-        (await app.store.get("finding", second.id)).fixRequest,
-        undefined,
+        )),
+      ];
+      for (const item of contrastProof) measured.add(item.selector);
+      await writeFile(
+        `${output}/${width}-${theme}-${state}.json`,
+        JSON.stringify({ ...report, contrastProof }, null, 2),
       );
-      // Checking, then a confirmed fix moves the finding to done.
+      assert.deepEqual(
+        report.findings.filter((f) => !measured.has(f.selector)),
+        [],
+        state,
+      );
+      await page.screenshot({
+        path: `${output}/${width}-${theme}-${state}.png`,
+        fullPage: true,
+      });
+    };
+    // Waiting: Mark fixed from the list, then Undo and Check now on the page.
+    await page.goto(app.origin + "/#findings");
+    const row = page.locator(`[data-finding-id="${second.id}"]`);
+    await row.waitFor();
+    if (width === 1440) await pickInRowMenu(page, row, "Mark fixed");
+    else {
+      // Nothing hovers on touch, so the finding's own menu holds it.
+      await row.getByRole("link", { name: second.title }).click();
       await pickInFindingMenu(page, "Mark fixed");
-      await block.getByText("Waiting for deploy").waitFor();
-      const run = await checkRun(second.id, "running");
-      await page.reload();
-      await block.getByText("Checking the fix").waitFor();
-      assert.equal(
-        await block
-          .getByRole("link", { name: "Watch live" })
-          .getAttribute("href"),
-        `#run/${run}`,
-      );
-      await audit("checking");
-      await finishRun(run, "fixed");
-      await settleFixRequests();
-      await page.reload();
-      await block.getByText("Fixed", { exact: true }).waitFor();
-      const settled = await app.store.get("finding", second.id);
-      assert.equal(settled.queueState, "fixed");
-      assert.equal(settled.fixRequest?.outcome, "passed");
-      await audit("fixed");
+      await page.getByRole("region", { name: "Fix check" }).waitFor();
       await page.goto(app.origin + "/#findings");
-      // Its row leaves the list of open findings.
-      await page.locator("[data-inbox-ready]").waitFor();
-      await page.locator(`[data-finding-id="${second.id}"]`).waitFor({
-        state: "detached",
-      });
-      assert.deepEqual(errors, []);
-      checks.push(
-        `${width}px ${theme}: Mark fixed from the list, waiting block with a visible Check now error, Undo, checking with Watch live, settled pass moves to Fixed.`,
-      );
-      // Reset for the next viewport.
-      await request("PUT", `/findings/${second.id}/queue`, {
-        state: "triage",
-        reason: "Next viewport.",
-      });
-      await app.store.update("finding", second.id, { fixRequest: undefined });
-      await page.close();
     }
+    await row.getByRole("img", { name: "Checking fix", exact: true }).waitFor();
+    await audit("list");
+    await page.goto(app.origin + `/#finding/${second.id}`);
+    const block = page.getByRole("region", { name: "Fix check" });
+    await block.getByText("Manual check", { exact: true }).waitFor();
+    await block
+      .getByText("No deploys are connected to this project, so check it now.")
+      .waitFor();
+    await block.getByRole("button", { name: "Check now" }).click();
+    await block.getByRole("alert").waitFor();
+    await audit("waiting");
+    await block.getByRole("button", { name: "Undo" }).click();
+    await block.waitFor({ state: "detached" });
+    assert.equal(
+      (await app.store.get("finding", second.id)).fixRequest,
+      undefined,
+    );
+    // Checking, then a confirmed fix moves the finding to done.
+    await pickInFindingMenu(page, "Mark fixed");
+    await block.getByText("Manual check", { exact: true }).waitFor();
+    const pending = (await app.store.get("finding", second.id)).fixRequest!;
+    await app.store.update("finding", second.id, {
+      fixRequest: { ...pending, checkUnavailable: true },
+    });
+    await page.reload();
+    await block
+      .getByText("Verification unavailable", { exact: true })
+      .waitFor();
+    await block.getByText("Start a check to confirm the fix.").waitFor();
+    assert(await block.getByRole("button", { name: "Check now" }).isEnabled());
+    await app.store.update("finding", second.id, { fixRequest: pending });
+    const run = await checkRun(second.id, "running");
+    await page.reload();
+    await block.getByText("Checking the fix").waitFor();
+    assert.equal(
+      await block
+        .getByRole("link", { name: "Watch live" })
+        .getAttribute("href"),
+      `#run/${run}`,
+    );
+    await audit("checking");
+    await finishRun(run, "fixed");
+    await settleFixRequests();
+    await page.reload();
+    await block.getByText("Fixed", { exact: true }).waitFor();
+    const settled = await app.store.get("finding", second.id);
+    assert.equal(settled.queueState, "fixed");
+    assert.equal(settled.fixRequest?.outcome, "passed");
+    await audit("fixed");
+    await page.goto(app.origin + "/#findings");
+    // Its row leaves the list of open findings.
+    await page.locator("[data-inbox-ready]").waitFor();
+    await page.locator(`[data-finding-id="${second.id}"]`).waitFor({
+      state: "detached",
+    });
+    assert.deepEqual(errors, []);
+    checks.push(
+      `${width}px ${theme}: Mark fixed from the list, waiting block with a visible Check now error, Undo, checking with Watch live, settled pass moves to Fixed.`,
+    );
+    // Reset for the next viewport.
+    await request("PUT", `/findings/${second.id}/queue`, {
+      state: "triage",
+      reason: "Next viewport.",
+    });
+    await app.store.update("finding", second.id, { fixRequest: undefined });
+    await page.close();
+  }
   await writeFile(
     `${output}/receipt.json`,
     JSON.stringify(

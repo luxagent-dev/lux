@@ -91,10 +91,10 @@ export function NumberField({
   const set = (v: number) =>
     Number.isFinite(v) && onChange(Math.min(max, Math.max(min, v)));
   const nudge =
-    "flex h-full w-8 cursor-pointer items-center justify-center rounded-[0.4375rem] text-[#a4a4a2] transition-colors hover:text-white disabled:cursor-default disabled:text-[#4a4a4a] focus-visible:-outline-offset-2 max-lg:w-10";
+    "flex h-full w-8 cursor-pointer items-center justify-center rounded-[0.4375rem] text-[#a4a4a2] transition-colors hover:text-white disabled:cursor-default disabled:text-[#4a4a4a] focus-visible:-outline-offset-2 max-lg:w-11";
   return (
     <span className="flex items-center gap-2">
-      <span className="flex h-[2.125rem] items-center rounded-[0.5rem] border border-white/[0.1] bg-white/[0.03] transition-colors focus-within:border-white/[0.4] max-lg:h-10">
+      <span className="flex h-[2.125rem] items-center rounded-[0.5rem] border border-white/[0.1] bg-white/[0.03] transition-colors focus-within:border-white/[0.4] max-lg:h-[2.875rem]">
         <button
           type="button"
           aria-label={`Lower ${label}`}

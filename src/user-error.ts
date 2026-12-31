@@ -6,6 +6,17 @@ export class UserError extends Error {
   }
 }
 
+// Every tracker answered and none has the issue. A person may clear the request
+// sent to this tracker.
+export class IssueNotFound extends UserError {
+  readonly clear: "linear" | "jira";
+
+  constructor(message: string, clear: "linear" | "jira") {
+    super(message, 409);
+    this.clear = clear;
+  }
+}
+
 export class FormFieldError extends UserError {
   readonly field: string;
 

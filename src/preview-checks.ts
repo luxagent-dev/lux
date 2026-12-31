@@ -36,6 +36,7 @@ import { checkPictureUrl } from "./check-pictures.ts";
 import { runCost } from "./costs.ts";
 import type { Picture } from "./picture-frame.ts";
 import { runFinished } from "./run-transitions.ts";
+import { claimTogether } from "./settled.ts";
 import { activeLuxTest } from "./self-test.ts";
 
 // A preview check tests one pull request commit on its preview deployment and
@@ -609,14 +610,13 @@ async function advanceRunning(store: PostgresStore, check: Check) {
   ];
   const pictures = await readPictures(store, named);
   const own = new Set(
-    (await store.forRun("evidence", run.id, false)).map((item) => item.id),
+    (
+      await store.forRun("evidence", run.id, false, {
+        ids: [...pictures.keys()],
+      })
+    ).map((item) => item.id),
   );
-  const result = previewResult(
-    run,
-    findings,
-    earlier,
-    new Set([...pictures.keys()].filter((id) => own.has(id))),
-  );
+  const result = previewResult(run, findings, earlier, own);
   const last = (finding: Finding | undefined) => {
     const picture = finding && findingPictures(finding, pictures).at(-1);
     return picture && checkPictureUrl(finding.runId, picture.evidenceId);
@@ -737,19 +737,23 @@ export async function advancePreviewChecks(
   deadline = Date.now() + 15000,
 ) {
   let advanced = 0;
-  while (advanced < limit && Date.now() < deadline) {
+  const claim = async (busy: string[]) => {
+    if (Date.now() >= deadline) return;
     // The lease keeps a second worker off this check while GitHub responds.
     // created_at order lets the newest commit go last and replace the others.
-    const check = (
+    return (
       await database().query(
         `UPDATE lux_preview_checks SET next_attempt_at=now()+interval '${LEASE}' WHERE id=(
            SELECT c.id FROM lux_preview_checks c WHERE c.next_attempt_at<=now() AND ${READY}
+           AND NOT c.owner=ANY($1::text[])
            ORDER BY c.created_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *`,
+        [busy],
       )
     ).rows[0] as Check | undefined;
-    if (!check) break;
+  };
+  const step = (check: Check) => {
     advanced++;
-    await withLogContext({ owner: check.owner }, async () => {
+    return withLogContext({ owner: check.owner }, async () => {
       const store = new PostgresStore(check.owner);
       const advance = {
         waiting: advanceWaiting,
@@ -761,7 +765,14 @@ export async function advancePreviewChecks(
         log.error("A preview check needs another attempt.", check.id, error),
       );
     });
-  }
+  };
+  // One customer's checks stay in order. The other customers don't wait while
+  // GitHub answers for them. A start holds a database connection, so keep some
+  // free for other work.
+  await claimTogether(limit, claim, step, {
+    group: (check) => check.owner,
+    atOnce: 3,
+  });
   return advanced;
 }
 
@@ -824,40 +835,11 @@ export type PreviewBug = Pick<
   fixed?: { sha: string; picture?: Picture };
 };
 
-// One check with everything its page needs. id is a check or its run.
-export async function readPreviewCheck(store: PostgresStore, id: string) {
-  const row = (
-    await store.query(
-      `SELECT ${LISTED},context FROM lux_preview_checks WHERE owner=$1 AND (id=$2 OR run_id=$2)`,
-      [store.owner, id],
-    )
-  ).rows[0] as Check | undefined;
-  ensure(row, "Preview check not found.", 404);
-  const run = row.run_id
-    ? await store.get("run", row.run_id).catch((error: unknown) => {
-        if (error instanceof UserError && error.status === 404)
-          return undefined;
-        throw error;
-      })
-    : undefined;
-  const found = run
-    ? (await store.forRun("finding", run.id)).filter((finding) =>
-        ["suspected", "confirmed"].includes(finding.status),
-      )
-    : [];
-  const earlier =
-    row.result?.earlier ??
-    row.context?.earlierFindings.map(({ id }) => ({
-      id,
-      status: "checking" as const,
-      evidenceId: undefined,
-    })) ??
-    [];
-  const earlierFindings = await findingsById(
-    store,
-    earlier.map((item) => item.id),
+// The bugs a run found, and the later commits that may have fixed them.
+async function foundHere(store: PostgresStore, row: Check, run: Run) {
+  const found = (await store.forRun("finding", run.id)).filter((finding) =>
+    ["suspected", "confirmed"].includes(finding.status),
   );
-  // A later commit of the pull request may have fixed a bug found here.
   const later = found.length
     ? ((
         await store.query(
@@ -867,6 +849,69 @@ export async function readPreviewCheck(store: PostgresStore, id: string) {
         )
       ).rows as { sha: string; result: PreviewResult }[])
     : [];
+  return { found, later };
+}
+
+// The live view while the run works, and proof of what it opened after.
+async function latestPictures(store: PostgresStore, runId: string) {
+  const { rows } = await store.query(
+    `SELECT id FROM (SELECT id,sequence FROM lux_records WHERE owner=$1 AND kind='evidence'
+       AND data->>'runId'=$2 AND data->'observation'->>'hasScreenshot'='true'
+       ORDER BY sequence DESC LIMIT 6) latest ORDER BY sequence`,
+    [store.owner, runId],
+  );
+  return rows.map((item) => item.id as string);
+}
+
+async function pullCommits(store: PostgresStore, row: Check) {
+  if (!row.pull_number) return [];
+  const { rows } = await store.query(
+    `SELECT ${LISTED} FROM lux_preview_checks WHERE owner=$1 AND repository=$2 AND pull_number=$3
+     AND run_id IS NOT NULL ORDER BY created_at DESC LIMIT 10`,
+    [store.owner, row.repository, row.pull_number],
+  );
+  return rows as Check[];
+}
+
+// One check with everything its page needs. id is a check or its run.
+export async function readPreviewCheck(store: PostgresStore, id: string) {
+  const row = (
+    await store.query(
+      `SELECT ${LISTED},context FROM lux_preview_checks WHERE owner=$1 AND (id=$2 OR run_id=$2)`,
+      [store.owner, id],
+    )
+  ).rows[0] as Check | undefined;
+  ensure(row, "Preview check not found.", 404);
+  const earlier =
+    row.result?.earlier ??
+    row.context?.earlierFindings.map(({ id }) => ({
+      id,
+      status: "checking" as const,
+      evidenceId: undefined,
+    })) ??
+    [];
+  const savedRun = async () => {
+    const run = await store.get("run", row.run_id!).catch((error: unknown) => {
+      if (error instanceof UserError && error.status === 404) return undefined;
+      throw error;
+    });
+    if (!run) return undefined;
+    const [found, latest, cost] = await Promise.all([
+      foundHere(store, row, run),
+      latestPictures(store, run.id),
+      runCost(store, run),
+    ]);
+    return { run, ...found, latest, cost };
+  };
+  const [saved, earlierFindings, commits] = await Promise.all([
+    row.run_id ? savedRun() : undefined,
+    findingsById(
+      store,
+      earlier.map((item) => item.id),
+    ),
+    pullCommits(store, row),
+  ]);
+  const { run, found = [], later = [], latest = [], cost } = saved ?? {};
   const fixOf = (id: string) => {
     for (const check of later) {
       const item = check.result.earlier.find(
@@ -876,17 +921,6 @@ export async function readPreviewCheck(store: PostgresStore, id: string) {
     }
     return undefined;
   };
-  // The live view while the run works, and proof of what it opened after.
-  const latest = run
-    ? (
-        await store.query(
-          `SELECT id FROM (SELECT id,sequence FROM lux_records WHERE owner=$1 AND kind='evidence'
-             AND data->>'runId'=$2 AND data->'observation'->>'hasScreenshot'='true'
-             ORDER BY sequence DESC LIMIT 6) latest ORDER BY sequence`,
-          [store.owner, row.run_id],
-        )
-      ).rows.map((item) => item.id as string)
-    : [];
   const bugs = [
     ...found.map((finding) => ({
       finding,
@@ -916,16 +950,6 @@ export async function readPreviewCheck(store: PostgresStore, id: string) {
       ...(fix?.evidenceId ? [fix.evidenceId] : []),
     ]),
   ]);
-  const commits = row.pull_number
-    ? ((
-        await store.query(
-          `SELECT ${LISTED} FROM lux_preview_checks WHERE owner=$1 AND repository=$2 AND pull_number=$3
-           AND run_id IS NOT NULL ORDER BY created_at DESC LIMIT 10`,
-          [store.owner, row.repository, row.pull_number],
-        )
-      ).rows as Check[])
-    : [];
-  const cost = run && (await runCost(store, run));
   return {
     ...checkView(row),
     tests: {

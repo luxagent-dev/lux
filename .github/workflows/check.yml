@@ -119,6 +119,13 @@ jobs:
           name: review-report
           path: artifacts/reviews/lintapple.json
           retention-days: 3
+      - uses: actions/upload-artifact@v4
+        if: failure() && contains(steps.pages.outputs.checks, 'ci:repository')
+        with:
+          name: docs-pictures
+          path: test-results/docs-pictures/
+          if-no-files-found: ignore
+          retention-days: 3
   test:
     if: always()
     needs: [validation, pages, receipt]

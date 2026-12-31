@@ -23,10 +23,13 @@ import { ensure } from "./domain.ts";
 const send = (data: unknown) =>
   Response.json(data, { headers: { "Cache-Control": "no-store" } });
 async function workspaceData(store: PostgresStore) {
-  const privacy = await dataPrivacy(store);
+  const [privacy, retention] = await Promise.all([
+    dataPrivacy(store),
+    evidenceRetention(store),
+  ]);
   return workspaceDataInput.parse({
     ...privacy,
-    evidenceDays: (await evidenceRetention(store)).days,
+    evidenceDays: retention.days,
   });
 }
 

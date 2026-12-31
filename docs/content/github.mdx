@@ -18,7 +18,7 @@ A public repository works without this: enter its address when you [start an inv
 - If you set up [tests of pull requests](/pull-requests), it reads each pull request and keeps one comment on it.
 - It gets told about new deployments.
 
-Lux acts as the person who connected it, so it can never reach a repository that they can't.
+The Lux app opens draft pull requests under its own name. The person who connected GitHub must still be able to push to the public repository. You can choose a fork you can write to. The pull request opens in that fork.
 
 ## Run an agent after a deployment
 
@@ -32,7 +32,17 @@ The same rule makes Lux check the findings that you marked as fixed.
 
 ## Review draft fixes
 
-**Reviews** shows open pull requests one at a time, with pictures from before and after the change. You can ask for changes, close a pull request or merge it. GitHub's own rules for the branch still apply.
+Open **Review fix** on a finding or go to **Reviews** → **Fixes**. Choose a repository, then search the loaded fixes by title, project or pull request number. Filter by severity or draft status. The title opens the review and the PR number opens GitHub. The queue includes open pull requests Lux created in this workspace for the selected repository's default branch. Lux needs a saved publication record. When the evidence expires, the fix leaves Reviews. Open the pull request on GitHub to review it. A pull request someone else opened stays out of the queue, even if it includes evidence. If the commit changes after publication, open the pull request on GitHub. Lux hides the outdated comparison.
+
+**Conversation** shows the pull request description, the before and after comparison when available, comments and reviews. The verification results in the description come from the fix run. Use **Commits** for the history and **Checks** for GitHub’s results. In **Files changed**, expand a file to review the changed lines. Mark files **Viewed** as you go. Use **Jump to file** to move between loaded files. GitHub limits the list to 3,000 files. For binary, large or incomplete patches, follow the link to GitHub.
+
+With GitHub write access and permission to review in Lux, select **Mark ready for review** to move a draft to Open. In a company workspace an administrator makes review decisions. Use **Conversation** or the plus beside a line to comment. Mention someone with `@username`. **Request changes** lets you ask Lux for a revision. On another author’s non-draft PR, choose **Request changes on GitHub** to submit a formal review without starting a revision. **Approve** submits a GitHub review for another author’s open, non-draft pull request. It leaves the pull request open. Merging requires a separate confirmation, matching evidence, successful checks and permission to squash the reviewed commit. Use **View on GitHub** for merge queues or a different merge method.
+
+**Ready to merge** shows a single green check. **Checks running**, **Checks failed** and **Merge conflicts** identify what needs attention. For **Can't merge yet**, read the reason below the branch names. Open **Checks** for individual results.
+
+A confirmed merge can start one paid check for the published revision under the existing run permissions and limits. For a running app with deployment rules, Lux waits for a successful production deployment that includes the merged commit. For a merge on GitHub, Lux needs the connected installation's pull request event and permission to run the agent automatically. Closing without merging starts no check.
+
+**Merged** describes the pull request. During **Verifying fix**, Lux repeats the finding's steps. The finding moves to **Fixed** only if the check confirms the fix. If the check fails, cannot finish or cannot start, the finding stays open. Someone with run access can check again from the finding.
 
 ## Change or remove access
 

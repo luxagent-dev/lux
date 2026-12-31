@@ -1,6 +1,7 @@
 import {
   ConnectionRestart,
   connectionReturn,
+  connectionDestination,
 } from "../src/integration-workspace.ts";
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
@@ -13,6 +14,7 @@ import { agentSchema, projectSchema } from "../src/domain.ts";
 import {
   changeDeploymentRule,
   finishInstallation,
+  githubReturnDestination,
   installationAuthorization,
   installationRepositories,
   installationStart,
@@ -109,10 +111,61 @@ test("GitHub installation is bound to the Lux user and a verified GitHub account
     );
     assert.equal(queries.length, 0);
     userHasInstallation = true;
-    assert.equal(
-      await finishInstallation(store, next.cookie, state, "code", actor),
-      agentId,
+    const deployment = await finishInstallation(
+      store,
+      next.cookie,
+      state,
+      "code",
+      actor,
     );
+    assert.equal(deployment, agentId);
+    assert.equal(
+      connectionDestination(
+        githubReturnDestination(deployment, undefined),
+        "personal",
+      ).href,
+      `https://luxagent.dev/personal/agents?github=connected&agentId=${agentId}#agent/${agentId}`,
+    );
+    // Automatic fixes opens Connections over Agents on success.
+    for (const kind of ["agent", "finding"] as const) {
+      const id = randomUUID();
+      const fixes = installationStart(actor, undefined, actor, undefined, {
+        kind,
+        id,
+      });
+      const value = new URL(fixes.url).searchParams.get("state")!;
+      const attempt = connectionReturn("github", value)!;
+      assert.equal(attempt.agentId, undefined);
+      assert.deepEqual(attempt.restart, { kind, id });
+      const setup = installationAuthorization(
+        fixes.cookie,
+        actor,
+        value,
+        "12",
+        actor,
+      );
+      const selected = await finishInstallation(
+        store,
+        setup.cookie,
+        value,
+        "code",
+        actor,
+      );
+      for (const outcome of ["connected", "cancelled", "failed"] as const) {
+        assert.equal(
+          connectionDestination(
+            githubReturnDestination(
+              outcome === "connected" ? selected : undefined,
+              attempt.returnTo,
+              outcome,
+            ),
+            "personal",
+          ).href,
+          "https://luxagent.dev/personal/agents?github=" + outcome,
+          kind + " " + outcome,
+        );
+      }
+    }
     assert.deepEqual(queries[0]!.slice(0, 4), [
       "clerk:alice",
       12,
@@ -416,14 +469,17 @@ test("GitHub webhooks require a valid signature and successful production status
   assert.equal(statements.length, 0);
   await receiveGithubWebhook(store, "deployment_status", {
     ...event,
+    deployment_status: { id: 80, state: "failure" },
+  });
+  assert.equal(statements.length, 0);
+  await receiveGithubWebhook(store, "deployment_status", {
+    ...event,
     deployment_status: { id: 79, state: "success" },
   });
   assert.equal(statements.length, 1);
 });
 
-test("repository connection returns to the review queue without changing agent setup returns", async () => {
-  const { githubReturnDestination } =
-    await import("../src/github-deployments.ts");
+test("repository connection returns to the review queue without changing agent setup returns", () => {
   process.env.APP_ORIGIN = "https://luxagent.dev";
   assert.equal(
     githubReturnDestination(undefined, "reviews").href,
@@ -433,8 +489,7 @@ test("repository connection returns to the review queue without changing agent s
     githubReturnDestination(undefined, "https://evil.example").hash,
     "#agents",
   );
-  const { connectionDestination } =
-    await import("../src/integration-workspace.ts");
+
   assert.equal(
     connectionDestination(
       githubReturnDestination(undefined, "repositories"),
@@ -456,6 +511,37 @@ test("repository connection returns to the review queue without changing agent s
   );
   const id = randomUUID();
   assert.equal(githubReturnDestination(id, "reviews").hash, `#agent/${id}`);
+  const project = randomUUID();
+  for (const outcome of [
+    "connected",
+    "failed",
+    "restart",
+    "cancelled",
+  ] as const) {
+    const create = connectionDestination(
+      githubReturnDestination(undefined, "create-agent", outcome),
+      "northwind",
+    );
+    assert.equal(create.pathname, "/northwind/agents");
+    assert.equal(create.hash, "#agents/create");
+    assert.equal(
+      create.searchParams.get("github"),
+      outcome === "connected" ? null : outcome,
+    );
+    const result = connectionDestination(
+      githubReturnDestination(undefined, "fixes-" + project, outcome),
+      "northwind",
+    );
+    assert.equal(result.hash, "#workspace/automatic-fixes?detail=" + project);
+    assert.equal(
+      result.searchParams.get("github"),
+      outcome === "connected" ? null : outcome,
+    );
+  }
+  assert.equal(
+    githubReturnDestination(undefined, "fixes-" + project + "/bad").hash,
+    "#agents",
+  );
 });
 
 test("zero-padded GitHub installation IDs still require owner approval to disconnect", async () => {
@@ -566,11 +652,69 @@ test("GitHub can start again at setup or on return", async () => {
   }
 });
 
+test("only the original person and workspace get the GitHub restart page", () => {
+  const actor = "clerk:first";
+  const owner = "workspace:" + randomUUID();
+  const second = installationStart(owner, undefined, actor);
+  for (const kind of ["agent", "finding", "agents"] as const) {
+    const id = randomUUID();
+    const first = installationStart(
+      owner,
+      undefined,
+      actor,
+      kind === "agents" ? "repositories" : undefined,
+      kind === "agents" ? { kind } : { kind, id },
+    );
+    const state = new URL(first.url).searchParams.get("state")!;
+    assert.throws(
+      () => installationAuthorization(second.cookie, owner, state, "12", actor),
+      ConnectionRestart,
+    );
+    const attempt = connectionReturn("github", state, { actor, owner });
+    assert.equal(
+      connectionReturn("github", state, { actor: "clerk:other", owner }),
+      undefined,
+    );
+    assert.equal(
+      connectionReturn("github", state, { actor, owner: actor }),
+      undefined,
+    );
+    const destination = connectionDestination(
+      githubReturnDestination(undefined, attempt?.returnTo, "restart"),
+      "northwind",
+      attempt,
+    );
+    assert.equal(
+      destination.href,
+      "https://luxagent.dev/northwind/agents?github=restart&restartFrom=" +
+        kind +
+        (kind === "agents" ? "" : "#" + kind + "/" + id),
+    );
+    if (kind === "agents") {
+      for (const outcome of ["connected", "cancelled", "failed"] as const) {
+        assert.equal(
+          connectionDestination(
+            githubReturnDestination(undefined, attempt?.returnTo, outcome),
+            "northwind",
+          ).href,
+          "https://luxagent.dev/northwind/findings?github=" +
+            (outcome === "connected" ? "repositories" : outcome),
+        );
+      }
+    } else {
+      assert.throws(() =>
+        installationStart(owner, undefined, actor, undefined, {
+          kind,
+          id: "https://example.com/",
+        }),
+      );
+    }
+  }
+});
+
 test("each GitHub tab keeps its own return page", async () => {
-  const { connectionReturn, connectionDestination, integrationRequest } =
+  const { integrationRequest } =
     await import("../src/integration-workspace.ts");
-  const { githubReturnDestination } =
-    await import("../src/github-deployments.ts");
   const owner = "workspace:" + randomUUID(),
     actor = "clerk:first";
   const second = installationStart(actor, undefined, actor, "reviews");

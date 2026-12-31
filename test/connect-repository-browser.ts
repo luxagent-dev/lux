@@ -14,17 +14,25 @@
 // the typed task; a refusal on GitHub or a missing AI key says nothing useful.
 // Built dashboard, real handlers and PostgreSQL; sign-in and GitHub are synthetic.
 // Evidence: test-results/enterprise/connect-repository-browser.
-import "./clerk-accounts.ts";
+import { clerkAccountReply } from "./clerk-accounts.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Page } from "playwright";
 import { enterpriseBrowser } from "./enterprise-browser.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { publicGithub } from "./public-github.ts";
+import { enterpriseStorage } from "./enterprise-storage.ts";
+import {
+  checkInvestigationReceipt,
+  recoverInvestigation,
+} from "./investigation-recovery.ts";
 import { INVESTIGATION_TASK } from "../src/test-defaults.ts";
+import { testMatrix } from "../scripts/test-cases.mjs";
 
 const f = await enterpriseFixture("connect-repository");
+const storage = await enterpriseStorage(clerkAccountReply);
 const github = publicGithub({
+  "acme/storefront": ["main", "release"],
   "northwind/invoices": ["main", "next", "release/2.x"],
   "northwind/busy": [
     "main",
@@ -113,8 +121,7 @@ async function oneEdge(page: Page) {
   for (const edge of edges)
     assert(Math.abs(edge - edges[0]!) <= 1, JSON.stringify(edges));
 }
-const dialog = (page: Page) =>
-  page.getByRole("dialog", { name: "New investigation" });
+const dialog = (page: Page) => page.locator("#new-investigation");
 const setup = (page: Page) =>
   page.waitForResponse(
     (response) =>
@@ -123,14 +130,28 @@ const setup = (page: Page) =>
   );
 
 try {
+  const operator = await account("operator");
+  await checkInvestigationReceipt(f, operator.user, operator.workspace);
+  for (const width of [390, 1440]) {
+    for (const role of [undefined, "operator"] as const) {
+      const { user, workspace } = await account(role);
+      await recoverInvestigation(f, app, user, workspace, width);
+    }
+  }
   await Promise.all(
     (
       [
         ["personal", undefined, 1440, "dark"],
-        ["personal", undefined, 390, "dark"],
-        ["personal", undefined, 390, "light"],
-        ["company", "operator", 1440, "dark"],
-        ["company", "operator", 390, "dark"],
+        ["company", "operator", 390, "light"],
+        // Every kind of account, width and color scheme is above.
+        ...(testMatrix() === "full"
+          ? ([
+              ["personal", undefined, 390, "light"],
+              ["personal", undefined, 390, "dark"],
+              ["company", "operator", 390, "dark"],
+              ["company", "operator", 1440, "dark"],
+            ] as const)
+          : []),
       ] as const
     ).map(async ([who, role, width, scheme]) => {
       const { user, workspace } = await account(role);
@@ -185,6 +206,14 @@ try {
       await restart.waitFor({ state: "hidden" });
       await oneEdge(page);
       if (!role) {
+        // Agents without an agent offers GitHub only in the notice too.
+        await page.goto(
+          new URL("/?github=restart&restartFrom=agents#agents", page.url())
+            .href,
+        );
+        await retry.waitFor();
+        await page.locator("#first-repository").waitFor();
+        assert.equal(await connect.count(), 0);
         await page.goto(callback.href);
         const path = "**/api/integrations/github/start*";
         await page.route(path, (r) => r.fulfill({ status: 204 }), { times: 1 });
@@ -245,7 +274,7 @@ try {
       await form.getByRole("button", { name: "Continue" }).click();
       await form
         .getByText(
-          "Lux can't read northwind/secret. Check its name and that it is public.",
+          "Lux can't read northwind/secret. Check its name. If it is private, it must be added from your connected GitHub account.",
         )
         .waitFor();
       assert.equal(await typed.inputValue(), "github.com/northwind/secret");
@@ -318,6 +347,44 @@ try {
       }
       await shot("saved");
 
+      // Both GitHub actions return to Create agent. Keep the Agents
+      // restart hint separate from the repository picker below.
+      if (!role) {
+        await page.goto(new URL("/#agents", page.url()).href);
+        for (const [state, name] of [
+          ["offered", "Connect GitHub"],
+          ["connected", "Change access"],
+        ] as const) {
+          await withGithub(page, state);
+          await page.locator("#new-agent").click();
+          const [request] = await Promise.all([
+            page.waitForRequest("**/api/integrations/github/start*"),
+            form.getByRole("button", { name }).click(),
+          ]);
+          const query = new URL(request.url()).searchParams;
+          assert.equal(query.get("returnTo"), "create-agent");
+          assert.equal(query.get("restartFrom"), "agents");
+          await page
+            .getByRole("main")
+            .getByRole("link", { name: "Agents", exact: true })
+            .click();
+          await form.waitFor({ state: "detached" });
+        }
+        await page.goto(
+          new URL("/?github=restart&restartFrom=agents#agents", page.url())
+            .href,
+        );
+        await retry.waitFor();
+        assert.equal(new URL(page.url()).search, "");
+        const [again] = await Promise.all([
+          page.waitForRequest("**/api/integrations/github/start*"),
+          retry.click(),
+        ]);
+        const params = new URL(again.url()).searchParams;
+        assert.equal(params.get("returnTo"), "repositories");
+        assert.equal(params.get("restartFrom"), "agents");
+      }
+
       // A link to a branch chooses it. A known repository keeps one project.
       await page.evaluate(() => {
         location.hash = "#agents";
@@ -334,6 +401,7 @@ try {
       await branch.waitFor();
       assert.equal(await branch.inputValue(), "next");
       const again = setup(page);
+      await form.getByLabel("Run on", { exact: true }).selectOption("now");
       await form.getByRole("button", { name: "Start investigation" }).click();
       const second = await (await again).json();
       assert.equal(second.project.id, saved.project.id);
@@ -400,6 +468,7 @@ try {
       assert.equal(await branch.count(), 0);
       await shot("form-app");
       const tested = setup(page);
+      await form.getByLabel("Run on", { exact: true }).selectOption("now");
       await form.getByRole("button", { name: "Start investigation" }).click();
       const live = await (await tested).json();
       assert.equal(live.project.origin, "https://staging.example.com");
@@ -427,7 +496,7 @@ try {
 
   // The ways in which setting up goes wrong.
   await Promise.all(
-    ([1440, 390] as const).map(async (width) => {
+    (testMatrix() === "full" ? [1440, 390] : [390]).map(async (width) => {
       const { user, workspace } = await account();
       const { context, page } = await app.page(user, workspace, width, "dark");
       page.setDefaultTimeout(15_000);
@@ -583,10 +652,12 @@ try {
       });
       const start = form.getByRole("button", { name: "Start investigation" });
       await start.click();
-      await form.getByText("Lux did not answer. Try again.").waitFor();
+      const retrySave = form.getByRole("button", { name: "Try again" });
+      await retrySave.waitFor();
       assert.equal((await agents()).length, 1);
       await shot("lost-answer");
-      await start.click();
+      await retrySave.click();
+      await page.getByRole("button", { name: "Open investigation" }).click();
       await form.waitFor({ state: "detached" });
       const [only, ...others] = await agents();
       assert.equal(others.length, 0);
@@ -598,15 +669,27 @@ try {
       await page.goto(`${origin}/#agents`);
       await page.reload();
       await open("northwind/invoices");
+      await form.getByLabel("Run on", { exact: true }).selectOption("now");
       await start.click();
-      await form.getByText("Lux did not answer. Try again.").waitFor();
+      await retrySave.waitFor();
+      await page.locator(".agent-create header a").click();
+      await form.waitFor({ state: "detached" });
+      await open("northwind/invoices");
+      await form
+        .getByRole("button", { name: "Limits and permissions" })
+        .click();
       await form.getByLabel("Cost limit (USD)").fill("9");
       await start.click();
-      await form
-        .getByText(/^Lux already saved this investigation when you tried/)
-        .waitFor();
+      const recovered = form.filter({
+        has: page.getByRole("heading", { name: "Investigation saved" }),
+      });
+      await recovered.getByText("9.00", { exact: true }).waitFor();
       assert.equal((await agents()).length, 2);
-      await form.getByRole("button", { name: "Cancel" }).click();
+      await page
+        .getByRole("link", { name: "Agents", exact: true })
+        .first()
+        .click();
+      await form.waitFor({ state: "detached" });
 
       // An app is not a page on GitHub.
       const invoices = (await agents()).find(
@@ -748,5 +831,6 @@ try {
 } finally {
   github.restore();
   await app.close();
+  await storage.close();
   await f.close();
 }

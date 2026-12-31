@@ -17,9 +17,17 @@ The AI company can report some usage late, so a run may cost a little more than 
 
 If you pay with [your own Anthropic key](/payment#your-own-ai-key), a run pauses at its cost limit. You can raise the limit and continue where it stopped.
 
+### Too low to find bugs
+
+Give a run at least 60 minutes and $2.50. Models that cost more need more: the model list shows a suggested cost limit for each.
+
+Small models, such as Claude Haiku 5.5, are for one specific check. They start hidden. Choose **Show smaller models** to see them.
+
+With less than this, the agent's settings show a warning, and Lux asks before it starts a new agent. You can start it anyway. The [API](/api/runs) and MCP return the same advice as `settingsAdvice`, with the settings to use instead.
+
 ## The month
 
-Open **Workspace settings**, then **General**. Under **Usage limits**:
+Open **Workspace settings**, then **General**:
 
 - **Monthly spending limit ($)** covers every run in the workspace. A run holds its full cost limit when it starts, and counts for its real cost when it ends. When the rest of the month is less than a run's limit, that run doesn't start.
 - **Concurrent runs** is how many may work at once. Others wait.

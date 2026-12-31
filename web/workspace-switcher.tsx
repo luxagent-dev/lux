@@ -1,3 +1,4 @@
+import Kbd from "./uiarc/kbd/kbd";
 import { ReadError, useRead } from "./read-error.tsx";
 import { useCallback, useState } from "react";
 import { useSidebar } from "@cloudflare/kumo/components/sidebar";
@@ -15,6 +16,7 @@ export type WorkspaceList = {
   workspaces: WorkspaceSummary[];
   current: string;
   actor: string;
+  profile?: import("../src/workspace-inputs.ts").PersonalProfile;
 };
 
 // The last known name, so the switcher keeps its label across reloads.
@@ -42,6 +44,12 @@ export function useWorkspaceList(
   return {
     list: enabled && list?.scope === scope ? list?.value : undefined,
     error,
+    updateProfile: (profile: WorkspaceList["profile"]) =>
+      setList((previous) =>
+        previous?.scope === scope && previous
+          ? { scope, value: { ...previous.value, profile } }
+          : previous,
+      ),
   };
 }
 
@@ -82,7 +90,11 @@ export function WorkspaceMenu({
   error?: ReturnType<typeof useRead>;
   accountEmail?: string;
   /** The settings page this person's role opens first. */
-  settings?: { label: string; open: () => void };
+  settings?: {
+    label: string;
+    early: { onPointerEnter: () => void; onFocus: () => void };
+    open: () => void;
+  };
   /** Read when the menu opens, so it is always the saved choice. */
   theme: () => ColorScheme | "system";
   setTheme: (theme: ColorScheme | "system") => void;
@@ -136,7 +148,7 @@ export function WorkspaceMenu({
           {isMobile ? null : (
             <Menu.Item onClick={toggleSidebar} aria-keyshortcuts="[">
               {expanded ? "Collapse sidebar" : "Expand sidebar"}
-              <kbd className="arc-item-value">[</kbd>
+              <Kbd listen size="sm" keys="[" />
             </Menu.Item>
           )}
           {changePassword ? (
@@ -145,6 +157,7 @@ export function WorkspaceMenu({
         </Menu.Sub>
         {settings ? (
           <Menu.Item
+            {...settings.early}
             onClick={() => {
               if (isMobile) setOpenMobile(false);
               settings.open();

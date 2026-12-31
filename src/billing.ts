@@ -224,12 +224,21 @@ export async function billingStatus(store: PostgresStore, historyOnly = false) {
     };
   }
   if (!hostedCreditsEnabled()) return { enabled: false };
-  const pendingPayment = (
-    await store.query(
+  const [unpaid, customer] = await Promise.all([
+    store.query(
       "SELECT id,stripe_checkout_session_id FROM lux_prepaid_purchases WHERE owner=$1 AND state='pending' ORDER BY created_at DESC LIMIT 1",
       [store.owner],
-    )
-  ).rows[0];
+    ),
+    store.query(
+      "SELECT stripe_customer_id FROM lux_prepaid_accounts WHERE owner=$1",
+      [store.owner],
+    ),
+  ]);
+  const pendingPayment = unpaid.rows[0];
+  // The saved card doesn't depend on the payment, so ask for both now.
+  const card = hasBillingCard(customer.rows[0]?.stripe_customer_id);
+  // Its failure is thrown where the answer is used.
+  card.catch(() => {});
   if (pendingPayment?.stripe_checkout_session_id) {
     const session = await stripe(
       `checkout/sessions/${pendingPayment.stripe_checkout_session_id}`,
@@ -247,18 +256,18 @@ export async function billingStatus(store: PostgresStore, historyOnly = false) {
       );
     }
   }
-  const account = (
-    await store.query(
-      "SELECT available_usd_micros,stripe_customer_id,payment_blocked FROM lux_prepaid_accounts WHERE owner=$1",
+  const [accounts, purchases, cardPresent] = await Promise.all([
+    store.query(
+      "SELECT available_usd_micros,payment_blocked FROM lux_prepaid_accounts WHERE owner=$1",
       [store.owner],
-    )
-  ).rows[0];
-  const pending = (
-    await store.query(
+    ),
+    store.query(
       "SELECT id,amount_cents,credited_cents,state,created_at FROM lux_prepaid_purchases WHERE owner=$1 ORDER BY created_at DESC LIMIT 10",
       [store.owner],
-    )
-  ).rows;
+    ),
+    card,
+  ]);
+  const account = accounts.rows[0];
   return {
     enabled: true,
     currency: "usd",
@@ -267,9 +276,9 @@ export async function billingStatus(store: PostgresStore, historyOnly = false) {
     maximumCents: 50000,
     creditEnd,
     availableUsdMicros: Number(account?.available_usd_micros || 0),
-    cardPresent: await hasBillingCard(account?.stripe_customer_id),
+    cardPresent,
     setupUrl: `${process.env.APP_ORIGIN}/?billing=setup`,
-    purchases: pending,
+    purchases: purchases.rows,
     feesDeducted: true,
     paymentBlocked: !!account?.payment_blocked,
   };

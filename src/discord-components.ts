@@ -59,13 +59,7 @@ import type {
   CommandResult,
   RunReport,
 } from "./discord-commands.ts";
-import {
-  DEFAULT_MODEL,
-  MODEL_IDS,
-  MODELS,
-  PROVIDERS,
-  modelProvider,
-} from "./models.ts";
+import { MODEL_IDS, MODELS, PROVIDERS, modelProvider } from "./models.ts";
 import type { ProviderId } from "./models.ts";
 import {
   discordModelSelectionSchema,
@@ -429,12 +423,7 @@ export function renderDiscord(
     );
     card.addSeparatorComponents(new SeparatorBuilder());
     card.addActionRowComponents(
-      row(
-        button(
-          `Use ${MODELS[DEFAULT_MODEL].name} (Lux default)`,
-          "default-model-reset",
-        ),
-      ),
+      row(button("Use the Lux default", "default-model-reset")),
     );
   } else if (view.kind === "keys") {
     card.addTextDisplayComponents(
@@ -994,7 +983,7 @@ export function renderDiscord(
     } else if (run.snapshot.agent.mode === "vanilla") {
       card.addTextDisplayComponents(
         text(
-          run.vanillaResult
+          run.vanillaResult && !run.investigation?.private
             ? clean(run.vanillaResult, 3000)
             : reason
               ? `Stop reason: ${clean(reason, 180)}`

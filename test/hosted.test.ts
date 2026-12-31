@@ -810,7 +810,7 @@ test(
         ).json();
         assert.deepEqual(report.attachments, []);
         assert.equal(report.finding.id, finding.id);
-        assert.equal(await deleteExpiredEvidence(5), 2);
+        assert.equal((await deleteExpiredEvidence(5)).deleted, 2);
         assert.equal(
           [...objects.keys()].filter((key) => key.includes(`/${source.id}/`))
             .length,
@@ -843,7 +843,7 @@ test(
           "INSERT INTO lux_commands(id,owner,run_id,command,message,state) VALUES($1,$2,$3,'message','late message','done')",
           [randomUUID(), owner, source.id],
         );
-        assert.equal(await deleteExpiredEvidence(5), 0);
+        assert.equal((await deleteExpiredEvidence(5)).deleted, 0);
         assert.equal(await commands(), 0, "A late message is purged too");
         assert.equal(
           (

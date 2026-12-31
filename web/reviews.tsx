@@ -1,6 +1,27 @@
-import { ReadError, readFailure, useRead } from "./read-error.tsx";
+import { useUnsavedChanges } from "./use-unsaved-changes.ts";
+import { FixReview, UnsentComments, useReviewDrafts } from "./fix-review.tsx";
+import { ExpiredReview } from "./expired-review.tsx";
+import { PullStatus, reviewStatus } from "./pull-status.tsx";
+import { ConfirmPopover } from "./confirmation.tsx";
+import { allFixes, FixQueue, FixToolbar, matchesFix } from "./fix-queue.tsx";
+import {
+  Button as DecisionButton,
+  LinkButton as ExternalLink,
+} from "./arc/button.tsx";
+import { Readout } from "./uiarc/animated-counter/animated-counter";
+import { PullReference } from "./pull-reference.tsx";
+import { Avatar } from "./personal-menu.tsx";
+import { Progress } from "./uiarc/progress/progress";
+import ArcButton from "./uiarc/button/button";
+import {
+  ReadError,
+  readFailure,
+  transientRead,
+  useRead,
+} from "./read-error.tsx";
 import {
   useEffect,
+  useLayoutEffect,
   useCallback,
   useRef,
   useState,
@@ -33,6 +54,12 @@ import { reviewPath, type ReviewLocation } from "../src/review-route.ts";
 import { oldestReviewFirst } from "../src/review-order.ts";
 import type { Review, ReviewFeed } from "../src/reviews.ts";
 import {
+  OpenIcon,
+  ServiceLogo,
+  MergedPullIcon,
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  MoreIcon,
   DownIcon as ChevronDown,
   PreviousIcon as Previous,
   NextIcon as Next,
@@ -70,12 +97,16 @@ type Connection = {
 };
 type Repository = { id: number; full_name: string };
 export function Reviews({
+  reviewer,
+  restartNotice,
   canDecide,
   request,
   location,
 }: {
+  restartNotice?: ReactNode;
   request: RequestFn;
   location: ReviewLocation;
+  reviewer?: { name: string; photo?: string | null };
   canDecide: boolean;
 }) {
   const [connection, setConnection] = useState<Connection>();
@@ -159,185 +190,194 @@ export function Reviews({
       setBusy(false);
     }
   }
-  const shortName = repository.split("/").pop() || "Choose repository";
-  const repositoryLabel =
-    (repositories?.filter(
-      (item) => item.full_name.split("/").pop() === shortName,
-    ).length ?? 0) > 1
-      ? repository
-      : shortName;
+  const [filters, setFilters] = useState(allFixes);
+  const [count, setCount] = useState<string>();
+  useEffect(() => {
+    setFilters(allFixes);
+    setCount(undefined);
+  }, [repository]);
   const filtered = (repositories ?? []).filter((item) =>
     item.full_name.toLowerCase().includes(query.trim().toLowerCase()),
   );
   const accounts = [
     ...new Set(filtered.map((item) => item.full_name.split("/")[0]!)),
   ];
-  return (
-    <section className="review-workspace" aria-label="Pull request reviews">
-      <header className="review-source">
-        <ReviewHeading current="fixes" />
-        {!connection && !connectionError && (
-          <p role="status">Loading GitHub connections…</p>
-        )}
-        {connection?.installations.length ? (
-          <Popover
-            modal
-            open={sourceOpen}
-            onOpenChange={(open) => {
-              setSourceOpen(open);
-              if (!open) setQuery("");
-            }}
-          >
-            <Popover.Trigger
-              render={
-                <Button
-                  variant="secondary"
-                  className="review-source-trigger"
-                  aria-label={`Choose repository: ${repository || (busy ? "Loading repositories…" : "Choose repository")}`}
-                  title={repository || undefined}
-                />
-              }
-            >
-              <span className="review-source-label">
-                {repository
-                  ? repositoryLabel
-                  : busy
-                    ? "Loading repositories…"
-                    : "Choose repository"}
-              </span>
-              <ChevronDown aria-hidden="true" />
-            </Popover.Trigger>
-            <Popover.Content align="end" className="review-source-menu">
-              <div
-                className="review-source-menu-content"
-                ref={setSourceMenu}
-                onKeyDown={containTabFocus}
+  const picker = connection?.installations.length ? (
+    <Popover
+      modal
+      open={sourceOpen}
+      onOpenChange={(open) => {
+        setSourceOpen(open);
+        if (!open) setQuery("");
+      }}
+    >
+      <Popover.Trigger
+        render={
+          <Button
+            variant="secondary"
+            className="review-source-trigger"
+            aria-label={`Choose repository: ${repository || (busy ? "Loading repositories…" : "Choose repository")}`}
+            title={repository || undefined}
+          />
+        }
+      >
+        <ServiceLogo service="github" />
+        <span className="review-source-label">
+          {repository
+            ? repository
+            : busy
+              ? "Loading repositories…"
+              : "Choose repository"}
+        </span>
+        <ChevronDown aria-hidden="true" />
+      </Popover.Trigger>
+      <Popover.Content align="end" className="review-source-menu">
+        <div
+          className="review-source-menu-content"
+          ref={setSourceMenu}
+          onKeyDown={containTabFocus}
+        >
+          <Popover.Title hidden>Choose repository</Popover.Title>
+          <div className="review-source-search">
+            <Input
+              aria-label="Search repositories"
+              placeholder="Search repositories…"
+              type="search"
+              value={query}
+              onValueChange={setQuery}
+            />
+            <ControlTooltip label="Close repository menu">
+              <Popover.Close
+                render={<CloseButton aria-label="Close repository menu" />}
+              />
+            </ControlTooltip>
+          </div>
+          {connection.installations.length > 1 && (
+            <label>
+              GitHub account
+              <NativeSelect
+                aria-label="GitHub account"
+                value={installation}
+                disabled={busy}
+                onChange={(e) => {
+                  setInstallation(Number(e.target.value));
+                  navigate(reviewPath());
+                  setQuery("");
+                }}
               >
-                <Popover.Title hidden>Choose repository</Popover.Title>
-                <div className="review-source-search">
-                  <Input
-                    aria-label="Search repositories"
-                    placeholder="Search repositories…"
-                    type="search"
-                    value={query}
-                    onValueChange={setQuery}
-                  />
-                  <ControlTooltip label="Close repository menu">
-                    <Popover.Close
-                      render={
-                        <CloseButton aria-label="Close repository menu" />
-                      }
-                    />
-                  </ControlTooltip>
-                </div>
-                {connection.installations.length > 1 && (
-                  <label>
-                    GitHub account
-                    <NativeSelect
-                      aria-label="GitHub account"
-                      value={installation}
-                      disabled={busy}
-                      onChange={(e) => {
-                        setInstallation(Number(e.target.value));
-                        navigate(reviewPath());
+                {connection.installations.map((item) => (
+                  <option
+                    key={item.installation_id}
+                    value={item.installation_id}
+                  >
+                    {item.account_login}
+                  </option>
+                ))}
+              </NativeSelect>
+            </label>
+          )}
+          <div className="review-source-results">
+            {accounts.map((account) => (
+              <section key={account} aria-label={account}>
+                <h3>{account}</h3>
+                {filtered
+                  .filter((item) => item.full_name.startsWith(account + "/"))
+                  .map((item) => (
+                    <Button
+                      key={item.id}
+                      variant="ghost"
+                      aria-label={item.full_name}
+                      aria-pressed={item.full_name === repository}
+                      onClick={() => {
+                        navigate(reviewPath(item.full_name));
+                        setSourceOpen(false);
                         setQuery("");
                       }}
                     >
-                      {connection.installations.map((item) => (
-                        <option
-                          key={item.installation_id}
-                          value={item.installation_id}
-                        >
-                          {item.account_login}
-                        </option>
-                      ))}
-                    </NativeSelect>
-                  </label>
-                )}
-                <div className="review-source-results">
-                  {accounts.map((account) => (
-                    <section key={account} aria-label={account}>
-                      <h3>{account}</h3>
-                      {filtered
-                        .filter((item) =>
-                          item.full_name.startsWith(account + "/"),
-                        )
-                        .map((item) => (
-                          <Button
-                            key={item.id}
-                            variant="ghost"
-                            aria-label={item.full_name}
-                            aria-pressed={item.full_name === repository}
-                            onClick={() => {
-                              navigate(reviewPath(item.full_name));
-                              setSourceOpen(false);
-                              setQuery("");
-                            }}
-                          >
-                            <span>{item.full_name.split("/").pop()}</span>
-                            {item.full_name === repository && (
-                              <Check aria-hidden="true" />
-                            )}
-                          </Button>
-                        ))}
-                    </section>
-                  ))}
-                  {!filtered.length && (busy || repositories) && (
-                    <p role="status">
-                      {busy
-                        ? "Loading repositories…"
-                        : repositories?.length
-                          ? "No repositories match your search."
-                          : "No repositories selected."}
-                    </p>
-                  )}
-                  {more && error?.status !== 403 && (
-                    <Button
-                      variant="secondary"
-                      disabled={busy}
-                      onClick={() => void nextRepositories()}
-                    >
-                      More repositories
-                    </Button>
-                  )}
-                </div>
-                <div className="review-source-actions">
-                  <ControlTooltip label="Manage GitHub access">
-                    <LinkButton
-                      variant="ghost"
-                      shape="square"
-                      href={workspaceApi(
-                        "/api/integrations/github/start?returnTo=reviews",
+                      <span>{item.full_name.split("/").pop()}</span>
+                      {item.full_name === repository && (
+                        <Check aria-hidden="true" />
                       )}
-                      aria-label="Manage GitHub access"
-                    >
-                      <Gear aria-hidden="true" />
-                    </LinkButton>
-                  </ControlTooltip>
-                </div>
-              </div>
-            </Popover.Content>
-          </Popover>
-        ) : connection ? (
-          <div className="review-empty">
-            <h2>Connect a repository</h2>
-            <p>Choose the repositories Lux can access on GitHub.</p>
-            {connection.configured ? (
-              <a
+                    </Button>
+                  ))}
+              </section>
+            ))}
+            {!filtered.length && (busy || repositories) && (
+              <p role="status">
+                {busy
+                  ? "Loading repositories…"
+                  : repositories?.length
+                    ? "No repositories match your search."
+                    : "No repositories selected."}
+              </p>
+            )}
+            {more && error?.status !== 403 && (
+              <Button
+                variant="secondary"
+                disabled={busy}
+                onClick={() => void nextRepositories()}
+              >
+                More repositories
+              </Button>
+            )}
+          </div>
+          <div className="review-source-actions">
+            <ControlTooltip label="Manage GitHub access">
+              <LinkButton
+                variant="ghost"
+                shape="square"
                 href={workspaceApi(
                   "/api/integrations/github/start?returnTo=reviews",
                 )}
+                aria-label="Manage GitHub access"
               >
-                Connect GitHub
-              </a>
-            ) : (
-              <p>
-                GitHub repository access is not configured for this Lux server.
-              </p>
-            )}
+                <Gear aria-hidden="true" />
+              </LinkButton>
+            </ControlTooltip>
           </div>
-        ) : null}
+        </div>
+      </Popover.Content>
+    </Popover>
+  ) : null;
+  return (
+    <section className="review-workspace" aria-label="Pull request reviews">
+      <header className="review-source">
+        <ReviewHeading
+          current="fixes"
+          fixes={count}
+          request={location.number ? undefined : request}
+        />
+        {!connection && !connectionError && (
+          <p role="status">Loading GitHub connections…</p>
+        )}
+        {location.number
+          ? picker
+          : picker && (
+              <FixToolbar filters={filters} change={setFilters}>
+                {picker}
+              </FixToolbar>
+            )}
       </header>
+      {restartNotice}
+      {connection && !connection.installations.length ? (
+        <div className="review-empty">
+          <h2>Connect a repository</h2>
+          <p>Choose the repositories Lux can access on GitHub.</p>
+          {connection.configured ? (
+            <a
+              href={workspaceApi(
+                "/api/integrations/github/start?returnTo=reviews",
+              )}
+            >
+              Connect GitHub
+            </a>
+          ) : (
+            <p>
+              GitHub repository access is not configured for this Lux server.
+            </p>
+          )}
+        </div>
+      ) : null}
       {connectionError && <ReadError {...connectionError} />}
       {repositoryError && <ReadError {...repositoryError} />}
       {error ? (
@@ -353,7 +393,10 @@ export function Reviews({
       ) : null}
       {repository && installation > 0 && (
         <ReviewSession
+          filters={filters}
+          onCount={setCount}
           canDecide={canDecide}
+          reviewer={reviewer}
           key={`${installation}:${repository}`}
           installationId={installation}
           repository={repository}
@@ -365,18 +408,36 @@ export function Reviews({
   );
 }
 function ReviewSession({
+  filters,
+  onCount,
+  reviewer,
   canDecide,
   installationId,
   repository,
   number,
   request,
 }: {
+  filters: typeof allFixes;
+  onCount: (count?: string) => void;
   installationId: number;
+  reviewer?: { name: string; photo?: string | null };
   repository: string;
   number?: string;
   canDecide: boolean;
   request: RequestFn;
 }) {
+  // This session is keyed by installation and repository. Moving within its
+  // queue keeps drafts, including line comments on earlier revisions.
+  const drafts = useReviewDrafts();
+  const inQueue = useCallback(
+    (url: URL) =>
+      url.origin === location.origin &&
+      !url.hash &&
+      (url.pathname === reviewPath(repository) ||
+        url.pathname.startsWith(reviewPath(repository) + "/pull/")),
+    [repository],
+  );
+  useUnsavedChanges(drafts.dirty, inQueue);
   const [feed, setFeed] = useState<ReviewFeed>(),
     [bugs, setBugs] = useState<Review[]>([]);
   const [loading, setLoading] = useState(true),
@@ -390,13 +451,20 @@ function ReviewSession({
   const [descriptionOpen, setDescriptionOpen] = useState(
     () => matchMedia("(min-width: 761px)").matches,
   );
+  const [examplesOpen, setExamplesOpen] = useState(false);
   const [comparisonPreferences, setComparisonPreferences] = useState(
     defaultComparisonPreferences,
   );
+  const [formalReview, setFormalReview] = useState(false);
   const [feedback, setFeedback] = useState(""),
     [busy, setBusy] = useState(false),
     [submitError, setSubmitError] = useState(""),
     [notice, setNotice] = useState("");
+  const [refusal, setRefusal] = useState("");
+  const warning = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (refusal && !busy) warning.current?.scrollIntoView({ block: "nearest" });
+  }, [refusal, busy]);
   const [history, setHistory] = useState<string[]>([]),
     [page, setPage] = useState(1),
     [mobile, setMobile] = useState(false);
@@ -414,39 +482,42 @@ function ReviewSession({
     lock = useRef(false),
     order = useRef<string[]>([]),
     revision = useRef(0),
-    receipt = useRef("");
-  const [nativeFullscreen, setNativeFullscreen] = useState(false);
-  const [expanded, setExpanded] = useState(false);
-  const fullscreen = nativeFullscreen || expanded;
-  const restoreFocus = useRef<HTMLElement | null>(null);
-  useInertBackground(expanded ? root.current : null);
+    receipt = useRef(""),
+    loaded = useRef("");
+  // A refresh can end after a window opened, so it reads the latest one.
+  const decision = useRef(dialog);
+  decision.current = dialog;
+  const selectedId = number;
+  const filtered = bugs.filter((item) => matchesFix(item, filters));
+  // Keep the current position when a decision removes the open PR from the filter.
+  const navigation = bugs.filter(
+    (item) => item.id === selectedId || matchesFix(item, filters),
+  );
+  const position = useRef<{ id: string; top: number } | null>(null);
+  const landing = useRef<HTMLElement>(null);
   useEffect(() => {
-    const update = () =>
-      setNativeFullscreen(document.fullscreenElement === root.current);
-    document.addEventListener("fullscreenchange", update);
-    return () => document.removeEventListener("fullscreenchange", update);
-  }, []);
-  useEffect(() => {
-    if (!expanded) return;
-    root.current?.focus();
-    return () => restoreFocus.current?.focus();
-  }, [expanded]);
-  async function toggleFullscreen() {
-    if (expanded) {
-      setExpanded(false);
-      return;
+    if (!number)
+      onCount(
+        feed && !error ? bugs.length + (feed.hasMore ? "+" : "") : undefined,
+      );
+  }, [bugs.length, feed, error, number, onCount]);
+  useLayoutEffect(() => {
+    setRefusal("");
+    if (number) {
+      window.scrollTo(0, 0);
+      setDialog("");
+      setExamplesOpen(false);
+      setDetailsOpen(false);
+    } else if (position.current) {
+      const { id, top } = position.current;
+      landing.current
+        ?.querySelector<HTMLElement>(`[data-review-id="${id}"]`)
+        ?.focus({ preventScroll: true });
+      window.scrollTo(0, top);
     }
-    restoreFocus.current = document.activeElement as HTMLElement;
-    try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else await root.current?.requestFullscreen();
-    } catch {
-      setExpanded(true);
-    }
-  }
-  const selectedId = number || bugs[0]?.id;
+  }, [number]);
   const bug = bugs.find((item) => item.id === selectedId),
-    index = bugs.findIndex((item) => item.id === selectedId);
+    index = navigation.findIndex((item) => item.id === selectedId);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target;
@@ -459,13 +530,11 @@ function ReviewSession({
         event.ctrlKey ||
         event.metaKey ||
         event.shiftKey ||
-        (document.fullscreenElement &&
-          document.fullscreenElement !== root.current) ||
         !(target instanceof HTMLElement) ||
         (target !== document.body && !root.current?.contains(target)) ||
         target.isContentEditable ||
         target.closest(
-          'input, textarea, select, video[controls], audio, [aria-haspopup]:not([aria-haspopup="false"]), [role="slider"], [role="tablist"], [role="combobox"]',
+          'input, textarea, select, .fix-tabs, .fix-files, video[controls], audio, [aria-haspopup]:not([aria-haspopup="false"]), [role="slider"], [role="tablist"], [role="combobox"]',
         )
       )
         return;
@@ -497,8 +566,16 @@ function ReviewSession({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, []);
   useEffect(() => {
+    if (!navigationFocus.current && selectedId && position.current)
+      root.current
+        ?.querySelector<HTMLElement>(".fix-title")
+        ?.focus({ preventScroll: true });
+  }, [selectedId]);
+  useEffect(() => {
     const label = navigationFocus.current;
-    if (!label) return;
+    // A published fix is read again when it opens, which removes the buttons
+    // until the answer arrives.
+    if (!label || (bug?.publication && loaded.current !== selectedId)) return;
     navigationFocus.current = null;
     const button = root.current?.querySelector<HTMLButtonElement>(
       `button[aria-label="${label}"]`,
@@ -506,9 +583,11 @@ function ReviewSession({
     const target =
       button && !button.disabled
         ? button
-        : root.current?.querySelector<HTMLElement>(".review-title h2");
-    target?.focus();
-  }, [selectedId]);
+        : root.current?.querySelector<HTMLElement>(
+            ".review-title h2, .fix-title",
+          );
+    target?.focus({ preventScroll: true });
+  }, [selectedId, loading]);
   useEffect(() => {
     const query = matchMedia("(max-width: 760px)");
     const update = () => setMobile(query.matches);
@@ -518,7 +597,19 @@ function ReviewSession({
   }, []);
   useEffect(() => {
     root.current?.querySelectorAll("video").forEach((v) => v.pause());
-    if (number && bugs.some((item) => item.id === number)) {
+    if (
+      !number &&
+      position.current &&
+      bugs.length &&
+      !feed?.stale &&
+      !feed?.closed &&
+      !error
+    ) {
+      setLoading(false);
+    } else if (
+      number &&
+      bugs.some((item) => item.id === number && !item.publication)
+    ) {
       setLoading(false);
       setError("");
     } else void load(1, number);
@@ -557,16 +648,13 @@ function ReviewSession({
         selected.getBoundingClientRect().left -
         queueRoot.getBoundingClientRect().left;
   }, [selectedId, queueRoot, mobile, bugs]);
-  async function load(
-    nextPage = 1,
-    requestedNumber = bug ? undefined : number,
-  ) {
+  async function load(nextPage = 1, requestedNumber = number, quiet = false) {
     const version = ++revision.current;
     // The color scheme lives in the query string. Changing it leaves the
     // selected review alone, even while a decision refreshes the queue.
     const currentReview = () => dashboardAddress() || window.location.pathname;
     const opened = currentReview();
-    setLoading(true);
+    if (!quiet) setLoading(true);
     setError("");
     try {
       const value = await request<ReviewFeed>("/api/reviews/search", "POST", {
@@ -576,6 +664,23 @@ function ReviewSession({
         ...(requestedNumber ? { number: Number(requestedNumber) } : {}),
       });
       if (version !== revision.current) return;
+      // A direct lookup checks the current commit. Keep already loaded pages
+      // for Back and for navigation past the first page.
+      if (
+        requestedNumber &&
+        page > 1 &&
+        !value.stale &&
+        !value.closed &&
+        !value.expired
+      ) {
+        const updated = new Map(value.bugs.map((item) => [item.id, item]));
+        setBugs((old) => old.map((item) => updated.get(item.id) ?? item));
+        setFeed((old) => ({
+          ...value,
+          hasMore: old?.hasMore ?? value.hasMore,
+        }));
+        return;
+      }
       setFeed(value);
       setPage(nextPage);
       const next =
@@ -585,6 +690,9 @@ function ReviewSession({
               ...bugs,
               ...value.bugs.filter((b) => !bugs.some((o) => o.id === b.id)),
             ];
+      // The API pages oldest first. Show the newest loaded fixes first,
+      // while retaining manual moves and the recording queue's order.
+      const publishedQueue = next.every((item) => item.publication);
       next.sort(
         (a, b) =>
           (order.current.indexOf(a.id) < 0
@@ -592,19 +700,82 @@ function ReviewSession({
             : order.current.indexOf(a.id)) -
             (order.current.indexOf(b.id) < 0
               ? 1e6
-              : order.current.indexOf(b.id)) || oldestReviewFirst(a, b),
+              : order.current.indexOf(b.id)) ||
+          (publishedQueue ? oldestReviewFirst(b, a) : oldestReviewFirst(a, b)),
       );
-      const preferred = requestedNumber || selectedId;
-      const selected = next.find((item) => item.id === preferred) || next[0];
       setBugs(next);
-      if (currentReview() === opened)
-        navigate(reviewPath(repository, selected?.id), true);
+      if (currentReview() === opened && requestedNumber === "")
+        navigate(reviewPath(repository, next[0]?.id), true);
+      else if (
+        currentReview() === opened &&
+        !number &&
+        !location.pathname.endsWith("/" + repository)
+      )
+        navigate(reviewPath(repository), true);
     } catch (e) {
-      if (version === revision.current) setError((e as Error).message);
+      if (version !== revision.current) return;
+      const { status, message } = readFailure(e);
+      const transient = transientRead(status);
+      if (quiet && transient && !lock.current) {
+        // Someone is writing or deciding. GitHub is read again on submit, and
+        // the next refresh follows once the window closes.
+        if (decision.current) return;
+        // Keep the comparison readable, but a failed refresh cannot confirm
+        // that this commit still passes checks or that we can write.
+        setBugs((old) =>
+          old.map((item) =>
+            item.id === requestedNumber && item.publication
+              ? {
+                  ...item,
+                  checked: false,
+                  checksPassed: undefined,
+                  checks: undefined,
+                  conflicts: undefined,
+                  mergeBlocker: undefined,
+                  mergeIssue: undefined,
+                  canWrite: false,
+                  mergeReady: false,
+                }
+              : item,
+          ),
+        );
+        return;
+      }
+      if (!transient) {
+        setFeed(undefined);
+        setBugs([]);
+        setDialog("");
+        setDetailsOpen(false);
+        setHistory([]);
+        setNotice("");
+      }
+      setError(message);
     } finally {
-      if (version === revision.current) setLoading(false);
+      if (version === revision.current) {
+        loaded.current = requestedNumber || "";
+        setLoading(false);
+      }
     }
   }
+  useEffect(() => {
+    const refresh = () => {
+      if (
+        document.visibilityState === "visible" &&
+        !dialog &&
+        !lock.current &&
+        !loading &&
+        !error &&
+        page === 1
+      )
+        void load(1, number, true);
+    };
+    window.addEventListener("focus", refresh);
+    const timer = window.setInterval(refresh, 60000);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      window.clearInterval(timer);
+    };
+  }, [number, dialog, loading, error, page, request, repository]);
   function select(id: string) {
     navigationFocus.current =
       root.current
@@ -617,24 +788,35 @@ function ReviewSession({
   function open(next: string) {
     root.current?.querySelectorAll("video").forEach((v) => v.pause());
     setFeedback("");
+    setRefusal("");
+    setFormalReview(false);
     setSubmitError("");
     receipt.current = crypto.randomUUID();
     setDialog(next);
   }
   function moveBack() {
     if (!bug) return;
-    if (bugs.length === 1) {
-      setNotice("This is the only PR in the queue.");
+    if (navigation.length <= 1) {
+      setNotice("No other fixes match this view.");
       return;
     }
     const next = bugs.filter((b) => b.id !== bug.id).concat(bug);
     order.current = next.map((b) => b.id);
     setBugs(next);
-    select(next[0]!.id);
+    select(next.find((item) => matchesFix(item, filters))!.id);
     setNotice("Moved to the back of the queue.");
   }
   async function submit() {
-    if (lock.current || !bug) return;
+    if (
+      lock.current ||
+      !bug ||
+      !writable ||
+      unavailable ||
+      (dialog === "approve" && !bug.canApprove) ||
+      (dialog === "merge" && !canMerge) ||
+      ((dialog === "ready" || dialog === "merge") && blocked)
+    )
+      return;
     if (dialog === "changes" && !feedback.trim()) {
       setSubmitError("Enter the change you need.");
       return;
@@ -644,25 +826,56 @@ function ReviewSession({
     setBusy(true);
     setSubmitError("");
     try {
-      const result = await request<{ message: string }>(
-        "/api/reviews/decision",
-        "POST",
-        {
-          installationId,
-          repository,
-          number: Number(bug.id),
-          sha: bug.sha,
-          action: dialog,
-          requestId: receipt.current,
-          ...(dialog === "changes" ? { feedback: feedback.trim() } : {}),
-        },
-      );
+      const result = await request<{
+        message: string;
+        verification?: "started" | "waiting_for_deploy" | "unavailable";
+      }>("/api/reviews/decision", "POST", {
+        installationId,
+        repository,
+        number: Number(bug.id),
+        sha: bug.sha,
+        targetBranch: feed?.targetBranch,
+        action:
+          dialog === "changes" && formalReview ? "request_changes" : dialog,
+        requestId: receipt.current,
+        ...(dialog === "changes" ? { feedback: feedback.trim() } : {}),
+      });
       setHistory((old) => [...old, result.message]);
-      setNotice(result.message);
+      setNotice(
+        result.verification === "unavailable"
+          ? result.message +
+              " Verification unavailable. Open the finding to start a check."
+          : result.verification === "started"
+            ? result.message + " Verifying fix."
+            : result.verification === "waiting_for_deploy"
+              ? result.message + " Waiting for deployment."
+              : result.message,
+      );
       setDialog("");
-      if (revision.current === submitted && root.current) await load();
+      if (revision.current === submitted && root.current) {
+        if ((dialog === "merge" || dialog === "deny") && !bug.publication) {
+          await load(1, "");
+        } else if (dialog === "merge" || dialog === "deny") {
+          setFeed(
+            (old) =>
+              old && {
+                ...old,
+                closed: {
+                  id: bug.id,
+                  merged: dialog === "merge",
+                  findingId: bug.publication?.findingId || "",
+                },
+              },
+          );
+          setBugs((old) => old.filter((item) => item.id !== bug.id));
+        } else await load(1, bug.id, true);
+      }
     } catch (e) {
-      setSubmitError((e as Error).message);
+      if (dialog === "ready" || dialog === "merge" || dialog === "approve") {
+        setDialog("");
+        setRefusal((e as Error).message);
+        await load(1, bug.id, true);
+      } else setSubmitError((e as Error).message);
     } finally {
       lock.current = false;
       setBusy(false);
@@ -715,6 +928,7 @@ function ReviewSession({
           variant="ghost"
           shape="square"
           aria-label={label}
+          data-ui-tooltip={`review-${shortcut}-tooltip`}
           aria-keyshortcuts={shortcut}
           disabled={disabled}
           onClick={onClick}
@@ -725,58 +939,136 @@ function ReviewSession({
       </ControlTooltip>
     );
   }
+  const published = !!bug?.publication;
+  const writable = canDecide && (!published || !!bug?.canWrite);
   const showDialog =
-    dialog && (canDecide || dialog === "history" || dialog === "details");
-  const unavailable = !bug || loading || !!error;
+    dialog &&
+    dialog !== "ready" &&
+    (writable || dialog === "history" || dialog === "details");
+  const unavailable = !bug || busy || loading || !!error;
+  const blocked =
+    !!bug?.publication &&
+    (!bug.checked || !bug.publication.current || !!bug.mergeBlocker);
+  const pullState = bug ? reviewStatus(bug, canDecide) : "pending";
+  const canMerge =
+    !!bug?.evidence && !bug.draft && (!published || pullState === "ready");
   const leading = null;
+  const mergeAction = writable && bug && (!published || !bug.draft) && (
+    <ControlTooltip label={`Merge to ${feed?.targetBranch || "branch"}`}>
+      <ArcButton
+        size="sm"
+        className="primary-action"
+        aria-label={`Merge to ${feed?.targetBranch || "branch"}`}
+        variant="primary"
+        disabled={unavailable || !canMerge}
+        onClick={() => open("merge")}
+      >
+        <MergedPullIcon />
+        {published ? "Merge" : `Merge to ${feed?.targetBranch || "branch"}`}
+      </ArcButton>
+    </ControlTooltip>
+  );
   const trailing = (
     <>
-      <div
-        className="review-navigation"
-        role="group"
-        aria-label="Review navigation"
-      >
-        {icon(
-          "Previous review",
-          <Previous />,
-          () => select(bugs[index - 1]!.id),
-          unavailable || index <= 0,
-          "",
-          "ArrowLeft",
-        )}
-        {icon(
-          "Next review",
-          <Next />,
-          () => select(bugs[index + 1]!.id),
-          unavailable || index >= bugs.length - 1,
-          "",
-          "ArrowRight",
-        )}
-      </div>
-      {canDecide && (
+      {(!published || navigation.length > 1 || feed?.hasMore) && (
+        <div
+          className="review-navigation"
+          role="group"
+          aria-label="Review navigation"
+        >
+          {icon(
+            "Previous review",
+            <Previous />,
+            () => select(navigation[index - 1]!.id),
+            unavailable || index <= 0,
+            "",
+            "ArrowLeft",
+          )}
+          {published && index >= 0 && (
+            <span>
+              {index + 1} of {navigation.length}
+              {feed?.hasMore ? "+" : ""}
+            </span>
+          )}
+          {icon(
+            "Next review",
+            <Next />,
+            () => select(navigation[index + 1]!.id),
+            unavailable || index < 0 || index >= navigation.length - 1,
+            "",
+            "ArrowRight",
+          )}
+        </div>
+      )}
+      {writable && bug && (
         <div className="primary-actions">
           <ControlTooltip label="Request changes">
-            <Button
+            <ArcButton
+              size="sm"
               variant="secondary"
               disabled={unavailable}
               onClick={() => open("changes")}
             >
               Request changes
-            </Button>
+            </ArcButton>
           </ControlTooltip>
-          <ControlTooltip label={`Merge to ${feed?.targetBranch || "branch"}`}>
-            <Button
-              className="primary-action"
-              disabled={unavailable || !bug?.evidence || bug.draft}
-              onClick={() => open("merge")}
+          {bug.canApprove && (
+            <ArcButton
+              size="sm"
+              disabled={unavailable}
+              onClick={() => open("approve")}
             >
-              Merge to {feed?.targetBranch || "branch"}
-            </Button>
-          </ControlTooltip>
+              <Check /> Approve
+            </ArcButton>
+          )}
+          {bug?.draft && bug.publication ? (
+            <ConfirmPopover
+              open={dialog === "ready"}
+              onOpenChange={(value) => (value ? open("ready") : setDialog(""))}
+              busy={busy}
+              disabled={unavailable || blocked}
+              title={`Mark PR #${bug.id} ready?`}
+              description="GitHub may notify reviewers when this draft opens for review."
+              action="Mark ready"
+              context={
+                <div className="decision-context">
+                  <PullStatus state="draft" />
+                  <span>
+                    {repository} · commit {bug.sha.slice(0, 10)}
+                  </span>
+                </div>
+              }
+              confirm={() => void submit()}
+            >
+              <ArcButton
+                size="sm"
+                className="primary-action"
+                disabled={unavailable || blocked}
+              >
+                Mark ready for review
+              </ArcButton>
+            </ConfirmPopover>
+          ) : (
+            !published && mergeAction
+          )}
         </div>
       )}
     </>
   );
+  const comparison = bug?.evidence ? (
+    <ComparisonViewer
+      key={`${bug.id}:${bug.sha}`}
+      review={bug}
+      preferences={comparisonPreferences}
+      onPreferencesChange={setComparisonPreferences}
+      descriptionOpen={published ? examplesOpen : descriptionOpen}
+      onDescriptionOpenChange={published ? setExamplesOpen : setDescriptionOpen}
+      onNotice={setNotice}
+      leadingActions={leading}
+      trailingActions={published ? null : trailing}
+      controlsContainer={published ? null : comparisonControls}
+    />
+  ) : null;
   const queue = (
     <div className="review-queue-list" ref={setQueueRoot}>
       {bugs.map((item, i) => {
@@ -804,7 +1096,7 @@ function ReviewSession({
               <span className="queue-copy">
                 <span>{item.title} </span>
                 <small>
-                  PR #{item.id} · {item.author}
+                  PR #{item.id} · {item.publication ? "Lux" : item.author}
                   {item.draft ? " · Draft" : ""}
                 </small>
               </span>
@@ -823,82 +1115,202 @@ function ReviewSession({
       )}
     </div>
   );
+  const back = (
+    <a
+      href={reviewPath(repository)}
+      aria-label="Review queue"
+      onClick={(event) => {
+        if (
+          event.button ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.shiftKey
+        )
+          return;
+        event.preventDefault();
+        navigate(reviewPath(repository));
+      }}
+    >
+      <ArrowLeftIcon />
+      Reviews
+    </a>
+  );
+  const closed = feed?.closed;
+  const stale = feed?.stale;
+  const expired = feed?.expired;
+  const inactive = closed || stale || expired;
+  if (!number || inactive?.id === number)
+    return (
+      <section
+        ref={landing}
+        className="review-landing"
+        aria-label="Review queue"
+        data-review-ready={!loading || undefined}
+      >
+        {expired && number ? (
+          <>
+            {back}
+            <div className="review-empty">
+              <ExpiredReview url={expired.url} />
+            </div>
+            <UnsentComments drafts={drafts} number={expired.id} />
+          </>
+        ) : inactive && number ? (
+          <>
+            {back}
+            <PullReference
+              id={inactive.id}
+              state={
+                closed
+                  ? closed.merged
+                    ? "Merged"
+                    : "Closed"
+                  : stale?.draft
+                    ? "Draft"
+                    : "Open"
+              }
+              url={`https://github.com/${repository}/pull/${inactive.id}`}
+            />
+            <p role="status">{stale?.message || notice}</p>
+            <UnsentComments drafts={drafts} number={inactive.id} />
+            {(closed || stale)?.findingId && (
+              <a href={`#finding/${(closed || stale)!.findingId}`}>
+                View finding
+              </a>
+            )}
+          </>
+        ) : (
+          <>
+            {error ? (
+              <>
+                <p role="alert">{error}</p>
+                <Button onClick={() => void load()}>Try again</Button>
+              </>
+            ) : null}
+            {filtered.length ? (
+              <FixQueue
+                newestFirst={
+                  !feed?.hasMore &&
+                  !order.current.length &&
+                  filtered.every((item) => item.publication)
+                }
+                fixes={filtered}
+                repository={repository}
+                select={(id) => {
+                  position.current = { id, top: window.scrollY };
+                  select(id);
+                }}
+              />
+            ) : !loading && !error ? (
+              <p>
+                {bugs.length
+                  ? "No fixes match your filters."
+                  : "Nothing waiting for review"}
+              </p>
+            ) : null}
+            {loading && !bugs.length && (
+              <p role="status">Loading the review queue…</p>
+            )}
+            {feed?.hasMore && (
+              <Button disabled={loading} onClick={() => void load(page + 1)}>
+                Load more PRs
+              </Button>
+            )}
+          </>
+        )}
+      </section>
+    );
   return (
     <div
-      className="review-session"
+      className={published ? "review-session fix-detail" : "review-session"}
       ref={root}
-      data-expanded={expanded}
-      role={expanded ? "dialog" : undefined}
-      aria-modal={expanded || undefined}
-      aria-label={expanded ? "Review" : undefined}
-      tabIndex={fullscreen ? -1 : undefined}
-      onKeyDown={(event) => {
-        if (!expanded) return;
-        containTabFocus(event);
-        if (
-          event.key === "Escape" &&
-          !event.defaultPrevented &&
-          !(mobile && queueOpen) &&
-          !dialog &&
-          !moreMenu
-        ) {
-          event.preventDefault();
-          setExpanded(false);
-        }
-      }}
       data-review-ready={!loading || undefined}
     >
       <header className="review-header">
-        <ControlTooltip label="Review queue">
-          <Button
-            ref={trigger}
-            variant="ghost"
-            shape="square"
-            aria-label="Toggle review queue"
-            aria-expanded={queueOpen}
-            onClick={() => setQueueOpen((v) => !v)}
-          >
-            <QueueIcon />
-          </Button>
-        </ControlTooltip>
-        <div className="review-heading">
-          <TruncatedText
-            className="review-title"
-            text={bug?.title || "Review queue"}
-          >
-            <h2 tabIndex={0} />
-          </TruncatedText>
-          {bug && (
-            <TruncatedText
-              className="review-reference"
-              text={`${repository} · PR #${bug.id}${bug.draft ? " · Draft" : ""}`}
+        {bug?.publication ? (
+          <>
+            <nav aria-label="Breadcrumb" className="fix-breadcrumb">
+              {back} <span aria-hidden="true">/</span>{" "}
+              <strong>{repository}</strong>
+            </nav>
+            <ExternalLink
+              className="fix-github"
+              href={bug.url}
+              aria-label="View on GitHub"
+              target="_blank"
+              rel="noreferrer"
             >
-              <a href={bug.url} target="_blank" rel="noreferrer" />
-            </TruncatedText>
+              <span>View on GitHub</span>
+              <OpenIcon />
+            </ExternalLink>
+          </>
+        ) : (
+          <>
+            <ControlTooltip label="Review queue">
+              <Button
+                ref={trigger}
+                variant="ghost"
+                shape="square"
+                data-ui-tooltip="review-queue-tooltip"
+                aria-label="Toggle review queue"
+                aria-expanded={queueOpen}
+                onClick={() => setQueueOpen((v) => !v)}
+              >
+                <QueueIcon />
+              </Button>
+            </ControlTooltip>
+            <div className="review-heading">
+              <TruncatedText
+                className="review-title"
+                text={bug?.title || "Review queue"}
+              >
+                <h2 tabIndex={0} />
+              </TruncatedText>
+              {bug && !bug.publication && (
+                <TruncatedText
+                  className="review-reference"
+                  text={`${repository} · PR #${bug.id}${bug.draft ? " · Draft" : ""}`}
+                >
+                  <a href={bug.url} target="_blank" rel="noreferrer" />
+                </TruncatedText>
+              )}
+            </div>
+          </>
+        )}
+        <nav className="review-header-controls" aria-label="Review tools">
+          {!published && (
+            <div
+              className="review-comparison-controls"
+              ref={setComparisonControls}
+            />
           )}
-        </div>
-        <nav className="review-header-controls" aria-label="Review navigation">
-          <div
-            className="review-comparison-controls"
-            ref={setComparisonControls}
-          />
           <DropdownMenu>
             <ControlTooltip label="More review actions">
               <DropdownMenu.Trigger
+                data-ui-tooltip="review-actions-tooltip"
                 render={
-                  <Button
-                    ref={moreTrigger}
-                    variant="ghost"
-                    aria-label="More review actions"
-                  />
+                  published ? (
+                    <Button
+                      shape="square"
+                      ref={moreTrigger}
+                      variant="ghost"
+                      aria-label="More review actions"
+                    />
+                  ) : (
+                    <Button
+                      ref={moreTrigger}
+                      variant="ghost"
+                      aria-label="More review actions"
+                    />
+                  )
                 }
               >
-                More
+                {published ? <MoreIcon /> : "More"}
               </DropdownMenu.Trigger>
             </ControlTooltip>
             <DropdownMenu.Content
               ref={setMoreMenu}
-              container={fullscreen ? root.current : undefined}
               align="end"
               className="review-more-menu"
             >
@@ -909,7 +1321,7 @@ function ReviewSession({
               >
                 Move to back
               </DropdownMenu.Item>
-              {canDecide && (
+              {writable && bug && (
                 <DropdownMenu.Item
                   icon={<ClosePullRequestIcon />}
                   disabled={unavailable}
@@ -966,9 +1378,51 @@ function ReviewSession({
             </DropdownMenu.Content>
           </DropdownMenu>
         </nav>
+        {published && mergeAction}
       </header>
+      {refusal && (
+        <p role="alert" ref={warning} className="review-notice">
+          {refusal}
+        </p>
+      )}
       <div className="review-body">
         <div className="review-main" role="region" aria-label="Current review">
+          {bug?.publication && (
+            <div className="fix-intro">
+              <h1 className="fix-title" tabIndex={-1}>
+                {bug.title} <span>#{bug.id}</span>
+              </h1>
+              <div className="fix-branches">
+                <PullStatus state={pullState} />
+                {bug.branch && (
+                  <>
+                    <span>
+                      {bug.author} wants to merge{" "}
+                      {bug.commits !== undefined &&
+                        bug.commits +
+                          (bug.commits === 1 ? " commit" : " commits")}{" "}
+                      from
+                    </span>
+                    <div>
+                      <code>{bug.branch}</code>
+                      <ArrowRightIcon aria-label="into" aria-hidden={false} />
+                      <code>{feed?.targetBranch}</code>
+                    </div>
+                  </>
+                )}
+              </div>
+              {pullState === "unavailable" ? (
+                <p role="status">
+                  {!bug.publication.current
+                    ? "The published commit changed. Refresh the review."
+                    : bug.mergeBlocker}
+                </p>
+              ) : (
+                bug.draft &&
+                bug.mergeBlocker && <p role="status">{bug.mergeBlocker}</p>
+              )}
+            </div>
+          )}
           {detailsOpen && (
             <section
               className="review-details-panel"
@@ -987,10 +1441,12 @@ function ReviewSession({
                 </ControlTooltip>
               </div>
               <div className="review-details">
-                <ReviewMarkdown>
-                  {bug?.evidence?.summary ||
-                    "Comparison evidence is missing for this commit."}
-                </ReviewMarkdown>
+                {!published && (
+                  <ReviewMarkdown>
+                    {bug?.evidence?.summary ||
+                      "Comparison evidence is missing for this commit."}
+                  </ReviewMarkdown>
+                )}
                 <ol>
                   {bug?.evidence?.steps.map((s, i) => (
                     <li key={i}>
@@ -1024,6 +1480,34 @@ function ReviewSession({
             <div className="review-empty">
               <h3>Nothing waiting for review</h3>
             </div>
+          ) : published ? (
+            <>
+              <FixReview
+                drafts={drafts}
+                key={[
+                  repository,
+                  installationId,
+                  bug.id,
+                  bug.sha,
+                  feed!.targetBranch,
+                ].join(":")}
+                review={bug}
+                repository={repository}
+                installationId={installationId}
+                request={request}
+                canWrite={writable && !busy}
+                target={feed!.targetBranch}
+                onInvalid={() => void load(1, bug.id, true)}
+              >
+                {comparison}
+              </FixReview>
+              <footer
+                className="review-actions fix-decisions"
+                aria-label="Review actions"
+              >
+                {trailing}
+              </footer>
+            </>
           ) : !bug.evidence ? (
             <div className="review-empty">
               <h3>Comparison evidence is missing</h3>
@@ -1033,35 +1517,23 @@ function ReviewSession({
               </a>
             </div>
           ) : (
-            <ComparisonViewer
-              key={`${bug.id}:${bug.sha}`}
-              review={bug}
-              preferences={comparisonPreferences}
-              onPreferencesChange={setComparisonPreferences}
-              descriptionOpen={descriptionOpen}
-              onDescriptionOpenChange={setDescriptionOpen}
-              onNotice={setNotice}
-              leadingActions={leading}
-              trailingActions={trailing}
-              controlsContainer={comparisonControls}
-              fullscreen={fullscreen}
-              onToggleFullscreen={toggleFullscreen}
-            />
+            comparison
           )}
-          {(!bug?.evidence || loading || !!error) && (
+          {!published && (!bug?.evidence || loading || !!error) && (
             <footer className="review-actions" aria-label="Review actions">
               {leading}
               {trailing}
             </footer>
           )}
         </div>
-        {!mobile && queueOpen && (
+        {!published && !mobile && queueOpen && (
           <aside className="review-queue" aria-label="Review queue">
             <div className="review-queue-heading">
               <div>
                 <h3>Review queue</h3>
                 <p>
-                  {Math.max(0, index + 1)} of {bugs.length}
+                  <Readout value={Math.max(0, index + 1)} /> of{" "}
+                  <Readout value={bugs.length} />
                 </p>
               </div>
               <ControlTooltip label="Close queue" portal>
@@ -1074,6 +1546,13 @@ function ReviewSession({
                 />
               </ControlTooltip>
             </div>
+            {bugs.length > 0 && (
+              <Progress
+                aria-label="Position in review queue"
+                value={Math.max(0, index + 1)}
+                max={bugs.length}
+              />
+            )}
             {queue}
           </aside>
         )}
@@ -1081,7 +1560,7 @@ function ReviewSession({
       <p role="status" className="review-notice">
         {notice}
       </p>
-      {mobile && queueOpen && (
+      {!published && mobile && queueOpen && (
         <Dialog.Root
           open
           onOpenChange={(value) => {
@@ -1090,13 +1569,19 @@ function ReviewSession({
         >
           <DialogFrame
             id="review-queue-dialog"
-            container={fullscreen ? root.current : undefined}
             title="Review queue"
             onClose={() => {
               setQueueOpen(false);
               trigger.current?.focus();
             }}
           >
+            {bugs.length > 0 && (
+              <Progress
+                aria-label="Position in review queue"
+                value={Math.max(0, index + 1)}
+                max={bugs.length}
+              />
+            )}
             {queue}
           </DialogFrame>
         </Dialog.Root>
@@ -1111,17 +1596,19 @@ function ReviewSession({
         >
           <DialogFrame
             id="review-action-dialog"
-            container={fullscreen ? root.current : undefined}
+            closeDisabled={busy}
             title={
-              dialog === "merge"
-                ? `Merge to ${feed?.targetBranch}?`
-                : dialog === "deny"
-                  ? "Close this PR?"
-                  : dialog === "changes"
-                    ? "Request changes"
-                    : dialog === "details"
-                      ? "Pull request details"
-                      : "Review history"
+              dialog === "approve"
+                ? "Approve this pull request?"
+                : dialog === "merge"
+                  ? `Merge PR #${bug?.id} into ${feed?.targetBranch}?`
+                  : dialog === "deny"
+                    ? "Close this PR?"
+                    : dialog === "changes"
+                      ? "Request changes"
+                      : dialog === "details"
+                        ? "Pull request details"
+                        : "Review history"
             }
             onClose={() => {
               if (!busy) setDialog("");
@@ -1144,22 +1631,60 @@ function ReviewSession({
                 }}
               >
                 <p>
-                  {dialog === "merge"
-                    ? `Merge PR #${bug?.id}, commit ${bug?.sha.slice(0, 10)}, into ${feed?.targetBranch}.`
-                    : dialog === "deny"
-                      ? `Close PR #${bug?.id}. Its branch and evidence will remain.`
-                      : `PR #${bug?.id}`}
+                  {dialog === "approve"
+                    ? `Approve PR #${bug?.id}, commit ${bug?.sha.slice(0, 10)}, on GitHub.`
+                    : dialog === "merge"
+                      ? "Lux may run one paid check after merge or deployment."
+                      : dialog === "deny"
+                        ? `Close PR #${bug?.id}. Its branch and evidence will remain.`
+                        : `PR #${bug?.id}, commit ${bug?.sha.slice(0, 10)}`}
                 </p>
+                {dialog === "merge" && bug && (
+                  <div className="decision-context">
+                    <PullStatus state={reviewStatus(bug, canDecide)} />
+                    <span>
+                      {repository} · commit {bug.sha.slice(0, 10)}
+                    </span>
+                  </div>
+                )}
                 {dialog === "changes" && (
-                  <Input
-                    label="What should change?"
-                    render={<textarea rows={4} />}
-                    required
-                    maxLength={2000}
-                    value={feedback}
-                    disabled={busy}
-                    onChange={(e) => setFeedback(e.target.value)}
-                  />
+                  <>
+                    <div className="personal-summary">
+                      <Avatar
+                        label={reviewer?.name || "You"}
+                        photo={reviewer?.photo}
+                      />
+                      {reviewer?.name || "You"}
+                    </div>
+                    {bug?.canApprove && (
+                      <NativeSelect
+                        aria-label="Send request to"
+                        disabled={busy}
+                        value={formalReview ? "github" : "lux"}
+                        onChange={(e) => {
+                          setFormalReview(e.target.value === "github");
+                          receipt.current = crypto.randomUUID();
+                        }}
+                      >
+                        <option value="lux">Ask Lux for a revision</option>
+                        <option value="github">
+                          Request changes on GitHub
+                        </option>
+                      </NativeSelect>
+                    )}
+                    {published && !formalReview && (
+                      <p className="hint">Lux may run a paid revision.</p>
+                    )}
+                    <Input
+                      label="What should change?"
+                      render={<textarea rows={4} />}
+                      required
+                      maxLength={2000}
+                      value={feedback}
+                      disabled={busy}
+                      onChange={(e) => setFeedback(e.target.value)}
+                    />
+                  </>
                 )}
                 {submitError && (
                   <p role="alert" className="form-error">
@@ -1167,23 +1692,32 @@ function ReviewSession({
                   </p>
                 )}
                 <div className="actions">
-                  <Button
+                  <DecisionButton
                     type="button"
                     variant="secondary"
                     disabled={busy}
                     onClick={() => setDialog("")}
                   >
                     Cancel
-                  </Button>
-                  <Button type="submit" disabled={busy}>
+                  </DecisionButton>
+                  <DecisionButton
+                    type="submit"
+                    variant={dialog === "deny" ? "danger" : "primary"}
+                    loading={busy}
+                    aria-live="polite"
+                  >
                     {busy
-                      ? "Sending…"
-                      : dialog === "merge"
-                        ? `Merge to ${feed?.targetBranch}`
-                        : dialog === "deny"
-                          ? "Close pull request"
-                          : "Send request"}
-                  </Button>
+                      ? dialog === "merge"
+                        ? "Merging…"
+                        : "Sending…"
+                      : dialog === "approve"
+                        ? "Approve"
+                        : dialog === "merge"
+                          ? `Merge to ${feed?.targetBranch}`
+                          : dialog === "deny"
+                            ? "Close pull request"
+                            : "Send request"}
+                  </DecisionButton>
                 </div>
               </form>
             )}

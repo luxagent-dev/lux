@@ -1,7 +1,9 @@
 import { contentPages } from "../app/content-pages.ts";
+import { findingFilters } from "./page-query.ts";
 import { stableRecordPath, type PageRecord } from "./record-path.ts";
 import { reviewLocation, reviewPath } from "./review-route.ts";
 
+export { findingFilters, listQuery } from "./page-query.ts";
 export type { PageKind, PageRecord } from "./record-path.ts";
 export type PageAddress = {
   workspace: string;
@@ -14,39 +16,10 @@ const number = /^[1-9]\d{0,9}$/;
 const code = /^[A-Z]{2,5}-[1-9]\d{0,9}$/i;
 const workspaceName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const settings =
-  /^settings\/(general|members|security|service-accounts|policies|data|audit|connectors)$/;
+  /^settings\/(general|automatic-fixes|code-checks|review-merge|verification|triggers|fix-preferences|notifications|profile|issue-tracking|issue-access|connections|agent-access|api-tokens|provider-keys|credentials|activity|usage|members|security|service-accounts|policies|data|audit|connectors)$/;
 // The callback stays in the initial URL until the dashboard consumes it.
 // A saved address must still match after that one-time result is gone.
-export function clearConnectionResult(query: URLSearchParams) {
-  takeConnectionRestart(query);
-  if (["cancelled", "failed"].includes(query.get("linear") ?? ""))
-    query.delete("linear");
-  if (query.get("github") === "connected") {
-    query.delete("github");
-    query.delete("agentId");
-  }
-  if (query.get("linear") === "connected") {
-    query.delete("linear");
-    query.delete("findingId");
-  }
-  if (
-    ["repositories", "cancelled", "failed"].includes(query.get("github") ?? "")
-  )
-    query.delete("github");
-}
-
-export function takeConnectionRestart(query: URLSearchParams) {
-  if (query.get("github") === "restart-repositories") {
-    query.delete("github");
-    return "repositories";
-  }
-  for (const provider of ["github", "linear"] as const) {
-    if (query.get(provider) === "restart") {
-      query.delete(provider);
-      return provider;
-    }
-  }
-}
+export { clearConnectionResult, takeConnectionRestart } from "./page-query.ts";
 
 const lists = /^(agents|findings|runs|checks|usage|search)$/;
 
@@ -118,32 +91,6 @@ export function titlePart(title?: string) {
   );
 }
 
-export function findingFilters(query: URLSearchParams, project = false) {
-  const params = new URLSearchParams(query);
-  params.delete("workspaceOwner");
-  if (project) params.delete("projectId");
-  if (params.get("sort") === "default") params.delete("sort");
-  if (params.get("createdPeriod") === "all") params.delete("createdPeriod");
-  if (!params.has("createdPeriod")) params.delete("timeZone");
-  if (
-    params.get("snooze") === "active" &&
-    params.get("feedStatus") === "needs_review"
-  ) {
-    params.delete("snooze");
-    params.delete("feedStatus");
-  }
-  return listQuery(params);
-}
-
-export function listQuery(params: URLSearchParams) {
-  const words = params.get("search");
-  params.delete("search");
-  return (
-    (params.size ? "?" + params : "") +
-    (words ? "#?" + new URLSearchParams({ search: words }) : "")
-  );
-}
-
 export function pagePath(
   slug: string,
   route: string,
@@ -208,6 +155,13 @@ export function sharedFindingPath(pathname: string, hash: string, id: string) {
 
 export function sharedLogPath(here: URL, legacy: string, record: string) {
   const page = pageAddress(here.pathname, here.search);
+  if (!here.hash && page?.route === "run" && page.record)
+    return pagePath(
+      page.workspace,
+      "logs",
+      new URLSearchParams({ record }),
+      page.record,
+    );
   if (here.hash || page?.route !== "logs") return "/" + legacy;
   const query = new URLSearchParams();
   const finding = page.query.get("finding");

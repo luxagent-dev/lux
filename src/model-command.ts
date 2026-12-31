@@ -51,7 +51,9 @@ export function modelCommandResult(
       .join("\n\n");
   }
   if (path === "/account/launch-defaults") {
-    const model = runModel((data as { model?: ModelId }).model);
+    const { model } = data as { model?: ModelId };
+    if (!model)
+      return "No default model chosen. New agents use a model that your keys or Lux credits can pay for.";
     return `Default model for new agents: ${MODELS[model]?.name || model} (${PROVIDERS[modelProvider(model)]}).`;
   }
   if (/^\/agents\/[^/]+$/.test(path)) {

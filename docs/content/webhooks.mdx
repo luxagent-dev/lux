@@ -3,11 +3,11 @@ title: Webhooks
 description: Send new bugs and run events to your own service or GitHub Actions.
 ---
 
-Open **Workspace settings** and select **Connections**. In a company workspace, only [an administrator](/members#roles) can change these.
+Open **Workspace settings** (**Settings** on a phone) and select **Connections**. In a company workspace, only [an administrator](/members#roles) can change these.
 
 ## Your own service
 
-Choose **Webhook**, then **User automation**, and enter an HTTPS address and a signing secret of at least 16 characters. Lux sends a `POST` request with JSON:
+Select **Set up** next to Webhook, then **User automation**, and enter an HTTPS address and a signing secret of at least 16 characters. Lux sends a `POST` request with JSON:
 
 ```json
 {
@@ -40,7 +40,7 @@ This leaves some fields out. `finding.url` opens the finding in Lux.
 | `schedule.completed` | A schedule reached its end |
 | `cost.threshold` | The month passed your cost alert |
 
-Runs and schedules are only sent for agents that have them turned on under **Send notifications for**.
+Runs and schedules are only sent for agents that have them turned on under **Alerts** in the agent's settings.
 
 ### Check that it came from Lux
 
@@ -64,7 +64,7 @@ If your service doesn't answer, Lux tries up to five times. `X-Lux-Delivery` sta
 
 ## GitHub Actions
 
-Choose **Webhook**, then **GitHub Actions**, and enter the repository and a GitHub access token that may write its contents. Lux sends a `repository_dispatch` event. Its name is the type with `lux_` in front and underscores for periods:
+Select **Set up** next to Webhook, then **GitHub Actions**, and enter the repository and a GitHub access token that may write its contents. Lux sends a `repository_dispatch` event. Its name is the type with `lux_` in front and underscores for periods:
 
 ```yaml
 on:

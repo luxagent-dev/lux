@@ -36,6 +36,11 @@ try {
   const save = async (immediate = false) => {
     await page.goto(`${app.origin}/#workspace/general`);
     await page.getByRole("button", { name: /^Edit/ }).first().click();
+    // The save button appears after a change.
+    const name = page.getByLabel(/^Project name/);
+    if (!(await name.isVisible()))
+      await page.getByRole("button", { name: /^Project options/ }).click();
+    await name.fill(immediate ? "Shop two" : "Shop one");
     // Keep the save and immediate move within the same second, even if
     // the test process stops running between browser calls.
     if (immediate) await page.clock.pauseAt(Date.now() + 5000);

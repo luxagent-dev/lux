@@ -10,6 +10,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
 import { DELIVERY_ATTEMPTS } from "../src/delivery-retry.ts";
+import { UserError } from "../src/domain.ts";
 import { accessToken } from "../src/linear.ts";
 import {
   deliverPendingWebhooks,
@@ -47,6 +48,9 @@ test(
       t.mock.method(console, method, (line: string) => {
         lines.push(JSON.parse(line) as Record<string, unknown>);
       });
+    // Other work, such as saving the write marker, may log at any time.
+    const alerts = () =>
+      lines.filter((line) => line.message === "Alert could not be delivered");
     const store = new PostgresStore(`clerk:user_${randomUUID()}`);
     const secretPath = `private-${randomUUID()}`;
     await saveWebhook(store, {
@@ -84,11 +88,11 @@ test(
       });
     };
     await deliver(0, refused);
-    assert.equal(lines.length, 0, "Lux will try this alert again.");
+    // Lux will try this alert again.
+    assert.deepEqual(alerts(), []);
     await deliver(DELIVERY_ATTEMPTS - 1, refused);
-    assert.equal(lines.length, 1, JSON.stringify(lines));
-    const alert = lines[0]!;
-    assert.equal(alert.message, "Alert could not be delivered");
+    assert.equal(alerts().length, 1, JSON.stringify(lines));
+    const alert = alerts()[0]!;
     assert.equal(alert.level, "warn");
     assert.equal(alert.owner, store.owner);
     assert.equal(alert.runId, runId);
@@ -105,12 +109,24 @@ test(
         seal("refresh", `${store.owner}:linear:refresh`),
       ],
     );
-    t.mock.method(globalThis, "fetch", async () => {
-      throw new TypeError("fetch failed");
+    const outage = new TypeError("fetch failed");
+    const refresh = t.mock.method(globalThis, "fetch", async () => {
+      throw outage;
     });
     await assert.rejects(accessToken(store), (error: Error) => {
+      assert(error instanceof UserError);
+      assert.equal(error.status, 502);
+      assert.equal(error.message, "Linear is unavailable. Try again.");
+      assert.equal(error.cause, outage);
+      return true;
+    });
+    refresh.mock.mockImplementation(
+      async () => new Response(null, { status: 401 }),
+    );
+    await assert.rejects(accessToken(store), (error: Error) => {
+      assert(error instanceof UserError);
+      assert.equal(error.status, 409);
       assert.equal(error.message, "Reconnect Linear in Settings.");
-      assert.match(String(error.cause), /fetch failed/);
       return true;
     });
 

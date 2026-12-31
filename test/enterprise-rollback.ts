@@ -87,7 +87,12 @@ exit 1
   const template = await readFile(".github/pull_request_template.md", "utf8");
   assert.deepEqual(body.match(/^## .+$/gm), template.match(/^## .+$/gm));
   assert.ok(body.includes(sha));
-  assert.doesNotMatch(body, /^- \[x\]/im);
+  // The draft fills in every section, so a template change can't empty one.
+  for (const section of body
+    .replace(/<!--[^]*?-->/g, "")
+    .split(/^## .+$/m)
+    .slice(1))
+    assert.ok(section.trim());
   assert.match(result.pullRequest, /\/pull\/123$/);
   assert.equal(
     await readFile(join(result.worktree, "app.js"), "utf8"),

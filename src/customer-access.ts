@@ -1,6 +1,6 @@
 import { TOKEN_CREATOR_ACTIVE } from "./administrator-conditions.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
-import { isOperator } from "./account-allowances.ts";
+import { isOperator } from "./operator-access.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import * as z from "zod";
 import { database, PostgresStore } from "./postgres.ts";
@@ -100,11 +100,6 @@ export function requiredScope(
   )
     return "billing";
   if (
-    path === "/operator/workspace-billing" ||
-    path === "/operator/workspace-allowance"
-  )
-    return "observe";
-  if (
     path.startsWith("/workspace/audit") ||
     path.startsWith("/workspace/data/deletions")
   )
@@ -114,17 +109,21 @@ export function requiredScope(
   if (path === "/workspace/invitations/accept") return "write";
   // Only someone who may save an investigation needs to look up its branches.
   if (path === "/repositories/branches") return "write";
+  // Only someone who may link an issue needs to search the tracker for one.
+  if (
+    path === "/integrations/linear/issues" ||
+    /^\/findings\/[^/]+\/linear\/search$/.test(path)
+  )
+    return "write";
+  // A private repository shows its code to the workspace, so adding one takes the
+  // same permission as connecting GitHub.
+  if (/^\/repositories\/private(?:\/|$)/.test(path)) return "credentials";
   if (path === "/workspace/invitations/preview") return "read";
   if (path === "/workspace" || path.startsWith("/workspace/"))
     return method === "GET" ? "read" : "admin";
   if (path === "/operator/cleanup/acknowledge" && method === "POST")
     return "cleanup";
-  if (
-    /\/operator\/(?:logs(?:\/|$)|health$|overview$|runs$|shared-runs(?:\/|$)|accounts(?:\/|$)|workspace-sso(?:\/|$))/.test(
-      path,
-    )
-  )
-    return "observe";
+  if (path.startsWith("/operator/")) return "observe";
   if (
     method === "POST" &&
     [
@@ -141,8 +140,15 @@ export function requiredScope(
   if (/\/reviews\/(?:search|repositories)$/.test(path)) return "read";
   if (method === "POST" && /^\/findings\/[^/]+\/github-issue$/.test(path))
     return "read";
-  if (method === "POST" && /^\/findings\/[^/]+\/linear\/search$/.test(path))
+  if (method === "POST" && /^\/projects\/[^/]+\/issue-preview$/.test(path))
     return "read";
+  if (
+    path === "/issue-access" ||
+    path === "/issue-tracking/destinations" ||
+    (method === "PUT" &&
+      /^\/projects\/[^/]+\/issue-(?:access|tracking)$/.test(path))
+  )
+    return "credentials";
   if (method === "PUT" && /^\/projects\/[^/]+\/linear$/.test(path))
     return "credentials";
   if (path.endsWith("/reviews/decision")) return "review";
@@ -186,13 +192,13 @@ export async function createToken(store: PostgresStore, input: unknown) {
     "Create workspace tokens under a service account.",
     409,
   );
-  ensure(
-    !data.scopes.includes("observe") || isOperator(store.owner),
-    "Operator access is required for platform logs.",
-    403,
-  );
   return store.transaction(async () => {
     await requireAccountNotDeleted(store);
+    ensure(
+      !data.scopes.includes("observe") || (await isOperator(store)),
+      "Operator access is required for platform logs.",
+      403,
+    );
     const count = await store.query(
       "SELECT count(*)::int AS n FROM lux_customer_tokens WHERE owner=$1 AND revoked_at IS NULL AND expires_at>now()",
       [store.owner],

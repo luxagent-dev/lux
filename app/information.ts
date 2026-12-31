@@ -1,5 +1,5 @@
 // The words of the information pages.
-export const SUPPORT_EMAIL = "support@luxagent.dev";
+export { SUPPORT_EMAIL } from "../src/hosted-service.ts";
 
 // The day the Privacy and Terms text on the site last changed.
 const POLICIES_UPDATED = "Last updated December 29, 2026";
@@ -20,7 +20,7 @@ export const informationPages: Record<string, PublicPage> = {
     updated: POLICIES_UPDATED,
     intro: "What Lux collects, how we use it, and the choices you have.",
     description:
-      "What Lux stores when it tests your app, which services receive it, how long it is kept, and when Lux staff can see a run.",
+      "What Lux stores when it reads your code or tests your app, which services receive it, how long it is kept, and when Lux staff can see a run.",
     sections: [
       ["Information we collect"],
       [
@@ -72,7 +72,7 @@ export const informationPages: Record<string, PublicPage> = {
             ["Payments and credits", "Stripe and Metronome"],
             [
               "Email",
-              "Resend receives the address and message, which can describe a finding.",
+              "Resend receives the address and message, which can describe a finding or be a report you send Lux support.",
             ],
             [
               "Logs",
@@ -130,7 +130,7 @@ export const informationPages: Record<string, PublicPage> = {
       ],
       [
         "GitHub repositories",
-        "Connect GitHub, preview checks, or draft fixes only for repositories you own or have permission to change this way. Lux adds comments, branches, and draft pull requests there under your GitHub account. You decide what to merge.",
+        "Connect GitHub, preview checks, or draft fixes only for repositories you own or have permission to change this way. Lux adds comments there under your GitHub account. The Lux GitHub app adds branches and draft pull requests under its own name. You decide what to merge.",
       ],
       [
         "Your test scope",

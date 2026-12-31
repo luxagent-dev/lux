@@ -1,3 +1,4 @@
+import { releaseCases } from "../scripts/test-cases.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -132,101 +133,103 @@ try {
     return log;
   };
 
-  for (const colorScheme of ["light", "dark"] as const)
-    for (const width of [390, 1440]) {
-      const page = await browser.newPage({
-        viewport: { width, height: 960 },
-        colorScheme,
-      });
-      const errors: string[] = [];
-      page.on("pageerror", (error) => errors.push(error.message));
-      const log = await openTimeline(page);
+  for (const [colorScheme, width] of releaseCases(
+    ["light", "dark"] as const,
+    [390, 1440],
+  )) {
+    const page = await browser.newPage({
+      viewport: { width, height: 960 },
+      colorScheme,
+    });
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    const log = await openTimeline(page);
 
-      // Phases appear once each, in the order the run moved through them.
-      assert.deepEqual(
-        await log.getByRole("heading", { level: 3 }).allInnerTexts(),
-        ["Explore", "Verify", "Cleanup"],
-      );
-      // Oldest first, so the live end of the run is at the bottom.
-      const rows = log.locator("[data-activity-row]");
-      const text = await rows.allInnerTexts();
-      assert.match(text[0]!, /Run queued\./);
-      assert.match(text[1]!, /Added to test plan: Apply a coupon at checkout/);
-      assert.match(text.at(-1)!, /Cleanup registration recorded\./);
-      // Consecutive browser and network actions fold into one row that shows
-      // the pages the agent saw.
-      const group = rows.filter({ hasText: "3 browser and network actions" });
-      assert.equal(await group.count(), 1);
-      assert.equal(
-        await group.getByRole("link", { name: /Open screenshot of/ }).count(),
-        2,
-      );
-      assert.equal(
-        await group
-          .getByRole("link", { name: "Open screenshot of /cart" })
-          .getAttribute("href"),
-        `/api/evidence/${cart.id}/screenshot`,
-      );
-      // Results carry their status as words, not only as a color.
-      assert.equal(
-        await rows
-          .filter({ hasText: "Test passed: Change the shipping address" })
-          .getAttribute("data-tone"),
-        "passed",
-      );
-      assert.equal(
-        await rows
-          .filter({ hasText: "Finding confirmed: Coupon applies twice" })
-          .getAttribute("data-tone"),
-        "bug",
-      );
-      // The newest step is the one in progress while the run is active.
-      assert.equal(
-        await rows.last().getAttribute("aria-current"),
-        "step",
-        "The latest step must be marked current while the run is active",
-      );
-      assert.equal(await log.locator('[aria-current="step"]').count(), 1);
-      // The test plan totals sit above the log.
-      const totals = page.getByRole("list", { name: "Test plan results" });
-      assert.deepEqual(await totals.getByRole("listitem").allTextContents(), [
-        "1 passed",
-        "1 found a bug",
-        "1 blocked",
-        "1 planned",
-      ]);
-      // Details and evidence still open from the row.
-      await rows
-        .filter({ hasText: "Finding confirmed" })
-        .getByRole("button", { name: "Details", exact: true })
-        .click();
-      await log.getByText("Reproduced in 3 of 3 fresh sessions.").waitFor();
+    // Phases appear once each, in the order the run moved through them.
+    assert.deepEqual(
+      await log.getByRole("heading", { level: 3 }).allInnerTexts(),
+      ["Explore", "Verify", "Cleanup"],
+    );
+    // Oldest first, so the live end of the run is at the bottom.
+    const rows = log.locator("[data-activity-row]");
+    const text = await rows.allInnerTexts();
+    assert.match(text[0]!, /Run queued\./);
+    assert.match(text[1]!, /Added to test plan: Apply a coupon at checkout/);
+    assert.match(text.at(-1)!, /Cleanup registration recorded\./);
+    // Consecutive browser and network actions fold into one row that shows
+    // the pages the agent saw.
+    const group = rows.filter({ hasText: "3 browser and network actions" });
+    assert.equal(await group.count(), 1);
+    assert.equal(
+      await group.getByRole("link", { name: /Open screenshot of/ }).count(),
+      2,
+    );
+    assert.equal(
       await group
-        .getByRole("button", { name: "3 browser and network actions" })
-        .click();
-      await log
-        .getByText("POST /api/coupons returned HTTP 500", { exact: true })
-        .waitFor();
-      reports.push({
-        width,
-        colorScheme,
-        state: "running",
-        ...(await checkPage(page, policy)),
-      });
-      await page.screenshot({
-        path: `${output}/running-${colorScheme}-${width}.png`,
-        fullPage: true,
-      });
-      // Nothing sits past the right edge of a phone screen.
-      const overflow = await page.evaluate(
-        () =>
-          document.documentElement.scrollWidth >
-          document.documentElement.clientWidth,
-      );
-      assert.equal(overflow, false, `Horizontal overflow at ${width}px`);
-      assert.deepEqual(errors, []);
-      await page.close();
-    }
+        .getByRole("link", { name: "Open screenshot of /cart" })
+        .getAttribute("href"),
+      `/api/evidence/${cart.id}/screenshot`,
+    );
+    // Results carry their status as words, not only as a color.
+    assert.equal(
+      await rows
+        .filter({ hasText: "Test passed: Change the shipping address" })
+        .getAttribute("data-tone"),
+      "passed",
+    );
+    assert.equal(
+      await rows
+        .filter({ hasText: "Finding confirmed: Coupon applies twice" })
+        .getAttribute("data-tone"),
+      "bug",
+    );
+    // The newest step is the one in progress while the run is active.
+    assert.equal(
+      await rows.last().getAttribute("aria-current"),
+      "step",
+      "The latest step must be marked current while the run is active",
+    );
+    assert.equal(await log.locator('[aria-current="step"]').count(), 1);
+    // The test plan totals sit above the log.
+    const totals = page.getByRole("list", { name: "Test plan results" });
+    assert.deepEqual(await totals.getByRole("listitem").allTextContents(), [
+      "1 passed",
+      "1 found a bug",
+      "1 blocked",
+      "1 planned",
+    ]);
+    // Details and evidence still open from the row.
+    await rows
+      .filter({ hasText: "Finding confirmed" })
+      .getByRole("button", { name: "Details", exact: true })
+      .click();
+    await log.getByText("Reproduced in 3 of 3 fresh sessions.").waitFor();
+    await group
+      .getByRole("button", { name: "3 browser and network actions" })
+      .click();
+    await log
+      .getByText("POST /api/coupons returned HTTP 500", { exact: true })
+      .waitFor();
+    reports.push({
+      width,
+      colorScheme,
+      state: "running",
+      ...(await checkPage(page, policy)),
+    });
+    await page.screenshot({
+      path: `${output}/running-${colorScheme}-${width}.png`,
+      fullPage: true,
+    });
+    // Nothing sits past the right edge of a phone screen.
+    const overflow = await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth >
+        document.documentElement.clientWidth,
+    );
+    assert.equal(overflow, false, `Horizontal overflow at ${width}px`);
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
 
   // A finished run has no step in progress.
   await seedRunState(app.store, run.id, "completed");

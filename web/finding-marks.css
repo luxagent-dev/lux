@@ -63,3 +63,19 @@
     animation: none;
   }
 }
+
+.finding-repair {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  color: var(--console-fact);
+  overflow-wrap: anywhere;
+}
+.finding-repair > svg {
+  flex: none;
+  width: var(--space-4);
+  height: var(--space-4);
+}
+.finding-repair[data-progress="merged"] > svg {
+  color: var(--merged);
+}

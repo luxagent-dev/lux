@@ -19,8 +19,10 @@ concurrency:
   group: lux-outside-tests-${{ github.ref }}
 env:
   NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
-  # The settings that a release uses.
+  # The settings that a release uses, but with every pair of widths and color
+  # schemes. A release checks each width and each color scheme once.
   LUX_RELEASE_TESTS: "true"
+  LUX_TEST_MATRIX: full
   LUX_CI_CASES: "true"
   LUX_CI_IMAGE_REGISTRY: "true"
   LUX_CI_SLOTS: "5"
@@ -81,7 +83,7 @@ jobs:
       - uses: ./.github/actions/dependencies
       - uses: ./.github/actions/browser-tools
         with:
-          mode: pages
+          mode: ${{ matrix.group == 'hosted' && 'services' || 'pages' }}
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: |
@@ -89,8 +91,20 @@ jobs:
             next-build.json
           key: outside-app-${{ github.run_id }}-${{ github.run_attempt }}
           fail-on-cache-miss: true
-      - run: node scripts/ci-production-build.mjs restore-browser
-      - run: |
+      - if: matrix.group == 'hosted'
+        run: |
+          node scripts/ci-production-build.mjs restore
+          node scripts/local.ts test-hosted
+        env:
+          LUX_WORKER_PLATFORM: linux/amd64
+          LUX_CI_PRODUCTION_BUILD: "true"
+          LUX_TEST_CONCURRENCY: "4"
+          LUX_TEST_SHARD: ${{ matrix.shard }}
+          LUX_TEST_SHARDS: ${{ matrix.shards }}
+      - if: matrix.group != 'hosted'
+        run: node scripts/ci-production-build.mjs restore-browser
+      - if: matrix.group != 'hosted'
+        run: |
           files="$(node scripts/outside-tests.mjs files "$GROUP")"
           node scripts/test-suite.mjs browser --concurrency=4 $files
         env:
@@ -105,7 +119,9 @@ jobs:
           name: browser-result-${{ matrix.group }}-${{ matrix.shard }}-${{ matrix.round }}
           path: |
             test-results/suite-browser.json
+            test-results/suite-hosted.json
             test-results/durations-browser.json
+            test-results/durations-hosted.json
           retention-days: 14
   report:
     needs: [build, tests]

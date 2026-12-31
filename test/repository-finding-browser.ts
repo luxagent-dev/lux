@@ -6,12 +6,14 @@
 // repository project accepts a connection that its code could misuse.
 // Built dashboard, real handlers and PostgreSQL; only sign-in is synthetic.
 // Evidence: test-results/enterprise/repository-finding-browser.
+import { releaseCases } from "../scripts/test-cases.mjs";
 import "./clerk-accounts.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Page } from "playwright";
 import { enterpriseBrowser } from "./enterprise-browser.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
+import { cancelInvestigation } from "./cancel-investigation.ts";
 import { publicGithub } from "./public-github.ts";
 
 const f = await enterpriseFixture("repository-finding");
@@ -305,121 +307,130 @@ const sideways = (page: Page) =>
   );
 
 try {
-  for (const [who, user, workspace, ids] of [
-    ["personal", owner, "", personal],
-    ["company", operator, company, shared],
-  ] as const)
-    for (const [width, scheme] of [
+  for (const [[who, user, workspace, ids], [width, scheme]] of releaseCases(
+    [
+      ["personal", owner, "", personal],
+      ["company", operator, company, shared],
+    ] as const,
+    [
       [1440, "dark"],
       [390, "dark"],
       [1440, "light"],
-    ] as const) {
-      const { context, page } = await app.page(user, workspace, width, scheme);
-      const errors: string[] = [];
-      page.on("pageerror", (error) => errors.push(error.message));
-      await open(page, ids.app, "Checkout rejects a saved address");
-      await report(page).getByRole("heading", { name: "Screenshot" }).waitFor();
-      assert.equal(await page.locator(".finding-code").count(), 0);
-      const appEdges = await edges(page);
+    ] as const,
+  )) {
+    const { context, page } = await app.page(user, workspace, width, scheme);
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await open(page, ids.app, "Checkout rejects a saved address");
+    await report(page).getByRole("heading", { name: "Screenshot" }).waitFor();
+    assert.equal(await page.locator(".finding-code").count(), 0);
+    const appEdges = await edges(page);
 
-      await open(
-        page,
-        ids.repository,
-        "Invoices with several lines charge the wrong tax",
-      );
-      assert.equal(
-        await report(page).getByRole("heading", { name: "Screenshot" }).count(),
-        0,
-      );
-      await report(page).getByRole("heading", { name: "Root cause" }).waitFor();
-      await report(page).getByText("Lux did not run it.").waitFor();
-      const code = page.locator(".finding-code");
-      assert.equal(await code.count(), 2);
-      const link = code.first().getByRole("link");
-      assert.equal(await link.innerText(), "src/totals.ts:41-47");
-      assert.equal(await link.getAttribute("href"), sourceCode[0]!.url);
-      assert.equal(
-        await code.nth(1).getByRole("link").innerText(),
-        "src/export/accounting.ts:112",
-      );
-      assert.equal(
-        (await code.nth(1).locator("code").textContent())!.trimEnd(),
-        sourceCode[1]!.text,
-      );
-      assert.deepEqual(
-        await code
-          .first()
-          .locator("[data-line]")
-          .evaluateAll((lines) => lines.map((line) => line.dataset.line)),
-        ["41", "42", "43", "44", "45", "46", "47"],
-      );
-      assert.deepEqual(await edges(page), appEdges);
-      const place = page.locator(".finding-crumb-area");
-      assert.equal(await place.innerText(), "src/totals.ts");
-      if (width === 1440)
-        assert.equal(
-          await page
-            .locator(`.finding-list-row[data-finding-id="${ids.repository}"]`)
-            .locator(".finding-list-area")
-            .innerText(),
-          "src/totals.ts",
-        );
-      assert.equal(appEdges.length, 1, "One left edge");
-      assert.equal(await sideways(page), 0);
-      if (scheme === "dark")
-        await page.screenshot({
-          path: `${app.output}/finding-${who}-${width}.png`,
-        });
-      await report(page)
-        .getByRole("heading", { name: "Code" })
-        .evaluate((heading) => heading.scrollIntoView({ block: "start" }));
-      await page.screenshot({
-        path: `${app.output}/code-${who}-${width}-${scheme}.png`,
-      });
-      if (width === 390) {
-        await page.setViewportSize({ width: 320, height: 700 });
-        assert.equal(await sideways(page), 0);
-        await page.setViewportSize({ width, height: 844 });
-      }
-
-      // Planning a run says what it reads. Nothing starts here.
-      await page.evaluate(() => {
-        location.hash = "#agents";
-      });
-      await page
-        .locator(".agent-list-site")
-        .getByText("northwind/invoices", { exact: true })
+    await open(
+      page,
+      ids.repository,
+      "Invoices with several lines charge the wrong tax",
+    );
+    assert.equal(
+      await report(page).getByRole("heading", { name: "Screenshot" }).count(),
+      0,
+    );
+    await report(page).getByRole("heading", { name: "Root cause" }).waitFor();
+    await report(page).getByText("Lux did not run it.").waitFor();
+    const code = page.locator(".finding-code");
+    assert.equal(await code.count(), 2);
+    const link = code.first().getByRole("link");
+    assert.equal(await link.innerText(), "src/totals.ts:41-47");
+    assert.equal(await link.getAttribute("href"), sourceCode[0]!.url);
+    assert.equal(
+      await code.nth(1).getByRole("link").innerText(),
+      "src/export/accounting.ts:112",
+    );
+    assert.equal(
+      (await code.nth(1).locator("code").textContent())!.trimEnd(),
+      sourceCode[1]!.text,
+    );
+    assert.deepEqual(
+      await code
         .first()
-        .waitFor();
-      await page.locator("#new-agent").click();
-      const form = page.getByRole("dialog", { name: "New investigation" });
-      await form
-        .getByLabel("Public repository address")
-        .fill(`${REPOSITORY}/tree/next`);
-      github.down = true;
-      await form.getByRole("button", { name: "Continue" }).click();
-      await form.getByText("GitHub did not answer. Try again.").waitFor();
-      github.down = false;
-      await form.getByRole("button", { name: "Continue" }).click();
-      await form.getByText("northwind/invoices", { exact: true }).waitFor();
-      assert.equal(await form.getByLabel("Branch").inputValue(), "next");
-      if (scheme === "dark") {
-        await form.getByRole("button", { name: "Cancel" }).click();
-        await page.evaluate((hash) => {
-          location.hash = hash;
-        }, `#agent/${ids.branched}`);
-        await page.getByRole("button", { name: "Copy agent" }).click();
-        const copied = page.waitForResponse(
-          (response) =>
-            response.url().endsWith("/api/agents") &&
-            response.request().method() === "POST",
-        );
-        await page.getByRole("button", { name: "Create copy" }).click();
-        assert.equal((await (await copied).json()).branch, "release/2.x");
-      }
-      assert.deepEqual(errors, []);
-      await context.close();
+        .locator("[data-line]")
+        .evaluateAll((lines) => lines.map((line) => line.dataset.line)),
+      ["41", "42", "43", "44", "45", "46", "47"],
+    );
+    assert.deepEqual(await edges(page), appEdges);
+    const place = page.locator(".finding-crumb-area");
+    assert.equal(await place.innerText(), "src/totals.ts");
+    if (width === 1440)
+      assert.equal(
+        await page
+          .locator(`.finding-list-row[data-finding-id="${ids.repository}"]`)
+          .locator(".finding-list-area")
+          .innerText(),
+        "src/totals.ts",
+      );
+    assert.equal(appEdges.length, 1, "One left edge");
+    assert.equal(await sideways(page), 0);
+    if (scheme === "dark")
+      await page.screenshot({
+        path: `${app.output}/finding-${who}-${width}.png`,
+      });
+    await report(page)
+      .getByRole("heading", { name: "Code" })
+      .evaluate((heading) => heading.scrollIntoView({ block: "start" }));
+    await page.screenshot({
+      path: `${app.output}/code-${who}-${width}-${scheme}.png`,
+    });
+    if (width === 390) {
+      await page.setViewportSize({ width: 320, height: 700 });
+      assert.equal(await sideways(page), 0);
+      await page.setViewportSize({ width, height: 844 });
     }
+
+    // Planning a run says what it reads. Nothing starts here.
+    await page.evaluate(() => {
+      location.hash = "#agents";
+    });
+    await page
+      .locator(".agent-list-site")
+      .getByText("northwind/invoices", { exact: true })
+      .first()
+      .waitFor();
+    await page.locator("#new-agent").click();
+    const form = page.locator("#new-investigation");
+    await form
+      .getByLabel("Public repository address")
+      .fill(`${REPOSITORY}/tree/next`);
+    github.down = true;
+    await form.getByRole("button", { name: "Continue" }).click();
+    await form.getByText("GitHub did not answer. Try again.").waitFor();
+    github.down = false;
+    await form.getByRole("button", { name: "Continue" }).click();
+    await form.getByText("northwind/invoices", { exact: true }).waitFor();
+    assert.equal(await form.getByLabel("Branch").inputValue(), "next");
+    if (scheme === "dark") {
+      await cancelInvestigation(page, form);
+      await page.evaluate((hash) => {
+        location.hash = hash;
+      }, `#agent/${ids.branched}`);
+      const copy = page.getByRole("button", {
+        name: "Copy agent",
+        exact: true,
+      });
+      await copy.waitFor();
+      assert.equal(new URL(page.url()).hash, `#agent/${ids.branched}`);
+      assert(await copy.isEnabled());
+      await copy.click();
+      const copied = page.waitForResponse(
+        (response) =>
+          response.url().endsWith("/api/agents") &&
+          response.request().method() === "POST",
+      );
+      await page.getByRole("button", { name: "Create copy" }).click();
+      assert.equal((await (await copied).json()).branch, "release/2.x");
+    }
+    assert.deepEqual(errors, []);
+    await context.close();
+  }
   console.log("Repository findings passed.");
 } finally {
   await app.close();

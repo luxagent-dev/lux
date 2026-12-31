@@ -1,6 +1,6 @@
 ---
 title: Agents and projects API
-description: Point an agent at a repository or an app, change its limits and schedule, and find the ones you have.
+description: Create and list agents, set limits and schedules, and change the model for one agent or a whole workspace.
 ---
 
 A project is what Lux looks at: a repository or the address of an app. An agent works on one project, and holds the branch, the [limits](/limits) and the [schedule](/schedules).
@@ -115,6 +115,8 @@ The answer has the `project` and the `agent`. To pay for the run with [Lux credi
       "A schedule with five fields, such as `0 2 * * *` for every day at 2:00.",
     scheduleTimeZone:
       "The time zone of the schedule, such as `Europe/Paris`. UTC unless you set it.",
+    schedulePaymentMethod:
+      "What pays for scheduled runs. `prepaid` uses Lux credits and needs a Claude model. `customer_key` uses your own AI key, and is the default.",
     maxScheduledRuns: "The schedule ends after this many runs.",
     maxScheduledCostCents:
       "The schedule ends when its runs have used this much, in cents.",
@@ -178,6 +180,77 @@ with urlopen(request) as response:
 Fields you don't send stay as they are. A run that is under way keeps the settings it started with.
 
 A schedule needs [a token](/api#get-a-token) with both `write` and `run`.
+
+## Change the default model
+
+<Operation
+  id="PATCH /account/launch-defaults"
+  others
+  explain={{
+    model: "The model for new agents. `null` clears the default.",
+    applyToExistingAgents:
+      "`true` also changes the model for existing agents. Lux skips archived agents and closed or expired tests.",
+    confirmScheduleChanges:
+      "The `revision` from the payment plan you reviewed.",
+  }}
+>
+
+<Samples>
+
+```bash
+curl -X PATCH https://luxagent.dev/api/v1/account/launch-defaults \
+  -H "Authorization: Bearer $LUX_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"gpt-6-luna","applyToExistingAgents":true}'
+```
+
+```ts
+const response = await fetch("https://luxagent.dev/api/v1/account/launch-defaults", {
+  method: "PATCH",
+  headers: {
+    Authorization: `Bearer ${process.env.LUX_TOKEN}`,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({ model: "gpt-6-luna", applyToExistingAgents: true }),
+});
+console.log(await response.json());
+```
+
+```python
+import json
+import os
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+request = Request(
+    "https://luxagent.dev/api/v1/account/launch-defaults",
+    method="PATCH",
+    headers={
+        "Authorization": f"Bearer {os.environ['LUX_TOKEN']}",
+        "Content-Type": "application/json",
+    },
+    data=json.dumps({"model": "gpt-6-luna", "applyToExistingAgents": True}).encode(),
+)
+try:
+    with urlopen(request) as response:
+        print(json.load(response))
+except HTTPError as error:
+    print(json.load(error))
+```
+
+</Samples>
+
+</Operation>
+
+In a personal workspace, your token also needs `run` to update agents with active schedules. If the new model requires a provider key, save one first.
+
+If any agents would switch from Lux credits to a provider key, Lux saves nothing and returns `409` with the code `schedule_payment_confirmation_required`.
+
+Each entry in `schedules` identifies the agent (`id` and `name`) and where it runs (`execution`). It shows the current and proposed payment methods (`from` and `to`), the `provider` and the key’s name (`keyName`). If `scheduled` is `false`, the schedule stays off but Lux still saves the new payment method when you confirm.
+
+To accept the change, repeat the request with `confirmScheduleChanges` set to the returned `revision`. If the plan changes, Lux returns the new plan for review. If `schedules` is empty, repeat the request without `confirmScheduleChanges`.
+
+Lux saves the default and updates the agents together. Runs already in progress keep their settings.
 
 ## List agents
 

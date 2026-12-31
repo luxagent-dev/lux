@@ -1,76 +1,143 @@
+import { eligibleForDraft, withinDraftLimits } from "./repair-rules.ts";
 import { logFailure } from "./observability.ts";
 import { reviewFeedback } from "./review-inputs.ts";
 import type { PostgresStore } from "./postgres.ts";
-import type { Finding, Run } from "./domain.ts";
+import type { Finding, Project, Run } from "./domain.ts";
 import { enqueue, activeRunCount } from "./hosted-runs.ts";
+import { AutomationLookupError } from "./automation-grants.ts";
 export async function enqueueAutomaticRepairs(store: PostgresStore) {
-  if ((await activeRunCount(store)) > 0) return 0;
-  const findings = (
+  // Most checks find nothing to draft, so look before holding the workspace.
+  if (!(await nextDraft(store))) return 0;
+  // Choose again under the lock. That serializes eligibility and admission
+  // with policy changes and other starts.
+  return store.transaction(() => startDraft(store));
+}
+type Candidate = Pick<
+  Finding,
+  "id" | "projectId" | "runId" | "createdAt" | "severity" | "regressionOf"
+>;
+type Source = Pick<Run, "agentId" | "fixPreference">;
+async function nextDraft(store: PostgresStore) {
+  if ((await activeRunCount(store)) > 0) return;
+  const active = await store.active();
+  const projects = (
     await store.query(
-      `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding'
-     AND data->>'status' IN ('confirmed','suspected')
-     AND coalesce(data->>'duplicateOf','')='' AND coalesce(data->>'repairAutoAttemptedAt','')=''
-     AND NOT data ? 'pullRequest'
-     ORDER BY sequence DESC LIMIT 20`,
+      `SELECT data FROM lux_records WHERE owner=$1 AND kind='project'
+         AND data#>>'{repairSettings,enabled}'='true' AND coalesce(data->>'repairEnabledAt','')<>''`,
       [store.owner],
     )
-  ).rows.map(({ data }) => data as Finding);
-  if (!findings.length) return 0;
+  ).rows
+    .map(({ data }) => data as Project)
+    .filter(
+      (project) =>
+        !project.repairSettings!.manualOnly &&
+        !active.some((run) => run.snapshot.project.id === project.id),
+    );
+  if (!projects.length) return;
   const history = await store.query(
-    `SELECT f.id,source.data AS source,
-      EXISTS(SELECT 1 FROM lux_records r WHERE r.owner=$1 AND r.kind='run'
-        AND r.data#>>'{repair,findingId}'=f.id) AS attempted,
-      (SELECT count(*)::int FROM lux_records r WHERE r.owner=$1 AND r.kind='run'
-        AND r.data ? 'repair' AND r.data#>>'{snapshot,project,id}'=f.project_id
-        AND (r.data->>'createdAt')::timestamptz>$5::timestamptz) AS recent
-     FROM unnest($2::text[],$3::uuid[],$4::text[]) AS f(id,run_id,project_id)
-     LEFT JOIN lux_records source ON source.owner=$1 AND source.kind='run' AND source.id=f.run_id`,
-    [
-      store.owner,
-      findings.map((f) => f.id),
-      findings.map((f) => f.runId),
-      findings.map((f) => f.projectId),
-      new Date(Date.now() - 86400000).toISOString(),
-    ],
+    `SELECT data#>>'{repair,findingId}' AS finding_id,
+       data#>>'{snapshot,project,id}' AS project_id,
+       CASE WHEN (data->>'createdAt')::timestamptz>$2::timestamptz
+         THEN coalesce((data#>>'{snapshot,agent,maxCostCents}')::integer,500) END AS cents
+     FROM lux_records WHERE owner=$1 AND kind='run' AND data ? 'repair'`,
+    [store.owner, new Date(Date.now() - 86400000).toISOString()],
   );
-  const byFinding = new Map(history.rows.map((row) => [row.id, row]));
-  const active = await store.active();
-  let queued = 0;
-  for (const finding of findings) {
-    const related = byFinding.get(finding.id)!;
-    const project = await store.get("project", finding.projectId);
-    const settings = project.repairSettings;
-    if (
-      !settings?.enabled ||
-      !project.repairEnabledAt ||
-      finding.createdAt < project.repairEnabledAt ||
-      related.attempted ||
-      active.some((r) => r.snapshot.project.id === project.id)
-    )
-      continue;
-    const source = related.source as Run | null;
-    if (!source || !["completed", "stopped"].includes(source.state)) continue;
-    if (related.recent >= 3) continue;
-    await store.update("finding", finding.id, {
-      repairAutoAttemptedAt: new Date().toISOString(),
-    });
-    try {
-      await enqueue(store, source.agentId, false, undefined, "api", undefined, {
-        findingId: finding.id,
-      });
-      queued++;
-    } catch (error) {
-      logFailure("Automatic fix could not start", error, {
-        owner: store.owner,
-        runId: source.id,
-      });
-      await store.event(
-        source.id,
-        "Automatic fix could not start. Review repository access, run limits, and the finding before a manual attempt.",
-      );
-    }
-    break;
+  const attempted = new Set<string>();
+  const usage = new Map<string, { recent: number; reserved: number }>();
+  for (const row of history.rows) {
+    attempted.add(row.finding_id);
+    if (row.cents === null) continue;
+    const totals = usage.get(row.project_id) ?? { recent: 0, reserved: 0 };
+    totals.recent++;
+    totals.reserved += row.cents;
+    usage.set(row.project_id, totals);
   }
+  const open = new Map(
+    projects
+      .filter((project) => {
+        const used = usage.get(project.id);
+        return withinDraftLimits(
+          project.repairSettings!,
+          used?.recent ?? 0,
+          used?.reserved ?? 0,
+        );
+      })
+      .map((project) => [project.id, project]),
+  );
+  if (!open.size) return;
+  // Two flat reads, whatever the number of findings: a query per page would
+  // hold the workspace for each round trip, and one join of findings to runs
+  // is quadratic until Postgres has statistics for a new account.
+  const allowed = (finding: Candidate, source: Source) => {
+    const settings = open.get(finding.projectId)!.repairSettings!;
+    const used = usage.get(finding.projectId);
+    return eligibleForDraft(
+      settings,
+      finding,
+      source,
+      used?.recent ?? 0,
+      used?.reserved ?? 0,
+    );
+  };
+  const findings = (
+    await store.query(
+      `SELECT id::text AS id,data->>'projectId' AS "projectId",data->>'runId' AS "runId",
+         data->>'createdAt' AS "createdAt",data->>'severity' AS severity,data->>'regressionOf' AS "regressionOf"
+       FROM lux_records WHERE owner=$1 AND kind='finding' AND data->>'projectId'=ANY($2::text[])
+         AND data->>'status' IN ('confirmed','suspected')
+         AND coalesce(data->>'duplicateOf','')='' AND coalesce(data->>'repairAutoAttemptedAt','')=''
+         AND NOT data ? 'pullRequest'
+       ORDER BY sequence DESC`,
+      [store.owner, [...open.keys()]],
+    )
+  ).rows.filter(
+    (finding: Candidate) =>
+      !attempted.has(finding.id) &&
+      !(finding.createdAt < open.get(finding.projectId)!.repairEnabledAt!) &&
+      // A run and its agent can only narrow the project's rule.
+      allowed(finding, { agentId: "" }),
+  ) as Candidate[];
+  if (!findings.length) return;
+  const runs = await store.query(
+    `SELECT id::text AS id,data->>'agentId' AS "agentId",data->>'fixPreference' AS "fixPreference"
+     FROM lux_records WHERE owner=$1 AND kind='run' AND id=ANY($2::uuid[])
+       AND data->>'state' IN ('completed','stopped')`,
+    [store.owner, [...new Set(findings.map((finding) => finding.runId))]],
+  );
+  const sources = new Map<string, Source>(
+    runs.rows.map((run) => [run.id, run]),
+  );
+  for (const finding of findings) {
+    const source = sources.get(finding.runId);
+    if (source && allowed(finding, source))
+      return { id: finding.id, runId: finding.runId, agentId: source.agentId };
+  }
+}
+async function startDraft(store: PostgresStore) {
+  const finding = await nextDraft(store);
+  if (!finding) return 0;
+  let queued = 0;
+  try {
+    await store.savepoint(() =>
+      enqueue(store, finding.agentId, false, undefined, "api", undefined, {
+        findingId: finding.id,
+      }),
+    );
+    queued++;
+  } catch (error) {
+    logFailure("Automatic fix could not start", error, {
+      owner: store.owner,
+      runId: finding.runId,
+    });
+    if (error instanceof AutomationLookupError) return 0;
+    await store.event(
+      finding.runId,
+      "Automatic fix could not start. Review repository access, run limits, and the finding before a manual attempt.",
+    );
+  }
+  await store.update("finding", finding.id, {
+    repairAutoAttemptedAt: new Date().toISOString(),
+  });
   return queued;
 }
 
@@ -105,7 +172,11 @@ export async function enqueueRepairFeedback(
     // The latest attempt becomes due again five minutes after this check.
     await store.update("run", run.id, { repairFeedbackCheckedAt: Date.now() });
     const project = await store.get("project", run.snapshot.project.id);
-    if (!project.repairSettings?.enabled) continue;
+    if (
+      !project.repairSettings?.enabled ||
+      run.repair.revision >= (project.repairSettings.revisionLimit ?? 3)
+    )
+      continue;
     const signal = AbortSignal.timeout(Math.max(1, deadline - Date.now()));
     const api = await repairGithub(store, project.repairSettings, signal);
     const prefix = `/repos/${run.repair.repository}`;
@@ -143,9 +214,6 @@ export async function enqueueRepairFeedback(
     const feedback = reviewFeedback(comment.body, run.repairResult.commit);
     if (!feedback) continue;
     signal.throwIfAborted();
-    await store.update("run", run.id, {
-      repairFeedbackAttemptedId: comment.id,
-    });
     try {
       await enqueue(store, run.agentId, false, undefined, "api", undefined, {
         findingId: run.repair.findingId,
@@ -157,11 +225,15 @@ export async function enqueueRepairFeedback(
         owner: store.owner,
         runId: run.id,
       });
+      if (error instanceof AutomationLookupError) continue;
       await store.event(
         run.id,
         "Change request could not start. Review access, current PR state, and run limits before another attempt.",
       );
     }
+    await store.update("run", run.id, {
+      repairFeedbackAttemptedId: comment.id,
+    });
     break;
   }
 }

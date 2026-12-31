@@ -1,3 +1,4 @@
+import { Readout } from "./uiarc/animated-counter/animated-counter";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "./arc/button.tsx";
 import type { Finding } from "../src/domain.ts";
@@ -201,7 +202,7 @@ function FindingSteps({
       aria-label="Findings in this list"
     >
       <span className="finding-place">
-        {place} of {total}
+        <Readout value={place} /> of <Readout value={total} />
       </span>
       <ControlTooltip label="Previous finding" portal placement="below">
         <Button

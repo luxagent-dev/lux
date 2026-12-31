@@ -1,3 +1,4 @@
+import { CheckIcon } from "./icons.tsx";
 import { useState } from "react";
 import { Button, LinkButton } from "./arc/button.tsx";
 import { date, type FindingQueueDetail, type RequestFn } from "./model.ts";
@@ -5,7 +6,7 @@ import { date, type FindingQueueDetail, type RequestFn } from "./model.ts";
 type FixStatus = NonNullable<FindingQueueDetail["fixStatus"]>;
 
 const labels: Record<FixStatus["state"], string> = {
-  waiting_for_deploy: "Waiting for deploy",
+  waiting_for_deploy: "Verification pending",
   checking: "Checking the fix",
   passed: "Fixed",
   still_broken: "Still broken",
@@ -14,17 +15,16 @@ const labels: Record<FixStatus["state"], string> = {
 
 function sentence(
   status: FixStatus,
-  deploys: boolean,
+  wait: FindingQueueDetail["fixWait"],
   deployed: boolean,
-  readOnly: boolean,
 ) {
   switch (status.state) {
     case "waiting_for_deploy":
-      return deploys
-        ? "Lux checks the fix after the next production deploy."
-        : readOnly
-          ? "No deploys are connected to this project."
-          : "No deploys are connected to this project, so check it now.";
+      return wait === "busy"
+        ? "The fix was deployed. Another run is blocking the check."
+        : wait === "deployment"
+          ? "Lux needs a successful production deployment that includes this fix."
+          : "Lux hasn’t started the fix check yet.";
     case "checking":
       return "Lux is repeating the recorded steps.";
     case "passed":
@@ -43,16 +43,22 @@ function sentence(
 export function FindingFixStatus({
   findingId,
   status,
+  wait,
   deploys,
+  unavailable,
   deployed,
+  merged,
   request,
   refresh,
   readOnly,
 }: {
   findingId: string;
   status: FixStatus;
-  deploys: boolean;
+  wait?: FindingQueueDetail["fixWait"];
+  deploys?: boolean;
+  unavailable?: boolean;
   deployed: boolean;
+  merged?: boolean;
   request: RequestFn;
   refresh: () => Promise<unknown>;
   /** The person's role may follow the check but not start or undo it. */
@@ -76,6 +82,10 @@ export function FindingFixStatus({
       setBusy(false);
     }
   };
+  const manual =
+    status.state === "waiting_for_deploy" &&
+    !wait &&
+    (unavailable || deploys === false);
   const tone =
     status.state === "passed"
       ? "success"
@@ -90,8 +100,36 @@ export function FindingFixStatus({
       aria-label="Fix check"
     >
       <p>
-        <strong>{labels[status.state]}</strong>{" "}
-        {sentence(status, deploys, deployed, readOnly)}
+        <strong role="status">
+          {merged && status.state === "checking" ? (
+            "Verification in progress"
+          ) : merged && status.state === "passed" ? (
+            <>
+              <CheckIcon /> Fixed
+            </>
+          ) : manual ? (
+            unavailable ? (
+              "Verification unavailable"
+            ) : (
+              "Manual check"
+            )
+          ) : status.state === "waiting_for_deploy" && wait === "busy" ? (
+            "Agent busy"
+          ) : status.state === "waiting_for_deploy" && wait === "deployment" ? (
+            "Waiting for deployment"
+          ) : (
+            labels[status.state]
+          )}
+        </strong>{" "}
+        {manual
+          ? unavailable
+            ? readOnly
+              ? "Someone with run access can start a check."
+              : "Start a check to confirm the fix."
+            : readOnly
+              ? "No deploys are connected to this project."
+              : "No deploys are connected to this project, so check it now."
+          : sentence(status, wait, deployed)}
       </p>
       <div className="finding-fix-status-actions">
         {readOnly &&
@@ -106,14 +144,16 @@ export function FindingFixStatus({
             >
               Undo
             </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              loading={busy}
-              onClick={() => void send("POST", "/check")}
-            >
-              Check now
-            </Button>
+            {wait !== "busy" && (
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={busy}
+                onClick={() => void send("POST", "/check")}
+              >
+                Check now
+              </Button>
+            )}
           </>
         ) : status.state === "checking" ? (
           <LinkButton

@@ -16,6 +16,7 @@
 // Jira: a non-Atlassian or plain-HTTP site is accepted (request forgery); the
 //   API token leaks back to the browser; retries create duplicate issues;
 //   rejected findings are sent; disconnecting keeps the token.
+import { releaseCases } from "../scripts/test-cases.mjs";
 import {
   openFindingsMenu,
   pickInFindingMenu,
@@ -383,11 +384,8 @@ try {
   await pause();
   // Connections: email and Jira.
   await openSetting(page, "Connections");
-  const connections = page.getByRole("dialog", {
-    name: "Connections",
-    exact: true,
-  });
-  await connections.getByRole("button", { name: /^Email/ }).click();
+  const connections = page.locator("#connections-dialog");
+  await connections.getByRole("button", { name: "Manage Email" }).click();
   await connections.getByText("reader@fieldwork.example").waitFor();
   await pause();
   await connections
@@ -402,7 +400,7 @@ try {
   assert.deepEqual(emails[0]!.body.to, ["reader@fieldwork.example"]);
   assert.equal(emails[0]!.auth, "Bearer email-test-key");
   await pause();
-  await connections.getByRole("button", { name: /^Jira/ }).click();
+
   await connections
     .getByRole("button", { name: "Connect Jira", exact: true })
     .click();
@@ -422,7 +420,7 @@ try {
     .getByRole("button", { name: "Save Jira", exact: true })
     .click();
   await connections
-    .locator(".connections-pane")
+    .locator(".provider-name")
     .getByText("Fieldwork (FW)")
     .waitFor();
   await pause();
@@ -574,81 +572,76 @@ try {
   );
 
   // Visual policy at both widths and themes for the changed states.
-  for (const width of [1440, 390])
-    for (const theme of ["dark", "light"] as const) {
-      const view = await browser.newPage({
-        viewport: { width, height: 960 },
-        colorScheme: theme,
-        reducedMotion: "reduce",
-        hasTouch: width === 390,
-      });
-      await view.addInitScript(
-        (mode) =>
-          window.addEventListener("DOMContentLoaded", () => {
-            document.documentElement.dataset.mode = mode;
-            document.documentElement.style.colorScheme = mode;
-          }),
-        theme,
-      );
-      const audit = async (state: string) => {
-        const report = await checkPage(view, policy);
-        const controls = await reviewBoxlessControlContrast(
-            view,
-            report.findings,
-          ),
-          measured = new Set(controls.map((p) => p.selector));
-        const contrastProof = [
-          ...controls,
-          ...(await reviewUnmeasuredContrast(
-            view,
-            report.findings.filter((f) => !measured.has(f.selector)),
-          )),
-        ];
-        for (const item of contrastProof) measured.add(item.selector);
-        await writeFile(
-          `${output}/${width}-${theme}-${state}.json`,
-          JSON.stringify({ ...report, contrastProof }, null, 2),
-        );
-        assert.deepEqual(
+  for (const [width, theme] of releaseCases([1440, 390], [
+    "dark",
+    "light",
+  ] as const)) {
+    const view = await browser.newPage({
+      viewport: { width, height: 960 },
+      colorScheme: theme,
+      reducedMotion: "reduce",
+      hasTouch: width === 390,
+    });
+    await view.addInitScript(
+      (mode) =>
+        window.addEventListener("DOMContentLoaded", () => {
+          document.documentElement.dataset.mode = mode;
+          document.documentElement.style.colorScheme = mode;
+        }),
+      theme,
+    );
+    const audit = async (state: string) => {
+      const report = await checkPage(view, policy);
+      const controls = await reviewBoxlessControlContrast(
+          view,
+          report.findings,
+        ),
+        measured = new Set(controls.map((p) => p.selector));
+      const contrastProof = [
+        ...controls,
+        ...(await reviewUnmeasuredContrast(
+          view,
           report.findings.filter((f) => !measured.has(f.selector)),
-          [],
-          `${width} ${theme} ${state}`,
-        );
-        await view.screenshot({
-          path: `${output}/${width}-${theme}-${state}.png`,
-          fullPage: true,
-        });
-      };
-      await view.goto(app.origin + `/#finding/${finding.id}`);
-      await view.getByText("owned by checkout.").waitFor();
-      await audit("finding-note");
-      await view.goto(app.origin + `/#finding/${second.id}`);
-      await view.getByText(/^Not a bug: /).waitFor();
-      await audit("not-a-bug");
-      await view.goto(app.origin + "/#findings");
-      await view.locator(`[data-finding-id="${finding.id}"]`).waitFor();
-      const menu = await openFindingsMenu(view);
-      await menu
-        .getByRole("menuitem", { name: "Export CSV", exact: true })
-        .waitFor();
-      await view.keyboard.press("Escape");
-      await menu.waitFor({ state: "hidden" });
-      await audit("inbox");
-      await openConnections(view);
-      await view
-        .getByRole("dialog", { name: "Connections" })
-        .getByRole("button", { name: /^Jira/ })
-        .click();
-      await view
-        .locator(".connections-pane")
-        .getByText("Fieldwork (FW)")
-        .waitFor();
-      await audit("connections");
-      await view.close();
-      checks.push(
-        `${width}px ${theme}: UI policy on note, not a bug, inbox, connections.`,
+        )),
+      ];
+      for (const item of contrastProof) measured.add(item.selector);
+      await writeFile(
+        `${output}/${width}-${theme}-${state}.json`,
+        JSON.stringify({ ...report, contrastProof }, null, 2),
       );
-    }
+      assert.deepEqual(
+        report.findings.filter((f) => !measured.has(f.selector)),
+        [],
+        `${width} ${theme} ${state}`,
+      );
+      await view.screenshot({
+        path: `${output}/${width}-${theme}-${state}.png`,
+        fullPage: true,
+      });
+    };
+    await view.goto(app.origin + `/#finding/${finding.id}`);
+    await view.getByText("owned by checkout.").waitFor();
+    await audit("finding-note");
+    await view.goto(app.origin + `/#finding/${second.id}`);
+    await view.getByText(/^Not a bug: /).waitFor();
+    await audit("not-a-bug");
+    await view.goto(app.origin + "/#findings");
+    await view.locator(`[data-finding-id="${finding.id}"]`).waitFor();
+    const menu = await openFindingsMenu(view);
+    await menu
+      .getByRole("menuitem", { name: "Export CSV", exact: true })
+      .waitFor();
+    await view.keyboard.press("Escape");
+    await menu.waitFor({ state: "hidden" });
+    await audit("inbox");
+    await openConnections(view);
+    await view.locator(".provider-name").getByText("Fieldwork (FW)").waitFor();
+    await audit("connections");
+    await view.close();
+    checks.push(
+      `${width}px ${theme}: UI policy on note, not a bug, inbox, connections.`,
+    );
+  }
 
   await request("DELETE", "/integrations/jira");
   assert.equal(
@@ -680,7 +673,5 @@ try {
 
 async function openConnections(view: Page) {
   await openSetting(view, "Connections");
-  await view
-    .getByRole("dialog", { name: "Connections", exact: true })
-    .waitFor();
+  await view.locator("#connections-dialog").waitFor();
 }

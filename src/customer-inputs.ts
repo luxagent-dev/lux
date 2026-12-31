@@ -1,5 +1,12 @@
 import { runLogQuery } from "./run-log-inputs.ts";
 import {
+  operatorChangeSchema,
+  operatorMatchSchema,
+  operatorRemovalSchema,
+} from "./operator-inputs.ts";
+import { feedbackSchema } from "./feedback-inputs.ts";
+import {
+  ciRunsQuery,
   operatorAccountsQuery,
   operatorRunsQuery,
   overviewQuery,
@@ -12,6 +19,7 @@ import {
   invoicesQuery,
 } from "./workspace-billing-inputs.ts";
 import { workspaceAllowanceInput } from "./workspace-billing-inputs.ts";
+import { platformLimitChangeSchema } from "./platform-limit-inputs.ts";
 import { connectorInput } from "./connector-inputs.ts";
 import {
   runDataDeletionInput,
@@ -41,6 +49,13 @@ import {
   workspaceTransferInput,
   workspaceRoleInput,
 } from "./workspace-inputs.ts";
+import {
+  issueAccessInput,
+  issuePreviewInput,
+  issueActionInput,
+  issueSettingsInput,
+  tracker,
+} from "./issue-inputs.ts";
 import { jiraConnectionSchema, jiraIssueInputSchema } from "./jira.ts";
 import { findingExportQuerySchema } from "./finding-export.ts";
 import {
@@ -54,6 +69,7 @@ import {
 } from "./verification-settings.ts";
 import { verificationSettingsSchema } from "./verification-settings.ts";
 import { agentOrganizationSchema } from "./agent-organization.ts";
+import { privateRepositorySchema } from "./private-repository-inputs.ts";
 import {
   githubIssueInputSchema,
   repositoryBranchesSchema,
@@ -188,15 +204,31 @@ const webhookKindQuery = z
   .strict();
 // Query values for operations whose handlers read the URL. MCP tools take them
 // as JSON and send them as query strings; each route still parses its own URL.
-// Activity and evidence saved at or after this time; see run-detail-updates.ts.
+// after: activity and evidence saved at or after this time; see
+// run-detail-updates.ts. view=results: only what the run found.
 export const runDetailQuery = z
-  .object({ after: z.iso.datetime().optional() })
+  .object({
+    after: z.iso.datetime().optional(),
+    view: z.literal("results").optional(),
+  })
+  .strict()
+  .refine(({ after, view }) => !after || !view, {
+    message: "Use after without view.",
+  });
+export const queuedStartWaitQuery = z
+  .object({
+    requestedAt: z.iso
+      .datetime()
+      .describe("requestedAt from the 202 response that queued this start."),
+  })
   .strict();
 export const customerQuerySchemas: Record<string, z.ZodObject> = {
   "GET /runs/{id}": runDetailQuery,
   "GET /runs/{id}/logs": runLogQuery,
+  "GET /agents/{id}/queued-start/wait": queuedStartWaitQuery,
   "GET /workspace/usage": projectUsageQuery,
   "GET /operator/overview": overviewQuery,
+  "GET /operator/ci": ciRunsQuery,
   "GET /operator/runs": operatorRunsQuery,
   "GET /operator/accounts": operatorAccountsQuery,
   "GET /operator/shared-runs/{id}": supportReadQuery,
@@ -216,6 +248,7 @@ export const customerQuerySchemas: Record<string, z.ZodObject> = {
   "DELETE /account/webhook": webhookKindQuery,
   "POST /account/webhook/test": webhookKindQuery,
   "GET /summary": workspaceSummaryQuerySchema,
+  "GET /issue-tracking/destinations": z.object({ tracker }).strict(),
   "GET /integrations/linear/issues": z
     .object({ query: z.string().max(200).optional() })
     .strict(),
@@ -227,6 +260,7 @@ export const customerQuerySchemas: Record<string, z.ZodObject> = {
     })
     .strict(),
   "GET /repositories/branches": repositoryBranchesSchema,
+  "GET /repositories/private/branches": privateRepositorySchema,
   "GET /reviews/media": reviewRepositorySchema
     .extend({
       sha: z.string().regex(/^[a-f0-9]{40}$/),
@@ -235,6 +269,7 @@ export const customerQuerySchemas: Record<string, z.ZodObject> = {
     .strict(),
 };
 export const customerInputSchemas: Record<string, z.ZodType> = {
+  "POST /repositories/private": privateRepositorySchema,
   "POST /workspace/data/deletions": runDataDeletionInput,
   "POST /workspace/data/deletions/{id}/retry": runDataRetryInput,
   "PUT /workspace/data": workspaceDataUpdateInput,
@@ -264,6 +299,7 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "POST /workspace/transfer": workspaceTransferInput,
   "PATCH /workspace/members/{id}": workspaceRoleInput,
   "POST /diagnostics/browser": browserDiagnosticSchema,
+  "POST /feedback": feedbackSchema,
   "POST /findings/{id}/github-issue": githubIssueInputSchema,
   "POST /runs/{id}/budget": runBudgetSchema,
   "POST /runs/{id}/support-access": supportAccessSchema,
@@ -324,6 +360,10 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "PUT /regressions/{id}": regressionSettingsSchema,
   "PUT /findings/{id}/group": groupingSchema,
   "PUT /findings/{id}/attachments": attachmentSelectionSchema,
+  "PUT /projects/{id}/issue-access": issueAccessInput,
+  "PUT /projects/{id}/issue-tracking": issueSettingsInput,
+  "POST /projects/{id}/issue-preview": issuePreviewInput,
+  "POST /projects/{id}/issue": issueActionInput,
   "POST /findings/{id}/linear": linearFindingInputSchema,
   "POST /findings/{id}/linear/search": linearSearchSchema,
   "PUT /projects/{id}/linear": linearProjectSchema,
@@ -359,6 +399,10 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "POST /tokens": tokenSchema,
   "POST /account/webhook/test": empty,
   "PUT /operator/accounts/{userId}/allowance": allowanceChangeSchema,
+  "PUT /operator/limits": platformLimitChangeSchema,
+  "POST /operator/admins/match": operatorMatchSchema,
+  "PUT /operator/admins/{userId}": operatorChangeSchema,
+  "DELETE /operator/admins/{userId}": operatorRemovalSchema,
   "PUT /operator/accounts/{userId}/cost-reconciliation":
     costReconciliationSchema,
 };

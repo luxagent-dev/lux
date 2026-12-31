@@ -1,3 +1,5 @@
+import { matchesRunHistory } from "../../src/run-history.ts";
+import { regressionOutcome } from "../../src/regression-result.ts";
 import {
   findingTagsSchema,
   hasFindingTag,
@@ -67,6 +69,7 @@ import {
 import { screenshotSvg, type DemoPage } from "./demo-pages.ts";
 import { ACTIVE, demoUsage } from "./demo-usage.ts";
 import type { RepairSettings } from "../../src/repair-plan.ts";
+import { personalProfileInput } from "../../src/workspace-inputs.ts";
 import {
   DEFAULT_AGENT_NAME,
   DEFAULT_TEST,
@@ -176,6 +179,15 @@ export function createServer(db: Db, onChange: () => void) {
   const repeatBugCount = (runId: string) =>
     db.findings.filter((item) => item.runId === runId && repeatBugFinding(item))
       .length;
+  const runFindingTitle = (item: Run) => {
+    const id =
+      item.repair?.findingId ??
+      item.nativeCheck?.findingId ??
+      item.fixCheck?.findingId;
+    return id
+      ? db.findings.find((finding) => finding.id === id)?.title
+      : undefined;
+  };
   const runSummary = (item: Run) => ({
     id: item.id,
     agentId: item.agentId,
@@ -187,9 +199,16 @@ export function createServer(db: Db, onChange: () => void) {
     projectId: item.snapshot.project.id,
     agentName: item.snapshot.agent.name,
     completedAt: item.completedAt,
-    fixCheck: item.fixCheck,
+    projectName: item.snapshot.project.name,
+    uncertainWrite: item.uncertainWrite,
+    regressionResult:
+      item.snapshot.agent.nativeRegression || item.snapshot.agent.regression
+        ? regressionOutcome(item)
+        : undefined,
+    fixCheck: item.nativeCheck || item.fixCheck,
     fixResult: item.fixResult,
     repairFindingId: item.repair?.findingId,
+    findingTitle: runFindingTitle(item),
     repairResult: item.repairResult,
     newBugs: newBugCount(item.id),
     repeatBugs: repeatBugCount(item.id),
@@ -321,9 +340,11 @@ export function createServer(db: Db, onChange: () => void) {
               item.state,
               item.stopReason,
               item.snapshot.agent.name,
+              runFindingTitle(item),
             ]),
         )
-        .map(runSummary);
+        .map(runSummary)
+        .filter((run) => matchesRunHistory(run, input));
     if (kind === "finding")
       items = newest(db.findings)
         .filter(
@@ -1453,7 +1474,13 @@ export function createServer(db: Db, onChange: () => void) {
         ],
         current: userId,
         actor: userId,
+        profile: db.profile,
       });
+    if (path === "/api/workspace/profile" && method === "PUT") {
+      db.profile = personalProfileInput.parse(input);
+      bump();
+      return json(db.profile);
+    }
     if (path === "/api/approvals" && method === "GET")
       return json({ grants: [], requests: [] });
     if (path === "/api/account/webhook/email" && method === "GET")
@@ -2322,7 +2349,7 @@ export function createServer(db: Db, onChange: () => void) {
       );
       ensure(
         !known?.private,
-        `Lux can't read ${repository}. Check its name and that it is public.`,
+        `Lux can't read ${repository}. Check its name. If it is private, it must be added from your connected GitHub account.`,
         409,
       );
       // The demo asks GitHub nothing, so it can't name another repository's
@@ -2433,6 +2460,12 @@ export function createServer(db: Db, onChange: () => void) {
       return json({ requested: true });
     if (path === "/api/account/launch-defaults") {
       if (method === "PATCH" || method === "PUT") {
+        ensure(
+          !input.applyToExistingAgents &&
+            input.confirmScheduleChanges === undefined,
+          "This action isn’t available in the demo.",
+          404,
+        );
         if (typeof input.model === "string")
           db.launchDefaults.model = currentModel(
             input.model as typeof db.launchDefaults.model,
@@ -2440,8 +2473,6 @@ export function createServer(db: Db, onChange: () => void) {
         if (typeof input.verificationMaxMinutes === "number")
           db.launchDefaults.verificationMaxMinutes =
             input.verificationMaxMinutes;
-        if (input.applyToExistingAgents)
-          for (const item of db.agents) item.model = db.launchDefaults.model;
         bump();
       }
       return json(db.launchDefaults);
@@ -2507,6 +2538,8 @@ export function createServer(db: Db, onChange: () => void) {
           .sort((x, y) => x.kind.localeCompare(y.kind))
           .map((hook) => webhookStatus(hook.kind)),
       );
+    if (path === "/api/account/webhook/recipients" && method === "GET")
+      return json({ recipients: [] });
     if (path === "/api/account/webhook") {
       if (method === "GET")
         return json(webhookStatus(db.webhooks[0]?.kind ?? ""));
@@ -2761,6 +2794,8 @@ export function createServer(db: Db, onChange: () => void) {
     if (path === "/api/integrations/github/start") {
       connectGithub();
       const returnTo = target.searchParams.get("returnTo");
+      if (!agentId && returnTo === "create-agent")
+        return { search: "", hash: "agents/create" };
       if (!agentId && (returnTo === "reviews" || returnTo === "checks"))
         return { search: "", hash: returnTo };
       if (

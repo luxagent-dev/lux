@@ -16,7 +16,7 @@ import type { Run } from "./domain.ts";
 import { ensure, redact, secretVariants } from "./domain.ts";
 import type { AgentsAPI } from "./provider.ts";
 import { log, withLogContext } from "./operational-logs.ts";
-import { publishRepair, repairGithub } from "./repair-github.ts";
+import { publishRepair, repairPublisher } from "./repair-github.ts";
 
 // Files downloaded at the same time. Each is at most a few megabytes.
 const DOWNLOADS = 5;
@@ -65,6 +65,8 @@ export async function retainNativeArtifacts(
   secrets: string[],
   publish = true,
 ) {
+  // Files from this sandbox can hold a private repository's code.
+  if (run.investigation?.private) return;
   if (run.nativeArtifactsSaved === turnId) return;
   await withArtifactInventory(api, run.sessionId!, turnId, () =>
     retainArtifactPass(store, run, api, turnId, secrets, publish),
@@ -87,7 +89,9 @@ async function retainArtifactPass(
       a.path.startsWith(outputs),
   );
   await retainGeneratedFiles(store, run, api, turnId, artifacts, secrets);
-  const saved = await store.forRun("evidence", run.id, false);
+  const saved = await store.forRun("evidence", run.id, false, {
+    trace: false,
+  });
   const findings = await store.forRun("finding", run.id);
   // Evidence is immutable. Reuse only its body within this pass, without
   // retaining screenshots or recordings in the cache.
@@ -119,11 +123,20 @@ async function retainArtifactPass(
   // finding links. Repeated output links reuse this pass's immutable bodies.
   const loadBodies = async () => {
     if (bodiesLoaded) return;
-    for (const finding of findings) {
-      for (const id of finding.evidenceIds) {
-        if (evidenceBodies.has(id)) continue;
-        const source = await store.get("evidence", id);
-        const body = String(source.observation.body || "");
+    const summaries = new Map(saved.map((item) => [item.id, item]));
+    const linked = [...new Set(findings.flatMap((f) => f.evidenceIds))];
+    // Each step can hold a screenshot, so load a few at a time.
+    for (let offset = 0; offset < linked.length; offset += 8) {
+      const bodies = await Promise.all(
+        linked.slice(offset, offset + 8).map(async (id) => {
+          const summary = summaries.get(id);
+          const source = summary
+            ? await store.hydrate(summary)
+            : await store.get("evidence", id);
+          return [id, String(source.observation.body || "")] as const;
+        }),
+      );
+      for (const [id, body] of bodies) {
         evidenceBodies.set(id, body);
         for (const path of body.match(
           /\/workspace\/outputs\/[A-Za-z0-9_./-]+\.(?:mp4|webm)/gi,
@@ -201,7 +214,10 @@ async function retainArtifactPass(
       }),
     );
   if (wanted.length) await loadBodies();
-  const save = async (artifact: (typeof artifacts)[number], bytes: Buffer) => {
+  const evidenceFor = (
+    artifact: (typeof artifacts)[number],
+    bytes: Buffer,
+  ): Parameters<PostgresStore["withUploads"]>[0][number] => {
     const recording = /\.(mp4|webm)$/i.test(artifact.path);
     const png = artifact.path.endsWith(".png");
     const jpeg = /\.jpe?g$/i.test(artifact.path);
@@ -219,7 +235,7 @@ async function retainArtifactPass(
         "Invalid screenshot artifact.",
         502,
       );
-    const retained = await store.insert("evidence", {
+    return {
       runId: run.id,
       phase: run.phase,
       kind: "agent_artifact",
@@ -249,7 +265,12 @@ async function retainArtifactPass(
               }
             : { body: redact(bytes.toString("utf8"), secrets) }),
       },
-    });
+    };
+  };
+  const link = async (
+    artifact: (typeof artifacts)[number],
+    retained: { id: string },
+  ) => {
     for (const finding of findings) {
       if (
         finding.evidenceIds.some((id) =>
@@ -264,8 +285,9 @@ async function retainArtifactPass(
       }
     }
   };
-  // Download a few files together, then save them in order. A failed download
-  // stops the pass there, so a retry continues after the files already saved.
+  // Download a few files together, store them together, then save their records
+  // in order. A failed download stops the pass there, so a retry continues after
+  // the files already saved.
   for (let start = 0; start < wanted.length; start += DOWNLOADS) {
     const batch = wanted.slice(start, start + DOWNLOADS);
     const files = await Promise.allSettled(
@@ -273,10 +295,24 @@ async function retainArtifactPass(
         api.artifactFile(run.sessionId!, turnId, artifact.path, maxBytes),
       ),
     );
-    for (const [index, file] of files.entries()) {
-      if (file.status === "rejected") throw file.reason;
-      await save(batch[index]!.artifact, file.value);
-    }
+    const ready: ReturnType<typeof evidenceFor>[] = [];
+    let failure: { reason: unknown } | undefined;
+    for (const [index, file] of files.entries())
+      try {
+        if (file.status === "rejected") throw file.reason;
+        ready.push(evidenceFor(batch[index]!.artifact, file.value));
+      } catch (reason) {
+        failure = { reason };
+        break;
+      }
+    await store.withUploads(ready, async (uploads) => {
+      for (const [index, evidence] of ready.entries())
+        await link(
+          batch[index]!.artifact,
+          await store.insert("evidence", evidence, uploads[index]),
+        );
+    });
+    if (failure) throw failure.reason;
   }
   if (publish && run.repair && !run.repairResult) {
     const artifact = artifacts.find(
@@ -332,16 +368,7 @@ async function retainArtifactPass(
           },
         });
       }
-      const project = await store.get("project", run.snapshot.project.id);
-      ensure(
-        project.repairSettings?.enabled &&
-          project.repairSettings.repository === run.repair.repository &&
-          project.repairSettings.installationId ===
-            run.snapshot.project.repairSettings?.installationId,
-        "Repair access changed. Review the project before publishing.",
-        409,
-      );
-      const github = await repairGithub(store, project.repairSettings);
+      const github = await repairPublisher(store, run);
       await publishRepair(store, run, raw, github);
     }
   }

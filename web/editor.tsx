@@ -1,22 +1,41 @@
+import { useUnsavedChanges } from "./use-unsaved-changes";
+import { MODELS } from "../src/models.ts";
+import { SettingRoot } from "./ui";
+import { useContext as useInline } from "react";
+import { InlineId } from "./ui";
 import { ReadError, useRead } from "./read-error.tsx";
 import {
-  ScheduleKey,
+  creditsOffered,
+  ModelNeedsKey,
+  SchedulePayment,
+  suggestedPayment,
+  unpayable,
   type OpenProviderKeys,
 } from "./schedule/schedule-key.tsx";
 import { agentBrief, MAX_AGENT_BRIEF_LENGTH } from "../src/agent-brief.ts";
 import { ProviderKeySelect } from "./provider-key-select.tsx";
 import { CliSelection } from "./cli-selection.tsx";
-import { ProjectFiles } from "./project-files.tsx";
-import { HistorySelect } from "./history.tsx";
-import { ApiTokenSelection, SavedApiTokens } from "./api-credentials.tsx";
+import { ProjectFiles, useProjectFiles } from "./project-files.tsx";
+import { AgentAlerts, alertSummary, useAlertPlaces } from "./agent-alerts.tsx";
 import {
-  COST_LIMIT_FIELD,
-  COST_LIMIT_OVERAGE,
-  COST_LIMIT_STOP,
-  TIME_LIMIT_FIELD,
-} from "../src/run-cost-copy.ts";
+  ContractGoals,
+  emptyContractImport,
+  type ContractImport,
+} from "./contract-goals.tsx";
+import { countOf, EditorSetting, lines } from "./editor-setting.tsx";
+import { RunLimitsRow } from "./run-limits-row.tsx";
+import { Input as TextField, InputArea as TaskArea } from "./arc/field.tsx";
+import { Select as ProjectSelect } from "./arc/select.tsx";
+import { keepPage } from "./leave.ts";
+import { HistorySelect } from "./history.tsx";
+import {
+  ApiTokenSelection,
+  SavedApiTokens,
+  useApiTokens,
+} from "./api-credentials.tsx";
 import {
   useCallback,
+  useEffect,
   useMemo,
   useState,
   type FormEvent,
@@ -25,24 +44,22 @@ import {
 import { Button } from "@cloudflare/kumo/components/button";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Collapsible } from "./ui.tsx";
-import { Dialog } from "@cloudflare/kumo/components/dialog";
+
 import { Input, InputArea } from "@cloudflare/kumo/components/input";
 import { Select } from "@cloudflare/kumo/components/select";
 import { PlusIcon, TrashIcon } from "./icons.tsx";
 import { HTTP_METHODS, isDefaultScope } from "../src/scope-rules.ts";
 import { MAX_RUN_MINUTES } from "../src/run-limits.ts";
-import { bugAlertEvents, savedAlerts, shownAlerts } from "../src/bug-alerts.ts";
+import { settingsAdvice, suggestedCostCents } from "../src/run-advice.ts";
+import { cliLabel } from "../src/cli-catalog.ts";
+import { bugAlertEvents, shownAlerts } from "../src/bug-alerts.ts";
 import type {
   Agent,
   ContractExpectation,
+  PaymentMethod,
   ProjectInput,
 } from "../src/domain.ts";
 import { projectRevision } from "../src/project-revision.ts";
-import {
-  importOpenApi,
-  importWorkflow,
-  type ImportedContract,
-} from "../src/product-contracts.ts";
 import type { SoftwarePlan } from "../src/software-plan.ts";
 import {
   localDateTimeInput,
@@ -60,6 +77,7 @@ import {
   browserTimeZone,
   cronFor,
   DEFAULT_TIME,
+  describeCron,
   describeSchedule,
   EVERY_DAY,
   monthlyRunLimit,
@@ -74,9 +92,9 @@ import {
   currentModel,
   DEFAULT_MODEL,
   MODEL_IDS,
-  MODELS,
   modelProvider,
   modelRates,
+  supportsCredits,
   type ModelId,
 } from "../src/models.ts";
 import { EXECUTIONS, type Execution } from "../src/execution.ts";
@@ -109,6 +127,7 @@ type ScopeRow = {
 type Draft = {
   model?: ModelId;
   providerKeyId?: string | null;
+  schedulePaymentMethod?: PaymentMethod;
   execution?: Execution;
   connectorId: string;
   projectId: string;
@@ -182,6 +201,57 @@ const newRule = (): ScopeRow => ({
   effect: "resource",
 });
 
+// The role Lux saves when nobody writes one.
+const DEFAULT_ROLE = "Customer";
+const defaultModel = (state: State) =>
+  (state.defaultModel as ModelId | undefined) || DEFAULT_MODEL;
+const isCost = (text: string) =>
+  /^\d{1,4}(?:\.\d{1,2})?$/.test(text.trim()) && Number(text) > 0;
+const isWhole = (text: string, max: number) =>
+  /^\d+$/.test(text.trim()) && Number(text) >= 1 && Number(text) <= max;
+
+const goalKey = ({ source }: ContractExpectation) =>
+  `${source.kind}:${source.name}:${source.location}`;
+const takeFocus = (element: HTMLElement | null) => element?.focus();
+
+/** What a setting's own fields refuse. They are not in the form. */
+function settingProblem(draft: Draft) {
+  const problem = (setting: string, message: string) => ({ setting, message });
+  if (draft.scheduled) {
+    if (draft.scheduleType === "cron") {
+      if (!draft.cronExpression.trim())
+        return problem("schedule", "Enter a cron expression.");
+      if (!draft.scheduleTimeZone.trim())
+        return problem("schedule", "Enter a time zone.");
+    } else {
+      if (!isWhole(draft.intervalMinutes, 10080))
+        return problem("schedule", "Enter an interval of 1 to 10,080 minutes.");
+      if (!draft.scheduleStart || !draft.scheduleEnd)
+        return problem("schedule", "Enter a start time and an end time.");
+      if (!draft.scheduleDays.length)
+        return problem("schedule", "Choose at least one day.");
+    }
+    if (!isWhole(draft.maxRunsPerMonth, 1000))
+      return problem("schedule", "Enter 1 to 1,000 runs a month.");
+    if (draft.maxScheduledRuns && !isWhole(draft.maxScheduledRuns, 1000))
+      return problem("schedule", "Stop after 1 to 1,000 runs.");
+  }
+  if (draft.maxFindings.trim() && !isWhole(draft.maxFindings, 50))
+    return problem("findings", "Enter a number from 1 to 50.");
+  if (draft.rules.some((rule) => !rule.path.trim()))
+    return problem("scope", "Enter a path for each rule.");
+  return undefined;
+}
+
+function scheduleValue(draft: Draft) {
+  if (!draft.scheduled) return "Off";
+  if (draft.scheduleType === "cron")
+    return describeCron(draft.cronExpression) ?? draft.cronExpression;
+  return draft.intervalMinutes === "1"
+    ? "Every minute"
+    : `Every ${draft.intervalMinutes} minutes`;
+}
+
 function draftFor(editor: EditorState, state: State): Draft {
   const project =
     editor.type === "project" && editor.id
@@ -200,10 +270,21 @@ function draftFor(editor: EditorState, state: State): Draft {
       method,
     })),
   );
+  // A pricier default model starts with a cost limit that gives it room.
+  const startingCents = Math.max(
+    DEFAULT_TEST.maxCostCents,
+    suggestedCostCents(defaultModel(state)),
+  );
   return {
     // A new agent omits its model so the account default applies.
     model: currentModel(source?.model),
     providerKeyId: source?.providerKeyId,
+    // A schedule from before this choice pays with a key.
+    schedulePaymentMethod:
+      source?.schedulePaymentMethod ??
+      (!editor.copy && (source?.intervalMinutes || source?.cronExpression)
+        ? "customer_key"
+        : undefined),
     execution: source?.execution,
     connectorId: source?.connectorId ?? "",
     projectId:
@@ -228,7 +309,7 @@ function draftFor(editor: EditorState, state: State): Draft {
       : (source?.name ?? ""),
     task: source ? agentBrief(source) : (editor.draft?.task ?? ""),
     expectations: source?.expectations ?? [],
-    role: source?.role ?? "Customer",
+    role: source && source.role !== DEFAULT_ROLE ? source.role : "",
     rules,
     strictBrowserScope: source?.strictBrowserScope ?? false,
     requireCleanup: source ? source.requireCleanup : false,
@@ -236,9 +317,11 @@ function draftFor(editor: EditorState, state: State): Draft {
     software: source?.software,
     maxFindings: String(source?.maxFindings ?? DEFAULT_TEST.maxFindings),
     maxMinutes: String(source?.maxMinutes ?? DEFAULT_TEST.maxMinutes),
-    maxCostDollars: source?.maxCostCents
-      ? (source.maxCostCents / 100).toFixed(2)
-      : (DEFAULT_TEST.maxCostCents / 100).toFixed(2),
+    maxCostDollars: (
+      (source
+        ? (source.maxCostCents ?? DEFAULT_TEST.maxCostCents)
+        : startingCents) / 100
+    ).toFixed(2),
     scheduled:
       !editor.copy &&
       Boolean(source?.intervalMinutes || source?.cronExpression),
@@ -298,7 +381,9 @@ const actionFor = (editor: EditorState) =>
 
 export function EditorDialog({
   openProviderKeys,
-  providerKeyDialog,
+  openConnections,
+  windowOpen,
+  windows,
   editor,
   state,
   request,
@@ -311,12 +396,15 @@ export function EditorDialog({
 }: {
   editor: EditorState;
   openProviderKeys: OpenProviderKeys;
-  providerKeyDialog: ReactNode;
+  openConnections: () => void;
+  windowOpen: boolean;
+  /** Windows that open over this one, so its fields stay as they are. */
+  windows: ReactNode;
   state: State;
   request: RequestFn;
   close: () => void;
   refresh: () => Promise<void>;
-  start: (agentId: string) => void;
+  start: (agent: Agent) => void;
   notify: (message: string) => void;
   confirmChoice: (
     title: string,
@@ -332,10 +420,43 @@ export function EditorDialog({
     state.runs.some(
       (run) => run.agentId === editor.id && !terminalRun(run.state),
     );
-  const [defaults] = useState(() => draftFor(editor, state));
+  const [defaults, setDefaults] = useState(() => draftFor(editor, state));
+  const [credentialSaves, setCredentialSaves] = useState(0);
   const [draft, setDraft] = useState(defaults);
-  const selectedModel =
-    draft.model || (state.defaultModel as ModelId) || DEFAULT_MODEL;
+  const inline = useInline(InlineId) === "editor",
+    dirty = JSON.stringify(defaults) !== JSON.stringify(draft);
+
+  // The account default is only for new agents.
+  const modelOf = (values: Draft) =>
+    values.model || (editingExisting ? DEFAULT_MODEL : defaultModel(state));
+  const selectedModel = modelOf(draft);
+  const schedulePaymentOf = (values: Draft) =>
+    values.schedulePaymentMethod ??
+    (creditsOffered(state, {
+      model: modelOf(values),
+      execution: values.execution,
+    })
+      ? suggestedPayment(state, modelOf(values))
+      : "customer_key");
+  // Credits can't pay for every model, so a schedule may have to change to a key.
+  const savedSchedulePayment = (values: Draft) =>
+    !supportsCredits(modelOf(values), values.execution)
+      ? values.schedulePaymentMethod && "customer_key"
+      : values.scheduled
+        ? schedulePaymentOf(values)
+        : undefined;
+  // A saved agent whose key went away can still be edited on its provider.
+  const saved = editingExisting
+    ? state.agents.find((item) => item.id === editor.id)
+    : undefined;
+  const needsKey =
+    (editor.type === "agent" || editor.type === "setup") &&
+    !(saved && modelProvider(saved.model) === modelProvider(selectedModel)) &&
+    unpayable(state, {
+      model: selectedModel,
+      execution: draft.execution,
+      providerKeyId: draft.providerKeyId,
+    });
   const rates = modelRates(selectedModel);
   const models = state.allowedModels ?? MODEL_IDS;
   const executions = state.availableExecutions ?? ["openai_hosted"];
@@ -353,39 +474,39 @@ export function EditorDialog({
     draft.requireCleanup;
   const [error, setError] = useState("");
   const [scopeError, setScopeError] = useState("");
-  const [scopeOpen, setScopeOpen] = useState(false);
+  const [openSetting, setOpenSetting] = useState("");
+  const [settingError, setSettingError] = useState({
+    setting: "",
+    message: "",
+  });
+  // Low settings are fine, but only when someone means them.
+  const [asking, setAsking] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [filesBusy, setFilesBusy] = useState(false);
   const [projectOptionsOpen, setProjectOptionsOpen] = useState(
     editor.type === "project" && Boolean(editor.id),
   );
-  const [agentOptionsOpen, setAgentOptionsOpen] = useState(false);
-  const [optionsOpen, setOptionsOpen] = useState(
-    Boolean(editor.id || editor.copy || editor.rerun),
-  );
-  const [contractPreview, setContractPreview] =
-    useState<ImportedContract | null>(null);
-  const [selectedGoals, setSelectedGoals] = useState<number[]>([]);
-  const [contractError, setContractError] = useState("");
-  const [workflowName, setWorkflowName] = useState("");
-  const [workflowText, setWorkflowText] = useState("");
+  const [contract, setContract] = useState<ContractImport>(emptyContractImport);
   const projectItems = useMemo(
     () =>
       Object.fromEntries(
         state.projects.map((project) => [
           project.id,
-          // A repository's name already says where it is.
-          project.name === projectRepository(project)
-            ? project.name
-            : project.name && project.name !== project.origin
+          !project.name
+            ? project.origin
+            : // The address is only needed to tell two projects apart.
+              state.projects.some(
+                  (other) =>
+                    other.id !== project.id && other.name === project.name,
+                )
               ? `${project.name} · ${project.origin}`
-              : project.origin,
+              : project.name,
         ]),
       ),
     [state.projects],
   );
   const update = <K extends keyof Draft>(key: K, value: Draft[K]) =>
     setDraft((current) => ({ ...current, [key]: value }));
+  useEffect(() => keepPage(), []);
   // Credentials, files and branches belong to the project they were chosen in.
   const changeProject = (projectId: string) =>
     setDraft((current) => ({
@@ -421,77 +542,149 @@ export function EditorDialog({
       ),
     }));
   };
-  const showContract = (imported: ImportedContract) => {
-    setContractPreview(imported);
-    setSelectedGoals(
-      imported.expectations.slice(0, 100).map((_, index) => index),
-    );
-    setContractError("");
-  };
-  const addContractGoals = () => {
-    if (!contractPreview || !selectedGoals.length) return;
-    const additions = selectedGoals.map(
-      (index) => contractPreview.expectations[index]!,
-    );
-    const keys = new Set(
-      additions.map(
-        (item) =>
-          `${item.source.kind}:${item.source.name}:${item.source.location}`,
-      ),
-    );
+  const addContractGoals = (additions: ContractExpectation[]) => {
+    const keys = new Set(additions.map(goalKey));
     const retained = draft.expectations.filter(
-      (item) =>
-        !keys.has(
-          `${item.source.kind}:${item.source.name}:${item.source.location}`,
-        ),
+      (item) => !keys.has(goalKey(item)),
     );
-    if (retained.length + additions.length > 100) {
-      setContractError("An agent can have at most 100 contract goals.");
-      return;
-    }
-    if (JSON.stringify([...retained, ...additions]).length > 60_000) {
-      setContractError(
-        "Contract goals must fit within 60 KB. Select fewer goals.",
-      );
-      return;
-    }
+    if (retained.length + additions.length > 100)
+      return "An agent can have at most 100 contract goals.";
+    if (JSON.stringify([...retained, ...additions]).length > 60_000)
+      return "Contract goals must fit within 60 KB. Select fewer goals.";
     setDraft((current) => ({
       ...current,
       expectations: [...retained, ...additions],
-      rules: [
-        ...current.rules,
-        ...additions
-          .filter(
-            (item, index, all) =>
-              all.findIndex(
-                (other) =>
-                  other.method === item.method && other.path === item.path,
-              ) === index,
-          )
-          .filter(
-            (item) =>
-              !current.rules.some(
-                (rule) =>
-                  rule.method === item.method &&
-                  rule.path === item.path &&
-                  rule.purpose === "test",
-              ),
-          )
-          .map((item) => ({
-            id: crypto.randomUUID(),
-            method: item.method,
-            path: item.path,
-            purpose: "test" as const,
-            effect: "resource" as const,
-          })),
-      ],
+      // The hosted sandbox can't enforce path rules, and without any the goals
+      // are already in scope.
+      rules: hostedSandbox
+        ? current.rules
+        : [
+            ...current.rules,
+            ...additions
+              .filter(
+                (item, index, all) =>
+                  all.findIndex(
+                    (other) =>
+                      other.method === item.method && other.path === item.path,
+                  ) === index,
+              )
+              .filter(
+                (item) =>
+                  !current.rules.some(
+                    (rule) =>
+                      rule.method === item.method &&
+                      rule.path === item.path &&
+                      rule.purpose === "test",
+                  ),
+              )
+              .map((item) => ({
+                id: crypto.randomUUID(),
+                method: item.method,
+                path: item.path,
+                purpose: "test" as const,
+                effect: "resource" as const,
+              })),
+          ],
     }));
-    setContractPreview(null);
-    setScopeOpen(true);
+    return undefined;
   };
 
-  async function save(runNow: boolean) {
-    if (saving || filesBusy) return;
+  const forAgent = editor.type === "agent" || editor.type === "setup";
+  const newAgent =
+    editor.type === "setup" || (editor.type === "agent" && !editor.id);
+  const forApp = editor.type === "agent" && !repository && !!draft.projectId;
+  const hasFiles = Boolean(state.hosted) && forApp;
+  const tokens = useApiTokens({
+    projectId: forApp ? draft.projectId : "",
+    selected: draft.apiCredentials,
+    savedCredentials: state.savedCredentials?.[draft.projectId],
+    request,
+  });
+  const projectFiles = useProjectFiles({
+    projectId: draft.projectId,
+    enabled: hasFiles,
+    selected: draft.inputFiles,
+    select: (change) =>
+      setDraft((current) => ({
+        ...current,
+        inputFiles: change(current.inputFiles),
+      })),
+    request,
+  });
+  const canConnect =
+    Boolean(state.hosted) &&
+    (!state.permissions || state.permissions.includes("credentials"));
+  const alerts = useAlertPlaces({
+    // Read again when the Connections window closes.
+    enabled: forAgent && canConnect && !windowOpen,
+    projectId: draft.projectId,
+    request,
+  });
+
+  const runSettings = {
+    model: selectedModel,
+    // A field that is still being filled in is not a low limit.
+    maxMinutes: isWhole(draft.maxMinutes, MAX_RUN_MINUTES)
+      ? Number(draft.maxMinutes)
+      : Number(defaults.maxMinutes),
+    maxCostCents: isCost(draft.maxCostDollars)
+      ? Math.round(Number(draft.maxCostDollars) * 100)
+      : undefined,
+  };
+  const advice = forAgent ? settingsAdvice(runSettings, models) : undefined;
+  // Billing keys belong to one provider.
+  const withModel = (current: Draft, model: ModelId): Draft => ({
+    ...current,
+    model,
+    providerKeyId:
+      modelProvider(model) === modelProvider(selectedModel)
+        ? current.providerKeyId
+        : null,
+  });
+  const changeModel = (model: ModelId) =>
+    setDraft((current) => {
+      const cents = Math.round(Number(current.maxCostDollars) * 100);
+      // A suggested cost follows the model. A cost someone typed stays.
+      const suggested =
+        cents === suggestedCostCents(selectedModel) ||
+        (newAgent && current.maxCostDollars === defaults.maxCostDollars);
+      return {
+        ...withModel(current, model),
+        ...(suggested
+          ? { maxCostDollars: (suggestedCostCents(model) / 100).toFixed(2) }
+          : {}),
+      };
+    });
+  const recommended = (): Draft => {
+    if (!advice) return draft;
+    const { model, maxMinutes, maxCostCents } = advice.recommended;
+    return {
+      ...(model === selectedModel ? draft : withModel(draft, model)),
+      maxMinutes: String(maxMinutes),
+      ...(maxCostCents === undefined
+        ? {}
+        : { maxCostDollars: (maxCostCents / 100).toFixed(2) }),
+    };
+  };
+  const setting = (id: string) => ({
+    open: openSetting === id,
+    setOpen: (open: boolean) => {
+      // A window opened from a setting returns to it.
+      if (!open && windowOpen) return;
+      setOpenSetting((current) => (open ? id : current === id ? "" : current));
+      if (!open)
+        setSettingError((current) =>
+          current.setting === id ? { setting: "", message: "" } : current,
+        );
+    },
+    error: settingError.setting === id ? settingError.message : undefined,
+  });
+  const alertValue = alertSummary(draft.notificationEvents, alerts.places);
+  const sites = lines(draft.additionalOrigins);
+
+  // The values come in, so "Use recommended and start" saves what it just set.
+  async function save(runNow: boolean, draft: Draft) {
+    if (saving || projectFiles.busy) return;
     setSaving(true);
     setError("");
     try {
@@ -527,6 +720,7 @@ export function EditorDialog({
               ? { providerKeyId }
               : {}),
             ...(execution !== defaults.execution ? { execution } : {}),
+            schedulePaymentMethod: savedSchedulePayment(draft),
             ...(maxCostDollars !== defaults.maxCostDollars
               ? { maxCostCents: Math.round(Number(maxCostDollars) * 100) }
               : {}),
@@ -556,7 +750,17 @@ export function EditorDialog({
         );
         notify("Credential saved.");
         await refresh();
-        close();
+        if (inline) {
+          // The settings page has no window to close. Show what was saved.
+          const next = {
+            ...defaults,
+            projectId: draft.projectId,
+            credentialKind: draft.credentialKind,
+          };
+          setDefaults(next);
+          setDraft(next);
+          setCredentialSaves((value) => value + 1);
+        } else close();
         return;
       }
       if (editor.type === "project") {
@@ -583,12 +787,12 @@ export function EditorDialog({
         close();
         return;
       }
-      const role = draft.role.trim() || defaults.role;
+      const role = draft.role.trim() || DEFAULT_ROLE;
       const maxMinutes = Number(draft.maxMinutes.trim() || defaults.maxMinutes);
       const costText = draft.maxCostDollars.trim();
-      if (!/^\d{1,4}(?:\.\d{1,2})?$/.test(costText) || Number(costText) <= 0)
+      if (!isCost(costText))
         throw new Error(
-          "Enter a projected cost limit above $0 with at most two decimals.",
+          "Enter a cost limit above $0 with at most two decimals.",
         );
       const maxCostCents = Math.round(Number(costText) * 100);
       const maxFindings = Number(
@@ -679,26 +883,21 @@ export function EditorDialog({
         strictBrowserScope: draft.strictBrowserScope,
         requireCleanup: draft.requireCleanup,
         ...(repository ? { branch: draft.branch.trim() || null } : {}),
-        additionalOrigins: draft.additionalOrigins
-          .split(/\r?\n/)
-          .map((value) => value.trim())
-          .filter(Boolean),
+        additionalOrigins: lines(draft.additionalOrigins),
         rules: draft.rules.map(({ method, path, purpose, effect }) => ({
           methods: [method],
           path,
           purpose,
           effect,
         })),
-        mcpTools: draft.mcpTools
-          .split("\n")
-          .map((value) => value.trim())
-          .filter(Boolean),
+        mcpTools: lines(draft.mcpTools),
         apiCredentials: draft.apiCredentials,
         inputFiles: draft.inputFiles,
         software: draft.software,
         mode: maxFindings === 1 ? "first" : "coverage",
         model: draft.model,
         providerKeyId: draft.providerKeyId,
+        schedulePaymentMethod: savedSchedulePayment(draft),
         execution: draft.execution,
         connectorId:
           draft.execution === "local_worker" && draft.connectorId
@@ -769,29 +968,19 @@ export function EditorDialog({
       close();
       const created = editor.type === "setup" || !editor.id || editor.copy;
       if (created) window.location.hash = `agent/${savedAgent.id}`;
-      if (runNow) start(savedAgent.id);
+      if (runNow) start(savedAgent);
       else if (created) onCreated(savedAgent.id);
     } catch (cause) {
       const message =
         cause instanceof Error ? cause.message : "Could not save.";
       if (message.includes("Add a test path or MCP tool.")) {
-        setScopeError(
-          "In Limit test scope, add a path with Purpose set to Test." +
-            (editor.type === "agent"
-              ? " You can also select an MCP tool in Agent options."
-              : ""),
-        );
+        setScopeError("Add a path with Purpose set to Test.");
         setError("Check the custom scope rules.");
-        setScopeOpen(true);
-        setOptionsOpen(true);
-        requestAnimationFrame(() =>
-          document.getElementById("add-rule")?.focus(),
-        );
+        setOpenSetting("scope");
       } else {
         if (/(?:^|; )(?:agent\.)?rules[.:]/.test(message)) {
           setScopeError(message);
-          setScopeOpen(true);
-          setOptionsOpen(true);
+          setOpenSetting("scope");
         }
         setError(message);
       }
@@ -800,30 +989,43 @@ export function EditorDialog({
     }
   }
 
+  useUnsavedChanges(inline && dirty && !saving);
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    void save(
-      (event.nativeEvent as SubmitEvent).submitter?.id === "save-run-editor",
+    const runNow =
+      (event.nativeEvent as SubmitEvent).submitter?.id === "save-run-editor";
+    if (forAgent) {
+      setError("");
+      if (editor.type === "agent" && !draft.projectId)
+        return setError("Choose a project.");
+      const problem = settingProblem(draft);
+      setSettingError(problem ?? { setting: "", message: "" });
+      if (problem) return setOpenSetting(problem.setting);
+      if (runNow && advice) return setAsking(true);
+    }
+    void save(runNow, draft);
+  };
+  const stopAsking = () => {
+    setAsking(false);
+    requestAnimationFrame(() =>
+      document.getElementById("save-run-editor")?.focus(),
     );
   };
-  const openInvalidSection = (event: FormEvent<HTMLFormElement>) => {
-    const target = event.target as HTMLElement;
-    if (target.closest("[data-test-options]")) setOptionsOpen(true);
-    if (target.closest("[data-agent-options]")) setAgentOptionsOpen(true);
-    if (target.closest("[data-project-options]")) setProjectOptionsOpen(true);
-    if (target.closest("#scope-fields")) {
-      setScopeOpen(true);
-      setScopeError(
-        "Enter a path in Limit test scope, or remove the empty rule.",
-      );
-    }
+  const startWith = (values: Draft) => {
+    setAsking(false);
+    setDraft(values);
+    void save(true, values);
   };
 
   return (
-    <Dialog.Root
+    <SettingRoot
       open
       onOpenChange={(open) => {
-        if (!open && !saving) close();
+        if (open || saving) return;
+        // One step back at a time, so nothing that was typed is lost.
+        if (openSetting) setOpenSetting("");
+        else if (asking) stopAsking();
+        else close();
       }}
       disablePointerDismissal={saving}
     >
@@ -832,51 +1034,77 @@ export function EditorDialog({
         title={editorTitle(editor)}
         onClose={close}
         closeDisabled={saving}
-        wide={editor.type === "agent" || editor.type === "setup"}
+        wide={forAgent}
         footer={
-          <>
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={saving}
-              onClick={close}
-            >
-              Cancel
-            </Button>
-            {!editor.rerun ? (
-              <Button
-                id="save-editor"
-                form="editor-form"
-                type="submit"
-                disabled={saving || filesBusy}
+          asking ? (
+            <>
+              <p
+                className="editor-ask"
+                tabIndex={-1}
+                ref={takeFocus}
+                aria-describedby="low-settings"
               >
-                {editor.type === "setup" ||
-                (editor.type === "agent" && !editor.id && !editor.copy)
-                  ? "Save without running"
-                  : actionFor(editor)}
+                Start with low settings?
+              </p>
+              <Button type="button" variant="secondary" onClick={stopAsking}>
+                Back
               </Button>
-            ) : null}
-            {editor.rerun ||
-            editor.type === "setup" ||
-            (editor.type === "agent" && (!editor.id || editor.copy)) ? (
               <Button
-                id="save-run-editor"
+                type="button"
+                variant="secondary"
+                onClick={() => startWith(draft)}
+              >
+                Start anyway
+              </Button>
+              <Button
+                type="button"
                 className="primary-action"
-                form="editor-form"
-                type="submit"
-                disabled={saving || filesBusy}
+                onClick={() => startWith(recommended())}
               >
-                {editor.rerun ? "Save and run now" : "Start testing"}
+                Use recommended and start
               </Button>
-            ) : null}
-          </>
+            </>
+          ) : inline && !dirty ? null : (
+            <>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={saving}
+                onClick={inline ? () => setDraft(defaults) : close}
+              >
+                {inline ? "Discard" : "Cancel"}
+              </Button>
+              {!editor.rerun ? (
+                <Button
+                  id="save-editor"
+                  form="editor-form"
+                  type="submit"
+                  disabled={saving || projectFiles.busy || needsKey}
+                >
+                  {editor.type === "setup" ||
+                  (editor.type === "agent" && !editor.id && !editor.copy)
+                    ? "Save without running"
+                    : actionFor(editor)}
+                </Button>
+              ) : null}
+              {editor.rerun ||
+              editor.type === "setup" ||
+              (editor.type === "agent" && (!editor.id || editor.copy)) ? (
+                <Button
+                  id="save-run-editor"
+                  className="primary-action"
+                  form="editor-form"
+                  type="submit"
+                  disabled={saving || projectFiles.busy || needsKey}
+                >
+                  {editor.rerun ? "Save and run now" : "Start testing"}
+                </Button>
+              ) : null}
+            </>
+          )
         }
       >
-        <form
-          id="editor-form"
-          onSubmit={onSubmit}
-          onInvalid={openInvalidSection}
-        >
+        <form id="editor-form" onSubmit={onSubmit} inert={asking}>
           {editor.copy ? (
             <p className="hint">
               The copy uses credentials and connections from the selected
@@ -892,6 +1120,7 @@ export function EditorDialog({
           ) : null}
           {editor.type === "credential" ? (
             <CredentialFields
+              key={credentialSaves}
               request={request}
               draft={draft}
               projectItems={projectItems}
@@ -958,586 +1187,556 @@ export function EditorDialog({
           ) : (
             <>
               {editor.type === "setup" ? (
-                <section className="setup-section">
-                  <Input
-                    id="f-projectOrigin"
-                    autoFocus
-                    label={marker("Application URL", true)}
-                    type="url"
-                    required
-                    value={draft.projectOrigin}
-                    onValueChange={(value) => update("projectOrigin", value)}
-                    placeholder="https://staging.example.com"
-                  />
-                </section>
-              ) : state.bounded ? (
-                <HistorySelect
-                  kind="project"
-                  request={request}
-                  label="Project"
-                  value={draft.projectId}
-                  onChange={changeProject}
-                  initialItems={projectItems}
-                />
-              ) : (
-                <Select
-                  id="f-projectId"
-                  label={marker("Project", true)}
-                  aria-label="Project"
-                  value={draft.projectId || null}
-                  onValueChange={(value) => changeProject(String(value ?? ""))}
-                  items={projectItems}
-                  placeholder="Select project"
-                  required
-                />
-              )}
-              {repository ? (
                 <Input
-                  id="f-branch"
-                  label={marker("Branch", false)}
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  placeholder="Default branch"
-                  value={draft.branch}
-                  onValueChange={(value) => update("branch", value)}
+                  id="f-projectOrigin"
+                  autoFocus
+                  label={marker("Application URL", true)}
+                  type="url"
+                  required
+                  value={draft.projectOrigin}
+                  onValueChange={(value) => update("projectOrigin", value)}
+                  placeholder="https://staging.example.com"
                 />
               ) : null}
-              {editor.type === "agent" && draft.projectId && !repository ? (
-                <ApiTokenSelection
-                  projectId={draft.projectId}
-                  selected={draft.apiCredentials}
-                  request={request}
-                  change={(names) => update("apiCredentials", names)}
+              <RunLimitsRow
+                project={
+                  editor.type === "setup" ? undefined : state.bounded ? (
+                    <HistorySelect
+                      arc
+                      kind="project"
+                      request={request}
+                      label="Project"
+                      value={draft.projectId}
+                      onChange={changeProject}
+                      initialItems={projectItems}
+                    />
+                  ) : (
+                    <ProjectSelect
+                      label="Project"
+                      value={draft.projectId || null}
+                      onValueChange={(value) => changeProject(value ?? "")}
+                      items={projectItems}
+                      placeholder="Select project"
+                    />
+                  )
+                }
+                model={selectedModel}
+                allowed={models}
+                changeModel={changeModel}
+                minutes={draft.maxMinutes}
+                defaultMinutes={defaults.maxMinutes}
+                changeMinutes={(value) => update("maxMinutes", value)}
+                cost={draft.maxCostDollars}
+                changeCost={(value) => update("maxCostDollars", value)}
+                settings={runSettings}
+                advice={advice}
+                useRecommended={() => {
+                  setDraft(recommended());
+                  // The button that was pressed goes away.
+                  document.getElementById("f-model")?.focus();
+                }}
+                disabled={saving}
+              />
+              {needsKey ? (
+                <ModelNeedsKey
+                  state={state}
+                  agent={{ model: selectedModel, execution: draft.execution }}
+                  open={openProviderKeys}
+                  choose={(next) => {
+                    changeModel(next);
+                    // The button that was pressed goes away.
+                    document.getElementById("f-model")?.focus();
+                  }}
                 />
+              ) : null}
+              {runActive ? (
+                <p className="hint">Changes apply to the next run.</p>
               ) : null}
               {asksTask ? (
-                <section className="setup-section">
-                  <InputArea
-                    id="f-task"
-                    maxLength={MAX_AGENT_BRIEF_LENGTH}
-                    autoFocus={editor.type !== "setup"}
-                    label={marker(
-                      repository ? "What to look for" : "What should Lux test?",
-                      false,
-                    )}
-                    rows={5}
-                    value={draft.task}
-                    onValueChange={(value) => update("task", value)}
-                    placeholder={defaultTask}
-                  />
-                </section>
-              ) : null}
-              {state.hosted &&
-              editor.type === "agent" &&
-              draft.projectId &&
-              !repository ? (
-                <ProjectFiles
-                  key={draft.projectId}
-                  projectId={draft.projectId}
-                  busy={filesBusy || saving}
-                  setBusy={setFilesBusy}
-                  selected={draft.inputFiles}
-                  request={request}
-                  change={(ids) => update("inputFiles", ids)}
+                <TaskArea
+                  id="f-task"
+                  maxLength={MAX_AGENT_BRIEF_LENGTH}
+                  autoFocus={editor.type !== "setup"}
+                  label={marker(
+                    repository ? "What to look for" : "What should Lux test?",
+                    false,
+                  )}
+                  rows={4}
+                  value={draft.task}
+                  onValueChange={(value) => update("task", value)}
+                  placeholder={defaultTask}
                 />
               ) : null}
-              {state.hosted || editingExisting ? (
-                <>
-                  <div className="model-pricing">
-                    <label className="model-choice">
-                      Model
-                      <NativeSelect
-                        aria-label="Model"
-                        aria-describedby="editor-model-rates"
-                        value={selectedModel}
-                        disabled={saving}
-                        onChange={(event) => {
-                          const next = event.target.value as ModelId;
-                          if (
-                            modelProvider(next) !== modelProvider(selectedModel)
+              <div className="editor-settings">
+                {repository ? (
+                  <EditorSetting
+                    label="Branch"
+                    value={draft.branch.trim() || "Default"}
+                    changed={Boolean(draft.branch.trim())}
+                    {...setting("branch")}
+                  >
+                    <TextField
+                      id="f-branch"
+                      label="Branch"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      placeholder="Default branch"
+                      value={draft.branch}
+                      onValueChange={(value) => update("branch", value)}
+                    />
+                  </EditorSetting>
+                ) : null}
+                {hasFiles ? (
+                  <EditorSetting
+                    label="Files"
+                    value={
+                      projectFiles.busy
+                        ? "Saving…"
+                        : countOf(
+                            draft.inputFiles.map(
+                              (id) =>
+                                projectFiles.files?.find(
+                                  (file) => file.id === id,
+                                )?.name ?? "1 file",
+                            ),
+                            "files",
                           )
-                            update("providerKeyId", null);
-                          update("model", next);
-                        }}
+                    }
+                    changed={draft.inputFiles.length > 0}
+                    {...setting("files")}
+                  >
+                    <ProjectFiles
+                      project={projectFiles}
+                      selected={draft.inputFiles}
+                      change={(ids) => update("inputFiles", ids)}
+                    />
+                  </EditorSetting>
+                ) : null}
+                <EditorSetting
+                  label="Schedule"
+                  value={scheduleValue(draft)}
+                  changed={draft.scheduled}
+                  wide
+                  {...setting("schedule")}
+                >
+                  <ScheduleSettings draft={draft} update={update}>
+                    {draft.scheduled && !needsKey ? (
+                      <SchedulePayment
+                        state={state}
+                        model={selectedModel}
+                        execution={draft.execution}
+                        method={schedulePaymentOf(draft)}
+                        choose={(method) =>
+                          update("schedulePaymentMethod", method)
+                        }
+                        maxCostDollars={draft.maxCostDollars}
+                        selected={draft.providerKeyId}
+                        open={openProviderKeys}
+                      />
+                    ) : null}
+                  </ScheduleSettings>
+                </EditorSetting>
+                {state.hosted &&
+                !repository &&
+                (!draft.software || draft.software.clis?.length) ? (
+                  <EditorSetting
+                    label="Tools"
+                    value={countOf(
+                      (draft.software?.clis ?? []).map(cliLabel),
+                      "tools",
+                    )}
+                    changed={Boolean(draft.software?.clis?.length)}
+                    {...setting("tools")}
+                  >
+                    <CliSelection
+                      value={draft.software}
+                      change={(software) => update("software", software)}
+                    />
+                  </EditorSetting>
+                ) : null}
+                <EditorSetting
+                  label="Alerts"
+                  value={alertValue.value}
+                  low={alertValue.low}
+                  changed={
+                    shownAlerts(draft.notificationEvents).join() !==
+                    shownAlerts([...bugAlertEvents]).join()
+                  }
+                  {...setting("alerts")}
+                >
+                  <AgentAlerts
+                    events={draft.notificationEvents}
+                    change={(events) => update("notificationEvents", events)}
+                    places={alerts.places}
+                    hosted={Boolean(state.hosted)}
+                    canConnect={canConnect}
+                    connect={openConnections}
+                  />
+                </EditorSetting>
+                {repository ? null : (
+                  <>
+                    <EditorSetting
+                      label="API contract"
+                      value={
+                        contract.preview
+                          ? "Not added yet"
+                          : draft.expectations.length === 1
+                            ? "1 goal"
+                            : countOf(
+                                draft.expectations.map(({ goal }) => goal),
+                                "goals",
+                              )
+                      }
+                      low={Boolean(contract.preview)}
+                      changed={draft.expectations.length > 0}
+                      wide
+                      {...setting("contract")}
+                    >
+                      <ContractGoals
+                        value={contract}
+                        change={(patch) =>
+                          setContract((current) => ({ ...current, ...patch }))
+                        }
+                        saved={draft.expectations}
+                        add={addContractGoals}
+                        remove={(index) =>
+                          update(
+                            "expectations",
+                            draft.expectations.filter(
+                              (_, position) => position !== index,
+                            ),
+                          )
+                        }
+                      />
+                    </EditorSetting>
+                    {editor.type === "setup" ? null : (
+                      <EditorSetting
+                        label="MCP tools"
+                        value={countOf(lines(draft.mcpTools), "tools")}
+                        changed={Boolean(draft.mcpTools.trim())}
+                        {...setting("mcp")}
                       >
-                        {!models.includes(selectedModel) ? (
-                          <option value={selectedModel} disabled>
-                            {MODELS[selectedModel].name} (not allowed by
-                            workspace policy)
-                          </option>
-                        ) : null}
-                        {models.map((id) => (
-                          <option key={id} value={id}>
-                            {MODELS[id].name}
-                          </option>
-                        ))}
-                      </NativeSelect>
-                    </label>
+                        <TaskArea
+                          label="MCP tools Lux can use"
+                          rows={3}
+                          spellCheck={false}
+                          autoCapitalize="none"
+                          placeholder="logs/search"
+                          value={draft.mcpTools}
+                          onValueChange={(value) => update("mcpTools", value)}
+                        />
+                        <p className="hint">
+                          One connection and tool per line. Use connections
+                          saved in the project.
+                        </p>
+                      </EditorSetting>
+                    )}
+                    {tokens.shown ? (
+                      <EditorSetting
+                        label="API tokens"
+                        value={countOf(draft.apiCredentials, "tokens")}
+                        changed={draft.apiCredentials.length > 0}
+                        {...setting("tokens")}
+                      >
+                        <ApiTokenSelection
+                          tokens={tokens}
+                          selected={draft.apiCredentials}
+                          change={(names) => update("apiCredentials", names)}
+                        />
+                      </EditorSetting>
+                    ) : null}
+                    <EditorSetting
+                      label={showLimits ? "Test scope" : "Other sites"}
+                      value={
+                        draft.rules.length
+                          ? draft.rules.length === 1
+                            ? "1 rule"
+                            : `${draft.rules.length} rules`
+                          : countOf(sites, "sites")
+                      }
+                      changed={
+                        sites.length > 0 ||
+                        draft.rules.length > 0 ||
+                        draft.strictBrowserScope ||
+                        draft.requireCleanup
+                      }
+                      wide={showLimits}
+                      {...setting("scope")}
+                    >
+                      <TaskArea
+                        id="f-additionalOrigins"
+                        label="Other sites Lux can use"
+                        rows={3}
+                        spellCheck={false}
+                        autoCapitalize="none"
+                        placeholder="https://login.example.com"
+                        value={draft.additionalOrigins}
+                        onValueChange={(value) =>
+                          update("additionalOrigins", value)
+                        }
+                      />
+                      <p className="hint">
+                        One URL per line. These sites can receive the test
+                        login.
+                      </p>
+                      {showLimits ? (
+                        <>
+                          <Checkbox
+                            label="Apply these limits to images, scripts, and other page requests"
+                            checked={draft.strictBrowserScope}
+                            onCheckedChange={(value) =>
+                              update("strictBrowserScope", value)
+                            }
+                          />
+                          <Checkbox
+                            label="Require a cleanup plan before changing app data"
+                            checked={draft.requireCleanup}
+                            onCheckedChange={(value) =>
+                              update("requireCleanup", value)
+                            }
+                          />
+                          <ScopeEditor
+                            rules={draft.rules}
+                            error={scopeError}
+                            updateRule={updateRule}
+                            add={() => {
+                              setScopeError("");
+                              update("rules", [...draft.rules, newRule()]);
+                            }}
+                            remove={(id) => {
+                              setScopeError("");
+                              update(
+                                "rules",
+                                draft.rules.filter((rule) => rule.id !== id),
+                              );
+                            }}
+                          />
+                        </>
+                      ) : null}
+                    </EditorSetting>
+                  </>
+                )}
+                <EditorSetting
+                  label="Maximum findings"
+                  value={draft.maxFindings.trim() || defaults.maxFindings}
+                  changed={
+                    (draft.maxFindings.trim() || defaults.maxFindings) !==
+                    String(DEFAULT_TEST.maxFindings)
+                  }
+                  {...setting("findings")}
+                >
+                  <TextField
+                    id="f-maxFindings"
+                    label="Maximum findings"
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={50}
+                    placeholder={defaults.maxFindings}
+                    value={draft.maxFindings}
+                    onValueChange={(value) => update("maxFindings", value)}
+                  />
+                </EditorSetting>
+                {repository ? null : (
+                  <EditorSetting
+                    label="User role"
+                    value={draft.role.trim() || "Automatic"}
+                    changed={Boolean(draft.role.trim())}
+                    {...setting("role")}
+                  >
+                    <TextField
+                      id="f-role"
+                      label="User role"
+                      placeholder={DEFAULT_ROLE}
+                      value={draft.role}
+                      onValueChange={(value) => update("role", value)}
+                    />
+                  </EditorSetting>
+                )}
+                <EditorSetting
+                  label="Agent name"
+                  value={draft.agentName.trim() || "Automatic"}
+                  changed={Boolean(draft.agentName.trim())}
+                  {...setting("name")}
+                >
+                  <TextField
+                    id={editor.type === "setup" ? "f-agentName" : "f-name"}
+                    label="Agent name"
+                    maxLength={200}
+                    value={draft.agentName}
+                    onValueChange={(value) => update("agentName", value)}
+                    placeholder={
+                      repository ??
+                      suggestedAgentName(draft.task.trim() || defaultTask)
+                    }
+                  />
+                </EditorSetting>
+                {state.hosted ? (
+                  <EditorSetting
+                    label="Billing account"
+                    value={
+                      needsKey
+                        ? "No key"
+                        : draft.providerKeyId
+                          ? (state.billingKeys?.find(
+                              (key) =>
+                                key.id === draft.providerKeyId &&
+                                key.provider === modelProvider(selectedModel),
+                            )?.name ?? draft.providerKeyId)
+                          : "Default"
+                    }
+                    changed={Boolean(draft.providerKeyId)}
+                    {...setting("billing")}
+                  >
+                    {needsKey ? null : (
+                      <ProviderKeySelect
+                        keys={state.billingKeys}
+                        model={selectedModel}
+                        value={draft.providerKeyId}
+                        change={(value) => update("providerKeyId", value)}
+                        request={request}
+                        disabled={saving}
+                      />
+                    )}
                     <div id="editor-model-rates">
                       <p className="hint">
-                        ${rates.input / 1000000} input and $
+                        {MODELS[selectedModel].name} costs $
+                        {rates.input / 1000000} input and $
                         {rates.output / 1000000} output per million tokens.
                       </p>
                       {rates.pricingNote ? (
                         <p className="hint">{rates.pricingNote}.</p>
                       ) : null}
                     </div>
-                  </div>
-                  {state.hosted ? (
-                    <ProviderKeySelect
-                      keys={state.billingKeys}
-                      model={selectedModel}
-                      value={draft.providerKeyId}
-                      change={(value) => update("providerKeyId", value)}
-                      request={request}
-                      disabled={saving}
-                    />
-                  ) : null}
-                </>
-              ) : null}
-              {executions.length > 1 || executionUnavailable ? (
-                <label className="model-choice">
-                  Execution
-                  <NativeSelect
-                    aria-label="Execution"
-                    aria-describedby={
-                      executionUnavailable ? "execution-unavailable" : undefined
+                  </EditorSetting>
+                ) : null}
+                {executions.length > 1 || executionUnavailable ? (
+                  <EditorSetting
+                    label="Execution"
+                    value={
+                      executionUnavailable
+                        ? "Unavailable"
+                        : (state.connectors?.find(
+                            (item) =>
+                              selectedExecution === "local_worker" &&
+                              item.id === draft.connectorId,
+                          )?.name ?? EXECUTIONS[selectedExecution])
                     }
-                    value={selectedExecution}
-                    disabled={saving}
-                    onChange={(event) =>
-                      update("execution", event.target.value as Execution)
-                    }
+                    low={executionUnavailable}
+                    changed={selectedExecution !== "openai_hosted"}
+                    {...setting("execution")}
                   >
+                    <label className="model-choice">
+                      Execution
+                      <NativeSelect
+                        aria-label="Execution"
+                        aria-describedby={
+                          executionUnavailable
+                            ? "execution-unavailable"
+                            : undefined
+                        }
+                        value={selectedExecution}
+                        disabled={saving}
+                        onChange={(event) =>
+                          update("execution", event.target.value as Execution)
+                        }
+                      >
+                        {executionUnavailable ? (
+                          <option value={selectedExecution} disabled>
+                            {EXECUTIONS[selectedExecution]} (unavailable)
+                          </option>
+                        ) : null}
+                        {executions.map((id) => (
+                          <option key={id} value={id}>
+                            {EXECUTIONS[id]}
+                          </option>
+                        ))}
+                      </NativeSelect>
+                    </label>
                     {executionUnavailable ? (
-                      <option value={selectedExecution} disabled>
-                        {EXECUTIONS[selectedExecution]} (unavailable)
-                      </option>
+                      <p id="execution-unavailable" className="hint">
+                        {EXECUTIONS[selectedExecution]} is unavailable here.
+                        Choose Hosted sandbox to save this agent.
+                      </p>
+                    ) : selectedExecution === "local_worker" &&
+                      !draft.connectorId &&
+                      state.localTargets ? (
+                      <p className="hint">
+                        Runs in Podman on the computer running this Lux
+                        instance.
+                      </p>
                     ) : null}
-                    {executions.map((id) => (
-                      <option key={id} value={id}>
-                        {EXECUTIONS[id]}
-                      </option>
-                    ))}
-                  </NativeSelect>
-                </label>
-              ) : null}
-              {executionUnavailable ? (
-                <p id="execution-unavailable" className="hint">
-                  {EXECUTIONS[selectedExecution]} is unavailable here. Choose
-                  Hosted sandbox to save this agent.
-                </p>
-              ) : selectedExecution === "local_worker" &&
-                !draft.connectorId &&
-                state.localTargets ? (
-                <p className="hint">
-                  Runs in Podman on the computer running this Lux instance.
-                </p>
-              ) : null}
-              {selectedExecution === "local_worker" &&
-              state.connectors?.length ? (
-                <label>
-                  Private connector
-                  <NativeSelect
-                    aria-label="Private connector"
-                    value={draft.connectorId}
-                    disabled={saving}
-                    onChange={(event) =>
-                      update("connectorId", event.target.value)
+                    {selectedExecution === "local_worker" &&
+                    state.connectors?.length ? (
+                      <label className="model-choice">
+                        Private connector
+                        <NativeSelect
+                          aria-label="Private connector"
+                          value={draft.connectorId}
+                          disabled={saving}
+                          onChange={(event) =>
+                            update("connectorId", event.target.value)
+                          }
+                        >
+                          <option value="" disabled={!state.localTargets}>
+                            {state.localTargets
+                              ? "Local Lux worker"
+                              : "Select a connector"}
+                          </option>
+                          {state.connectors
+                            .filter(
+                              (item) =>
+                                !item.revokedAt ||
+                                item.id === draft.connectorId,
+                            )
+                            .map((item) => (
+                              <option
+                                key={item.id}
+                                value={item.id}
+                                disabled={!!item.revokedAt}
+                              >
+                                {item.name}
+                                {item.revokedAt
+                                  ? " (revoked)"
+                                  : item.healthy
+                                    ? ""
+                                    : " (offline or needs upgrade)"}
+                              </option>
+                            ))}
+                        </NativeSelect>
+                      </label>
+                    ) : null}
+                  </EditorSetting>
+                ) : null}
+                {editor.type === "setup" ? (
+                  <EditorSetting
+                    label="Project options"
+                    value={
+                      draft.projectName.trim() ||
+                      (draft.projectNotes.trim() ||
+                      draft.allowLocal ||
+                      draft.keepTestData
+                        ? "Changed"
+                        : "Default")
                     }
-                  >
-                    <option value="" disabled={!state.localTargets}>
-                      {state.localTargets
-                        ? "Local Lux worker"
-                        : "Select a connector"}
-                    </option>
-                    {state.connectors
-                      .filter(
-                        (item) =>
-                          !item.revokedAt || item.id === draft.connectorId,
-                      )
-                      .map((item) => (
-                        <option
-                          key={item.id}
-                          value={item.id}
-                          disabled={!!item.revokedAt}
-                        >
-                          {item.name}
-                          {item.revokedAt
-                            ? " (revoked)"
-                            : item.healthy
-                              ? ""
-                              : " (offline or needs upgrade)"}
-                        </option>
-                      ))}
-                  </NativeSelect>
-                </label>
-              ) : null}
-              {runActive ? (
-                <p className="hint">Changes apply to the next run.</p>
-              ) : null}
-              <div className="field-row align-start">
-                <Input
-                  label={marker(TIME_LIMIT_FIELD, false)}
-                  type="number"
-                  min={1}
-                  max={MAX_RUN_MINUTES}
-                  placeholder={defaults.maxMinutes}
-                  value={draft.maxMinutes}
-                  onValueChange={(value) => update("maxMinutes", value)}
-                />
-                <Input
-                  id="f-maxCostDollars"
-                  label={COST_LIMIT_FIELD}
-                  type="number"
-                  min={0.01}
-                  max={1000}
-                  step={0.01}
-                  value={draft.maxCostDollars}
-                  disabled={saving}
-                  onValueChange={(value) => update("maxCostDollars", value)}
-                  description={
-                    <>
-                      {/* One sentence per line keeps each line's contrast measurable. */}
-                      <span className="budget-consequence">
-                        {COST_LIMIT_STOP}
-                      </span>
-                      <span className="budget-consequence">
-                        {COST_LIMIT_OVERAGE}
-                      </span>
-                    </>
-                  }
-                />
-              </div>
-              <Collapsible.Root
-                open={optionsOpen}
-                onOpenChange={setOptionsOpen}
-                data-test-options
-              >
-                <Collapsible.DefaultTrigger>
-                  More options
-                </Collapsible.DefaultTrigger>
-                <Collapsible.DefaultPanel className="options-panel" keepMounted>
-                  {state.hosted &&
-                  !repository &&
-                  (!draft.software || draft.software.clis?.length) ? (
-                    <CliSelection
-                      value={draft.software}
-                      change={(software) => update("software", software)}
-                    />
-                  ) : null}
-                  <section className="setup-section">
-                    <Input
-                      id={editor.type === "setup" ? "f-agentName" : "f-name"}
-                      label={marker("Agent name", false)}
-                      maxLength={200}
-                      value={draft.agentName}
-                      onValueChange={(value) => update("agentName", value)}
-                      placeholder={
-                        repository ??
-                        suggestedAgentName(draft.task.trim() || defaultTask)
-                      }
-                    />
-                    {repository ? null : (
-                      <>
-                        <Collapsible.Root>
-                          <Collapsible.DefaultTrigger>
-                            Import product contract
-                          </Collapsible.DefaultTrigger>
-                          <Collapsible.DefaultPanel
-                            className="options-panel"
-                            keepMounted
-                          >
-                            <p className="hint">
-                              Import OpenAPI JSON or YAML, or enter a workflow
-                              with explicit scope, goal, and expected result.
-                              Requests use the project URL.
-                            </p>
-                            <label htmlFor="contract-file">OpenAPI file</label>
-                            {/* design-system: native input: Kumo has no file picker. */}
-                            <input
-                              id="contract-file"
-                              type="file"
-                              accept=".json,.yaml,.yml,application/json,text/yaml"
-                              onChange={(event) => {
-                                const file = event.target.files?.[0];
-                                if (!file) return;
-                                if (file.size > 1_000_000) {
-                                  setContractError(
-                                    "The OpenAPI file must be at most 1 MB.",
-                                  );
-                                  return;
-                                }
-                                void file
-                                  .text()
-                                  .then((text) =>
-                                    showContract(
-                                      importOpenApi(text, file.name),
-                                    ),
-                                  )
-                                  .catch((cause) => {
-                                    setContractPreview(null);
-                                    setContractError(
-                                      cause instanceof Error
-                                        ? cause.message
-                                        : "Could not read the OpenAPI file.",
-                                    );
-                                  });
-                              }}
-                            />
-                            <Input
-                              label="Workflow source name"
-                              maxLength={200}
-                              value={workflowName}
-                              onValueChange={setWorkflowName}
-                              placeholder="Account sign-in guide"
-                            />
-                            <InputArea
-                              label="Documented workflow"
-                              rows={5}
-                              value={workflowText}
-                              onValueChange={setWorkflowText}
-                              placeholder={
-                                "Scope: POST /session\nGoal: Sign in with the test account\nExpected: HTTP 200 and a session cookie"
-                              }
-                            />
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              onClick={() => {
-                                try {
-                                  showContract(
-                                    importWorkflow(workflowText, workflowName),
-                                  );
-                                } catch (cause) {
-                                  setContractPreview(null);
-                                  setContractError(
-                                    cause instanceof Error
-                                      ? cause.message
-                                      : "Could not read the workflow.",
-                                  );
-                                }
-                              }}
-                            >
-                              Preview workflow goals
-                            </Button>
-                            {contractError ? (
-                              <p className="form-error" role="alert">
-                                {contractError}
-                              </p>
-                            ) : null}
-                            {contractPreview ? (
-                              <div className="contract-goals">
-                                <h4>
-                                  {contractPreview.expectations.length} goals
-                                  found
-                                </h4>
-                                {contractPreview.expectations.length > 100 ? (
-                                  <p className="hint">
-                                    The first 100 goals are selected. Select up
-                                    to 100 for one agent.
-                                  </p>
-                                ) : null}
-                                {contractPreview.expectations.map(
-                                  (item, index) => (
-                                    <Checkbox
-                                      key={`${item.source.location}-${index}`}
-                                      label={`${item.method} ${item.path}: ${item.goal}. ${item.expected} Source: ${item.source.name}, ${item.source.location}`}
-                                      checked={selectedGoals.includes(index)}
-                                      onCheckedChange={(checked) =>
-                                        setSelectedGoals((current) =>
-                                          checked
-                                            ? [...current, index]
-                                            : current.filter(
-                                                (value) => value !== index,
-                                              ),
-                                        )
-                                      }
-                                    />
-                                  ),
-                                )}
-                                <Button
-                                  type="button"
-                                  disabled={!selectedGoals.length}
-                                  onClick={addContractGoals}
-                                >
-                                  Add selected goals
-                                </Button>
-                              </div>
-                            ) : null}
-                            {draft.expectations.length ? (
-                              <div className="contract-goals">
-                                <h4>Saved goals</h4>
-                                {draft.expectations.map((item, index) => (
-                                  <div
-                                    className="contract-goal"
-                                    key={`${item.source.name}-${item.source.location}-${index}`}
-                                  >
-                                    <p>
-                                      <strong>
-                                        {item.method} {item.path}: {item.goal}
-                                      </strong>
-                                      <br />
-                                      {item.expected}
-                                      <br />
-                                      <small>
-                                        Source: {item.source.name},{" "}
-                                        {item.source.location}
-                                      </small>
-                                    </p>
-                                    <Button
-                                      type="button"
-                                      variant="ghost"
-                                      aria-label={`Remove goal ${item.goal}`}
-                                      onClick={() =>
-                                        update(
-                                          "expectations",
-                                          draft.expectations.filter(
-                                            (_, position) => position !== index,
-                                          ),
-                                        )
-                                      }
-                                    >
-                                      Remove
-                                    </Button>
-                                  </div>
-                                ))}
-                              </div>
-                            ) : null}
-                          </Collapsible.DefaultPanel>
-                        </Collapsible.Root>
-                        <p className="hint">
-                          {draft.rules.length
-                            ? "Custom scope rules apply."
-                            : "Lux can test any page or endpoint on this domain."}
-                        </p>
-                        <Collapsible.Root
-                          open={scopeOpen}
-                          onOpenChange={setScopeOpen}
-                        >
-                          <Collapsible.DefaultTrigger>
-                            {showLimits
-                              ? "Limit test scope"
-                              : "Other approved sites"}{" "}
-                            <small>Optional</small>
-                          </Collapsible.DefaultTrigger>
-                          <Collapsible.DefaultPanel
-                            className="options-panel"
-                            keepMounted
-                          >
-                            <InputArea
-                              label="Additional approved origins"
-                              rows={3}
-                              value={draft.additionalOrigins}
-                              onValueChange={(value) =>
-                                update("additionalOrigins", value)
-                              }
-                              description="One URL per line. These sites can receive the test credentials."
-                            />
-                            {showLimits ? (
-                              <>
-                                <Checkbox
-                                  label="Apply these limits to images, scripts, and other page requests"
-                                  checked={draft.strictBrowserScope}
-                                  onCheckedChange={(value) =>
-                                    update("strictBrowserScope", value)
-                                  }
-                                />
-                                <Checkbox
-                                  label="Require a cleanup plan before changing app data"
-                                  checked={draft.requireCleanup}
-                                  onCheckedChange={(value) =>
-                                    update("requireCleanup", value)
-                                  }
-                                />
-                                <p className="hint">
-                                  Public images and scripts can load outside
-                                  these limits by default.
-                                </p>
-                                <ScopeEditor
-                                  rules={draft.rules}
-                                  error={scopeError}
-                                  updateRule={updateRule}
-                                  add={() => {
-                                    setScopeError("");
-                                    update("rules", [
-                                      ...draft.rules,
-                                      newRule(),
-                                    ]);
-                                  }}
-                                  remove={(id) => {
-                                    setScopeError("");
-                                    update(
-                                      "rules",
-                                      draft.rules.filter(
-                                        (rule) => rule.id !== id,
-                                      ),
-                                    );
-                                  }}
-                                />
-                              </>
-                            ) : null}
-                          </Collapsible.DefaultPanel>
-                        </Collapsible.Root>
-                      </>
+                    changed={Boolean(
+                      draft.projectName.trim() ||
+                      draft.projectNotes.trim() ||
+                      draft.allowLocal ||
+                      draft.keepTestData,
                     )}
-                  </section>
-                  {editor.type === "setup" ? (
-                    <ProjectOptions
+                    wide
+                    {...setting("project")}
+                  >
+                    <ProjectFields
                       draft={draft}
                       update={update}
                       hosted={Boolean(state.hosted && !state.localTargets)}
                       setup
-                      open={projectOptionsOpen}
-                      setOpen={setProjectOptionsOpen}
                     />
-                  ) : null}
-                  <ScheduleSettings draft={draft} update={update}>
-                    {draft.scheduled ? (
-                      <ScheduleKey
-                        state={state}
-                        model={selectedModel}
-                        selected={draft.providerKeyId}
-                        open={openProviderKeys}
-                      />
-                    ) : null}
-                  </ScheduleSettings>
-                  <section className="setup-section">
-                    <Checkbox.Group
-                      legend="Send notifications for"
-                      value={shownAlerts(draft.notificationEvents)}
-                      onValueChange={(values) =>
-                        update("notificationEvents", savedAlerts(values))
-                      }
-                    >
-                      <Checkbox.Item
-                        value="finding.confirmed"
-                        label="Bugs found"
-                      />
-                      <Checkbox.Item value="run.failed" label="Failed runs" />
-                      <Checkbox.Item value="run.thread" label="Run threads" />
-                      <Checkbox.Item
-                        value="schedule.completed"
-                        label="Schedule completion"
-                      />
-                    </Checkbox.Group>
-                    <p className="hint">
-                      Send run updates to threads in connected Slack and Discord
-                      channels. Slack needs a connected account. A webhook URL
-                      alone sends alerts.
-                    </p>
-                  </section>
-                  <AgentOptions
-                    defaults={defaults}
-                    draft={draft}
-                    update={update}
-                    includeMcp={editor.type !== "setup"}
-                    repository={Boolean(repository)}
-                    open={agentOptionsOpen}
-                    setOpen={setAgentOptionsOpen}
-                  />
-                </Collapsible.DefaultPanel>
-              </Collapsible.Root>
+                  </EditorSetting>
+                ) : null}
+              </div>
             </>
           )}
           {error ? (
@@ -1552,8 +1751,8 @@ export function EditorDialog({
           ) : null}
         </form>
       </DialogFrame>
-      {providerKeyDialog}
-    </Dialog.Root>
+      {windows}
+    </SettingRoot>
   );
 }
 
@@ -1579,15 +1778,17 @@ function CredentialFields({
   configured: boolean;
   removeLogin: () => Promise<void>;
 }) {
-  const [loginConfigured, setLoginConfigured] = useState(configured);
+  // A member with limited access can't read this with the workspace.
+  const [readConfigured, setReadConfigured] = useState(false);
+  const loginConfigured = bounded ? readConfigured : configured;
   const readLogin = useCallback(
     async (signal: AbortSignal) => {
       if (!bounded || !draft.projectId) return;
-      setLoginConfigured(false);
+      setReadConfigured(false);
       const status = await request<{ configured: boolean }>(
         `/api/projects/${draft.projectId}/login-credentials`,
       );
-      if (!signal.aborted) setLoginConfigured(status.configured);
+      if (!signal.aborted) setReadConfigured(status.configured);
     },
     [bounded, draft.projectId, request],
   );
@@ -1749,49 +1950,75 @@ function ProjectOptions({
         Project options <small>Optional</small>
       </Collapsible.DefaultTrigger>
       <Collapsible.DefaultPanel className="options-panel">
-        <Input
-          id="f-projectName"
-          label={marker("Project name", false)}
-          maxLength={200}
-          value={draft.projectName}
-          onValueChange={(value) => update("projectName", value)}
-          placeholder={`Defaults to the ${repository ? "repository" : "application URL"}`}
+        <ProjectFields
+          draft={draft}
+          update={update}
+          hosted={hosted}
+          setup={setup}
+          repository={repository}
         />
-        <InputArea
-          id="f-projectNotes"
-          label={marker("Expected behavior", false)}
-          rows={3}
-          value={draft.projectNotes}
-          onValueChange={(value) => update("projectNotes", value)}
-          placeholder="Invalid login credentials must return 401."
-          description="Use this only when every agent in the project needs the same result."
-        />
-        {!hosted && !repository ? (
-          <Checkbox
-            label="Allow this target on a local or private network (optional)"
-            checked={draft.allowLocal}
-            onCheckedChange={(value) => update("allowLocal", value)}
-          />
-        ) : null}
-        {repository ? null : (
-          <Checkbox
-            label="Agents may keep the test data they create"
-            checked={draft.keepTestData}
-            onCheckedChange={(value) => update("keepTestData", value)}
-          />
-        )}
-        {!setup && !repository ? (
-          <InputArea
-            label={marker("MCP connections", false)}
-            rows={4}
-            value={draft.mcps}
-            onValueChange={(value) => update("mcps", value)}
-            placeholder='[{"name":"logs","url":"https://example.com/mcp","tools":["search"],"readOnlyTools":["search"],"apiToken":"Logs token"}]'
-            description="JSON array. Only explicitly permitted read tools can run."
-          />
-        ) : null}
       </Collapsible.DefaultPanel>
     </Collapsible.Root>
+  );
+}
+
+function ProjectFields({
+  draft,
+  update,
+  hosted,
+  setup,
+  repository = false,
+}: {
+  draft: Draft;
+  update: <K extends keyof Draft>(key: K, value: Draft[K]) => void;
+  hosted: boolean;
+  setup: boolean;
+  repository?: boolean;
+}) {
+  return (
+    <>
+      <Input
+        id="f-projectName"
+        label={marker("Project name", false)}
+        maxLength={200}
+        value={draft.projectName}
+        onValueChange={(value) => update("projectName", value)}
+        placeholder={`Defaults to the ${repository ? "repository" : "application URL"}`}
+      />
+      <InputArea
+        id="f-projectNotes"
+        label={marker("Expected behavior", false)}
+        rows={3}
+        value={draft.projectNotes}
+        onValueChange={(value) => update("projectNotes", value)}
+        placeholder="Invalid login credentials must return 401."
+        description="Use this only when every agent in the project needs the same result."
+      />
+      {!hosted && !repository ? (
+        <Checkbox
+          label="Allow this target on a local or private network (optional)"
+          checked={draft.allowLocal}
+          onCheckedChange={(value) => update("allowLocal", value)}
+        />
+      ) : null}
+      {repository ? null : (
+        <Checkbox
+          label="Agents may keep the test data they create"
+          checked={draft.keepTestData}
+          onCheckedChange={(value) => update("keepTestData", value)}
+        />
+      )}
+      {!setup && !repository ? (
+        <InputArea
+          label={marker("MCP connections", false)}
+          rows={4}
+          value={draft.mcps}
+          onValueChange={(value) => update("mcps", value)}
+          placeholder='[{"name":"logs","url":"https://example.com/mcp","tools":["search"],"readOnlyTools":["search"],"apiToken":"Logs token"}]'
+          description="JSON array. Only explicitly permitted read tools can run."
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -2242,77 +2469,5 @@ function CustomScheduleFields({
         </Disclosure>
       ) : null}
     </>
-  );
-}
-
-function AgentOptions({
-  defaults,
-  draft,
-  update,
-  includeMcp,
-  repository,
-  open,
-  setOpen,
-}: {
-  repository: boolean;
-  defaults: Draft;
-  draft: Draft;
-  update: <K extends keyof Draft>(key: K, value: Draft[K]) => void;
-  includeMcp: boolean;
-  open: boolean;
-  setOpen: (open: boolean) => void;
-}) {
-  return (
-    <Collapsible.Root open={open} onOpenChange={setOpen} data-agent-options>
-      <Collapsible.DefaultTrigger>
-        Agent options <small>Optional</small>
-      </Collapsible.DefaultTrigger>
-      <Collapsible.DefaultPanel
-        className="options-panel"
-        keepMounted
-        onTransitionEnd={(event) => {
-          if (
-            event.target !== event.currentTarget ||
-            event.propertyName !== "height"
-          )
-            return;
-          const input =
-            event.currentTarget.querySelector<HTMLInputElement>(
-              "input:invalid",
-            );
-          if (input && input === document.activeElement)
-            requestAnimationFrame(() =>
-              input.scrollIntoView({ block: "center" }),
-            );
-        }}
-      >
-        {repository ? null : (
-          <Input
-            label={marker("User role", false)}
-            placeholder={defaults.role}
-            value={draft.role}
-            onValueChange={(value) => update("role", value)}
-          />
-        )}
-        <Input
-          label={marker("Maximum findings", false)}
-          type="number"
-          min={1}
-          max={50}
-          placeholder={defaults.maxFindings}
-          value={draft.maxFindings}
-          onValueChange={(value) => update("maxFindings", value)}
-        />
-        {includeMcp && !repository ? (
-          <InputArea
-            label={marker("MCP tool scope", false)}
-            rows={2}
-            value={draft.mcpTools}
-            onValueChange={(value) => update("mcpTools", value)}
-            description="One connection and tool per line. Select only tools configured for the project."
-          />
-        ) : null}
-      </Collapsible.DefaultPanel>
-    </Collapsible.Root>
   );
 }

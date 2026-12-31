@@ -2,10 +2,17 @@ import { nextReady } from "./next-ready.ts";
 import {
   openSetting as openSettingOn,
   openSettingsMenu,
+  saveCredential,
 } from "./settings-page.ts";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { caseValues } from "../scripts/test-cases.mjs";
-import { createAgentButton, openManualAgentEditor } from "./agent-actions.ts";
+import {
+  closeAgentSetting,
+  createAgentButton,
+  nameAgent,
+  openAgentSetting,
+  openManualAgentEditor,
+} from "./agent-actions.ts";
 import { verifyNamedKeys } from "./named-keys-journey.ts";
 import { verifyApiTokenJourney } from "./api-token-journey.ts";
 import { historicalWorker } from "./historical-worker.ts";
@@ -20,7 +27,7 @@ import {
 } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { Pool } from "pg";
-import { chromium, type Locator } from "playwright";
+import { chromium } from "playwright";
 import { migrate } from "../scripts/migrate.ts";
 import { testPort } from "./test-port.ts";
 import { PostgresStore } from "../src/postgres.ts";
@@ -61,7 +68,9 @@ function sessionToken(sub: string, claims: Record<string, unknown> = {}) {
       sid: `sess_${sub}`,
       iss: clerk.issuer,
       azp: origin,
-      iat: now,
+      // Clerk refuses a token that is older than the sign-in time in the cookie.
+      // Tests read that time just after this, perhaps in the next second.
+      iat: now + 1,
       nbf: now - 5,
       exp: now + 300,
       sts: "active",
@@ -358,12 +367,6 @@ async function verify() {
         )
         .every((animation) => animation.playState === "finished");
     });
-  const choose = async (control: Locator, option: string) => {
-    await waitForMotion();
-    await control.click();
-    await waitForMotion();
-    await page.getByRole("option", { name: option, exact: true }).click();
-  };
   const openSetting = (name: string) => openSettingOn(page, name);
   page.on("pageerror", (e) => errors.push(e.message));
   let initialStateReads = 0;
@@ -407,6 +410,7 @@ async function verify() {
     .getByRole("heading", { name: "Usage and billing", exact: true })
     .waitFor();
   assert.match(await page.locator("#usage-ledger").innerText(), /Active runs/);
+  await page.getByRole("link", { name: "Back to Agents", exact: true }).click();
   await openSettingsMenu(page);
   await page.getByRole("menuitem", { name: "Log out", exact: true }).waitFor();
   await page.waitForFunction(() =>
@@ -473,7 +477,7 @@ async function verify() {
     };
     await page.route("**/api/account", deferReload);
     await page
-      .getByRole("button", { name: "Save limits", exact: true })
+      .getByRole("button", { name: "Save changes", exact: true })
       .click();
     try {
       assert.equal((await saved).status(), 200);
@@ -488,7 +492,7 @@ async function verify() {
       );
       assert.equal(
         await page
-          .getByRole("button", { name: "Save limits", exact: true })
+          .getByRole("button", { name: "Save changes", exact: true })
           .isDisabled(),
         true,
       );
@@ -518,21 +522,23 @@ async function verify() {
     "INSERT INTO lux_launch_defaults(owner,settings) VALUES($1,$2)",
     [owner, JSON.stringify({ maxMinutes: 5 })],
   );
-  const defaultModel = page.getByLabel("Default model", { exact: true });
+  const defaultModel = page.getByRole("button", { name: /^Default model:/ });
   await page.waitForFunction(() =>
     document
       .querySelector("#workspace-dialog")
       ?.textContent?.includes("GPT-6.2 Sol (OpenAI)"),
   );
-  await choose(defaultModel, "Claude Sonnet 5.5 (Anthropic)");
+  await defaultModel.click();
+  await page
+    .locator(".mp-options")
+    .getByRole("button", { name: "Claude Sonnet 5.5 (Anthropic)", exact: true })
+    .click();
   const modelSaved = page.waitForResponse(
     (r) =>
       r.url().endsWith("/api/account/launch-defaults") &&
       r.request().method() === "PATCH",
   );
-  await page
-    .getByRole("button", { name: "Save default model", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
   assert.equal((await modelSaved).status(), 200);
   assert.deepEqual(
     (
@@ -543,21 +549,23 @@ async function verify() {
     ).rows[0].settings,
     { maxMinutes: 5, model: "claude-sonnet-5-5" },
   );
-  await page.getByText("Default model saved.", { exact: true }).waitFor();
+  await page.getByText("Changes saved", { exact: true }).waitFor();
   assert.equal(
     (await page.evaluate(async () => (await fetch("/api/state")).json()))
       .defaultModel,
     "claude-sonnet-5-5",
   );
-  await choose(defaultModel, "GPT-6.2 Sol (OpenAI)");
+  await defaultModel.click();
+  await page
+    .locator(".mp-options")
+    .getByRole("button", { name: "GPT-6.2 Sol (OpenAI)", exact: true })
+    .click();
   const openaiSaved = page.waitForResponse(
     (r) =>
       r.url().endsWith("/api/account/launch-defaults") &&
       r.request().method() === "PATCH",
   );
-  await page
-    .getByRole("button", { name: "Save default model", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Save changes", exact: true }).click();
   assert.equal((await openaiSaved).status(), 200);
   assert.deepEqual(
     (
@@ -577,13 +585,15 @@ async function verify() {
       .querySelector("#usage-ledger")
       ?.textContent?.includes("$0.00 / $29.00"),
   );
-  await page.getByRole("link", { name: "Agents", exact: true }).click();
+  await page.getByRole("link", { name: "Back to Agents", exact: true }).click();
   await openSetting("Lux API tokens");
-  await page.getByRole("button", { name: "New token", exact: true }).click();
+  await page.getByRole("button", { name: "Create token", exact: true }).click();
   await page
     .getByLabel("Token name", { exact: true })
     .fill("Browser access test");
-  await page.getByRole("button", { name: "Create token", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Generate token", exact: true })
+    .click();
   await page.waitForFunction(() =>
     (
       document.getElementById("new-token") as HTMLTextAreaElement
@@ -598,12 +608,16 @@ async function verify() {
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await openSetting("Lux API tokens");
   const browserToken = page
-    .locator(".token-row")
+    .locator(".token-entry")
     .filter({ hasText: "Browser access test" });
+  await browserToken.locator(".tk-trigger").click();
+  await browserToken.getByRole("button", { name: "Hold to revoke" }).focus();
+  await page.keyboard.down("Space");
   await browserToken
-    .getByRole("button", { name: "Revoke", exact: true })
-    .click();
-  await browserToken.getByText("Revoked", { exact: true }).waitFor();
+    .locator(".tk-trigger")
+    .getByText(/Revoked/)
+    .waitFor();
+  await page.keyboard.up("Space");
   assert.equal(
     (
       await fetch(`${origin}/api/v1/account`, {
@@ -612,9 +626,7 @@ async function verify() {
     ).status,
     401,
   );
-  await page
-    .getByRole("button", { name: "Close API tokens", exact: true })
-    .click();
+  await page.getByRole("link", { name: "Back to Agents", exact: true }).click();
   assert.equal(await page.getByLabel("New token (shown once)").count(), 0);
   await openSetting("Add a running app");
   await page.getByRole("button", { name: /^Project options/ }).click();
@@ -668,9 +680,7 @@ async function verify() {
   await openSetting("Credentials");
   await page.getByLabel("Test username").fill("browser-login@example.test");
   await page.getByLabel("Test password").fill("browser-login-password");
-  await page.locator("#save-editor").click();
-  await page.locator("#editor").waitFor({ state: "hidden" });
-  await openSetting("Credentials");
+  await saveCredential(page, "browser-login-password");
   assert.equal(await page.getByLabel("Test password").inputValue(), "");
   assert.equal(await page.getByLabel("Test username").inputValue(), "");
   await page
@@ -680,9 +690,7 @@ async function verify() {
     .waitFor();
   await page.getByLabel("Test username").fill("replacement@example.test");
   await page.getByLabel("Test password").fill("replacement-login-password");
-  await page.locator("#save-editor").click();
-  await page.locator("#editor").waitFor({ state: "hidden" });
-  await openSetting("Credentials");
+  await saveCredential(page, "replacement-login-password");
   await page
     .getByRole("button", { name: "Remove test login", exact: true })
     .click();
@@ -704,8 +712,7 @@ async function verify() {
   await page.getByLabel("Token name").fill("Target API");
   await page.getByLabel("Allowed API hosts").fill("api.example.com");
   await page.getByLabel("Credential value").fill("private-browser-test-value");
-  await page.locator("#save-editor").click();
-  await page.locator("#editor").waitFor({ state: "hidden" });
+  await saveCredential(page, "private-browser-test-value");
   const state = await context.request.get(`${origin}/api/state`);
   assert.equal(state.status(), 200);
   assert(!(await state.text()).includes("private-browser-test-value"));
@@ -717,9 +724,30 @@ async function verify() {
     }),
   );
   await page.goto(`${origin}/#agents`, { waitUntil: "domcontentloaded" });
-  await openManualAgentEditor(page);
-  await page.getByRole("button", { name: "More options", exact: true }).click();
-  await page.getByLabel("Agent name").fill("Alert setup");
+  // A late API tokens row moves Agent name out from under the pointer.
+  // The workspace already knows this project has a token.
+  let releaseTokens!: () => void;
+  const tokensHeld = new Promise<void>((resolve) => {
+    releaseTokens = resolve;
+  });
+  await page.route(
+    "**/api/projects/*/api-tokens",
+    async (route) => {
+      await tokensHeld;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  try {
+    await openManualAgentEditor(page);
+    assert(
+      await page.getByRole("button", { name: /^API tokens: / }).isVisible(),
+      "Reserve the API tokens row before the project token list arrives.",
+    );
+    await nameAgent(page, "Alert setup");
+  } finally {
+    releaseTokens();
+  }
   await page
     .locator("#editor")
     .getByLabel("What should Lux test?")
@@ -744,19 +772,24 @@ async function verify() {
   await createAgentButton(page).waitFor();
   assert.equal(await page.locator("#usage-ledger").count(), 0);
   await openManualAgentEditor(page);
-  await page.getByRole("button", { name: "More options", exact: true }).click();
-  await page.getByLabel("Agent name").fill("Hosted login");
+  await nameAgent(page, "Hosted login");
   await page
     .locator("#editor")
     .getByLabel("What should Lux test?")
     .fill("Invalid credentials must return 401.");
-  await page.getByRole("button", { name: /^Agent options/ }).click();
-  await page.getByLabel("Maximum findings").fill("1");
+  await (
+    await openAgentSetting(page, "Maximum findings")
+  )
+    .getByRole("spinbutton")
+    .fill("1");
+  await closeAgentSetting(page);
   // The hosted sandbox can't enforce path rules, strict browser scope or
   // required cleanup, so the hosted editor doesn't offer them.
-  await page.getByRole("button", { name: /^Other approved sites/ }).click();
-  await waitForMotion();
-  await page.getByLabel("Additional approved origins").waitFor();
+  await (
+    await openAgentSetting(page, "Other sites")
+  )
+    .getByLabel("Other sites Lux can use")
+    .waitFor();
   for (const name of [/^Limit test scope/, /^Add scope rule/])
     assert.equal(await page.getByRole("button", { name }).count(), 0);
   assert.equal(
@@ -765,23 +798,21 @@ async function verify() {
       .count(),
     0,
   );
-  await page.getByLabel("User role").fill("");
-  await page.getByLabel("Time limit (minutes)").fill("");
-  await page
-    .getByRole("group", { name: "How often" })
+  await closeAgentSetting(page);
+  await page.locator("#f-maxMinutes").fill("");
+  await (
+    await openAgentSetting(page, "Schedule")
+  )
     .getByRole("button", { name: "Hourly" })
     .click();
-  assert.equal(
-    await page
-      .locator("#editor")
-      .getByRole("button", { name: "Connect Slack" })
-      .count(),
-    0,
-  );
-  await page
-    .getByRole("group", { name: "Send notifications for" })
-    .scrollIntoViewIfNeeded();
+  await closeAgentSetting(page);
+  // With no place to send them, the setting says so before anyone saves.
+  const alerts = await openAgentSetting(page, "Alerts");
+  await alerts
+    .getByText("Nothing is connected, so no alerts will be sent.")
+    .waitFor();
   await page.screenshot({ path: "test-results/agent-alert-setup-desktop.png" });
+  await closeAgentSetting(page);
   await pool.query(
     "INSERT INTO lux_limits(owner,monthly_cents) VALUES($1,250) ON CONFLICT(owner) DO UPDATE SET monthly_cents=250",
     [owner],
@@ -895,30 +926,37 @@ async function verify() {
     .locator("#form-error")
     .filter({ hasText: "Stop this project's runs" })
     .waitFor();
-  await page
-    .getByRole("button", { name: "Close Save target credential", exact: true })
-    .click();
-  // Settings is a page of its own, so Back returns to the run.
+  await page.getByRole("button", { name: "Discard", exact: true }).click();
   await page.evaluate(() => history.back());
   await page
-    .getByRole("button", { name: "Stop and clean up", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Stop and clean up", exact: true })
-    .click();
+    .locator('.workspace-settings-nav a[aria-current="page"]')
+    .getByText("General", { exact: true })
+    .or(page.getByRole("heading", { name: "General", exact: true }))
+    .first()
+    .waitFor();
+  // Return through General to the run.
+  await page.evaluate(() => history.back());
+  const stop = page.getByRole("button", {
+    name: "Stop and clean up",
+    exact: true,
+  });
+  await stop.click();
+  await stop.click();
   assert(
     await page.getByText("Model sessions started", { exact: true }).isHidden(),
   );
   if (
     (await page
-      .getByRole("button", { name: "Run details", exact: true })
-      .getAttribute("aria-pressed")) !== "true"
+      .getByRole("tab", { name: "Details", exact: true })
+      .getAttribute("aria-selected")) !== "true"
   )
-    await page
-      .getByRole("button", { name: "Run details", exact: true })
-      .click();
+    await page.getByRole("tab", { name: "Details", exact: true }).click();
   await page.getByText("Model sessions started", { exact: true }).waitFor();
   await page.getByText("Worker expiry", { exact: true }).waitFor();
+  // The queued run already shows those facts. Wait for the stop result
+  // before leaving, since the held Usage read blocks the next run refresh.
+  const stopping = page.getByText("Stopping", { exact: true });
+  await stopping.waitFor();
   await refreshVisiblePage();
   assert.match(
     await page
@@ -929,6 +967,10 @@ async function verify() {
   );
   const stoppingRunUrl = `${origin}/${slug}/run/1`;
   await page.waitForURL(stoppingRunUrl, { waitUntil: "domcontentloaded" });
+  assert(
+    await stop.isHidden(),
+    "Stop must be unavailable before leaving the run.",
+  );
   let releaseUsage!: () => void, usageRequested!: () => void;
   const usageHeld = new Promise<void>((resolve) => {
     releaseUsage = resolve;
@@ -976,13 +1018,9 @@ async function verify() {
   await page.evaluate((id) => {
     location.hash = "#run/" + id;
   }, admitted.id);
-  await page.getByText("Stopping", { exact: true }).waitFor();
+  await stopping.waitFor();
   await page.getByRole("button", { name: "More", exact: true }).click();
-  assert(
-    await page
-      .getByRole("button", { name: "Stop and clean up", exact: true })
-      .isHidden(),
-  );
+  assert(await stop.isHidden());
   try {
     await page.getByRole("menuitem", { name: "Export", exact: true }).waitFor();
     releaseUsage();
@@ -993,6 +1031,7 @@ async function verify() {
           requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
         ),
     );
+    assert(await stopping.isVisible(), "The stopping run must stay visible.");
     assert(
       await page
         .getByRole("menuitem", { name: "Export", exact: true })
@@ -1012,24 +1051,25 @@ async function verify() {
   assert.equal(await page.getByLabel(/OpenAI API key/).inputValue(), "");
   await page.getByRole("button", { name: "Remove key", exact: true }).click();
   await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Remove key", exact: true })
+    .click();
+  await page
     .locator("#openai-error")
     .filter({ hasText: "Stop OpenAI runs" })
     .waitFor();
-  await page
-    .getByRole("button", { name: "Close AI provider keys", exact: true })
-    .click();
+
+  await page.getByRole("link", { name: "Back to Runs", exact: true }).click();
   await page.getByRole("link", { name: "Agents", exact: true }).click();
   await page.locator("a.row-link").first().click();
   await page.getByText(/^Schedule disabled:/).waitFor();
   await page.locator("a.agent-run-result").first().click();
   if (
     (await page
-      .getByRole("button", { name: "Run details", exact: true })
-      .getAttribute("aria-pressed")) !== "true"
+      .getByRole("tab", { name: "Details", exact: true })
+      .getAttribute("aria-selected")) !== "true"
   )
-    await page
-      .getByRole("button", { name: "Run details", exact: true })
-      .click();
+    await page.getByRole("tab", { name: "Details", exact: true }).click();
   await page.getByText("Worker expiry", { exact: true }).waitFor();
   await page.getByRole("tab", { name: "Findings", exact: true }).click();
   const records = await pool.query(

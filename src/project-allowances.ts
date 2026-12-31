@@ -6,10 +6,15 @@ import { projectLimitsInput } from "./workspace-billing-inputs.ts";
 import { projectCosts } from "./costs.ts";
 import { settingRevision } from "./setting-revisions.ts";
 import { queueCostAlert } from "./outgoing-webhook.ts";
+import { eachOwnerTogether } from "./settled.ts";
 import type {
   ProjectUsage,
   WorkspaceUsage,
 } from "./workspace-billing-inputs.ts";
+// The reservations r that count toward a project's limits. Without this, each
+// start adds up every run the project ever had.
+const openOrThisMonth =
+  "(r.settled_at IS NULL OR r.month=date_trunc('month',now() AT TIME ZONE 'UTC')::date)";
 export async function projectLimits(store: PostgresStore, projectId: string) {
   const row = (
     await store.query(
@@ -35,7 +40,7 @@ export async function requireProjectAllowance(
   if (limits.monthlyCents === null && limits.concurrentRuns === null) return;
   const row = (
     await store.query(
-      "SELECT COALESCE(sum(COALESCE(r.charged_cents,r.reserved_cents)) FILTER(WHERE r.month=date_trunc('month',now() AT TIME ZONE 'UTC')::date),0)::int AS cents,count(*) FILTER(WHERE r.settled_at IS NULL)::int AS active FROM lux_reservations r JOIN lux_run_attribution a ON a.owner=r.owner AND a.run_id=r.run_id WHERE r.owner=$1 AND a.project_id=$2",
+      `SELECT COALESCE(sum(COALESCE(r.charged_cents,r.reserved_cents)) FILTER(WHERE r.month=date_trunc('month',now() AT TIME ZONE 'UTC')::date),0)::int AS cents,count(*) FILTER(WHERE r.settled_at IS NULL)::int AS active FROM lux_reservations r JOIN lux_run_attribution a ON a.owner=r.owner AND a.run_id=r.run_id WHERE r.owner=$1 AND a.project_id=$2 AND ${openOrThisMonth}`,
       [store.owner, projectId],
     )
   ).rows[0];
@@ -66,7 +71,7 @@ export async function workspaceProjectUsage(
   const [costs, usage, settings] = await Promise.all([
     projectCosts(store, ids),
     store.query(
-      "SELECT a.project_id,COALESCE(sum(r.charged_cents) FILTER(WHERE r.month=date_trunc('month',now() AT TIME ZONE 'UTC')::date),0)::int AS used,COALESCE(sum(r.reserved_cents) FILTER(WHERE r.settled_at IS NULL AND r.month=date_trunc('month',now() AT TIME ZONE 'UTC')::date),0)::int AS reserved,count(*) FILTER(WHERE r.settled_at IS NULL)::int AS active FROM lux_reservations r JOIN lux_run_attribution a ON a.owner=r.owner AND a.run_id=r.run_id WHERE r.owner=$1 AND a.project_id=ANY($2::text[]) GROUP BY a.project_id",
+      `SELECT a.project_id,COALESCE(sum(r.charged_cents) FILTER(WHERE r.month=date_trunc('month',now() AT TIME ZONE 'UTC')::date),0)::int AS used,COALESCE(sum(r.reserved_cents) FILTER(WHERE r.settled_at IS NULL AND r.month=date_trunc('month',now() AT TIME ZONE 'UTC')::date),0)::int AS reserved,count(*) FILTER(WHERE r.settled_at IS NULL)::int AS active FROM lux_reservations r JOIN lux_run_attribution a ON a.owner=r.owner AND a.run_id=r.run_id WHERE r.owner=$1 AND a.project_id=ANY($2::text[]) AND ${openOrThisMonth} GROUP BY a.project_id`,
       [store.owner, ids],
     ),
     store.query(
@@ -120,8 +125,7 @@ export async function checkProjectCostAlerts(
     )
   ).rows;
   const { PostgresStore } = await import("./postgres.ts");
-  for (const row of rows) {
-    if (Date.now() >= deadline) break;
+  const check = async (row: { owner: string; project_id: string }) => {
     const store = new PostgresStore(row.owner);
     await store.transaction(async () => {
       const current = (
@@ -162,5 +166,10 @@ export async function checkProjectCostAlerts(
           [store.owner, row.project_id],
         );
     });
-  }
+  };
+  await eachOwnerTogether<{ owner: string; project_id: string }>(
+    rows,
+    deadline,
+    check,
+  );
 }

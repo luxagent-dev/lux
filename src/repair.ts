@@ -1,15 +1,59 @@
+import { reviewPublications } from "./review-publications.ts";
+import { expiredReviewRuns } from "./expired-reviews.ts";
 import { runFinished } from "./run-transitions.ts";
 import { ensure } from "./domain.ts";
 import type { Snapshot, Run } from "./domain.ts";
 import type { Storage } from "./storage.ts";
-import type { PostgresStore } from "./postgres.ts";
-import { repairGithub, validateRepairRepository } from "./repair-github.ts";
+import { PostgresStore } from "./postgres.ts";
+import { identityDirectory, isPersonOwner } from "./identity.ts";
+import type { WorkspaceRequest } from "./workspace-request.ts";
+import {
+  creditLookup,
+  PRIVATE_FIX_MESSAGE,
+  repairRepository,
+  validateRepairRepository,
+} from "./repair-github.ts";
 import { gh } from "./github-deployments.ts";
 import type { GithubRequest } from "./github-deployments.ts";
 import { repairSettingsSchema, repairWorkspaceConfig } from "./repair-plan.ts";
 import type { RepairPlan, RepairRequestInput } from "./repair-plan.ts";
 export type RepairPreparation = { snapshot: Snapshot; repair: RepairPlan };
 export type RepairRequest = RepairRequestInput & { findingId: string };
+// A run's startedBy can be the owner of a schedule or shared credential.
+// Only a direct request from a signed-in person establishes authorship.
+export async function repairRequesterId(
+  store: PostgresStore,
+  context: WorkspaceRequest | undefined,
+  installationId?: number,
+) {
+  if (
+    !context ||
+    context.owner !== store.owner ||
+    context.accessKind ||
+    context.chatConnectionId ||
+    context.serviceAccountId ||
+    !isPersonOwner(context.actor)
+  )
+    return;
+  let id: string | undefined;
+  if (context.actor === store.owner && installationId) {
+    // In a personal workspace only this actor could complete GitHub OAuth.
+    // The installation's account_login may be an organization.
+    id = (
+      await store.query(
+        "SELECT github_user_id FROM lux_github_installations WHERE owner=$1 AND installation_id=$2",
+        [context.actor, installationId],
+      )
+    ).rows[0]?.github_user_id;
+  } else {
+    id = await creditLookup(async () => {
+      const directory = await identityDirectory();
+      return directory.githubUserId?.(context.actor);
+    });
+  }
+  if (id && /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id)))
+    return Number(id);
+}
 export async function prepareRepair(
   store: PostgresStore,
   input: RepairRequest,
@@ -44,6 +88,7 @@ export async function prepareRepair(
     409,
   );
   const project = await store.get("project", finding.projectId);
+  ensure(!project.privateRepository, PRIVATE_FIX_MESSAGE, 409);
   const settings = repairSettingsSchema.parse(
     project.repairSettings || { enabled: false },
   );
@@ -51,7 +96,7 @@ export async function prepareRepair(
   const previous = (
     await store.query(
       `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
-     AND data#>>'{repair,findingId}'=$2 ORDER BY data->>'createdAt' DESC,sequence DESC LIMIT 1`,
+     AND data ? 'repair' AND data#>>'{repair,findingId}'=$2 ORDER BY data->>'createdAt' DESC,sequence DESC LIMIT 1`,
       [store.owner, finding.id],
     )
   ).rows[0]?.data as Run | undefined;
@@ -67,15 +112,16 @@ export async function prepareRepair(
         ["completed", "stopped", "failed", "blocked"].includes(
           previous.state,
         ) &&
-        previous.repair!.revision < 3,
+        previous.repair!.revision < (settings.revisionLimit ?? 3),
       "This attempt cannot be retried automatically. Reconcile any publication first.",
       409,
     );
   }
   if (previous && !input.retry) {
     ensure(
-      previous.repairResult && previous.repair!.revision < 3,
-      "A fix permits at most three reviewed versions.",
+      previous.repairResult &&
+        previous.repair!.revision < (settings.revisionLimit ?? 3),
+      "This fix has reached its version limit.",
       409,
     );
     ensure(
@@ -89,7 +135,6 @@ export async function prepareRepair(
       409,
     );
   }
-  const api = injected || (await repairGithub(store, settings));
   // A new version of an open fix keeps the repository and base branch of its
   // PR. So does a retry of a version that ended before it changed that PR.
   const open = previous?.repairResult
@@ -98,7 +143,12 @@ export async function prepareRepair(
       ? { number: previous.repair.pullNumber, commit: previous.repair.startSha }
       : undefined;
   const repository = open ? previous!.repair!.repository : settings.repository!;
-  const repo = await validateRepairRepository(api, repository);
+  const { api, repo } = injected
+    ? {
+        api: injected,
+        repo: await validateRepairRepository(injected, repository),
+      }
+    : await repairRepository(store, settings, repository);
   const baseBranch =
     (open && previous!.repair!.baseBranch) || repo.default_branch;
   const base = gh.ref.parse(
@@ -166,10 +216,38 @@ export async function prepareRepair(
     },
   };
 }
+export const repairRevision = (project: Snapshot["project"]) =>
+  `"${project.updatedAt ?? project.createdAt}"`;
 export async function repairStatus(store: Storage, projectId: string) {
   const project = await store.get("project", projectId);
   const runs = await store.listRuns({ projectId, repairOnly: true });
+  const links = new Set<string>();
+  const repositories = new Map<string, number[]>();
+  for (const run of runs) {
+    if (!run.repair || !run.repairResult) continue;
+    const name = run.repair.repository;
+    const numbers = repositories.get(name) || [];
+    numbers.push(run.repairResult.number);
+    repositories.set(name, numbers);
+  }
+  if (store instanceof PostgresStore)
+    for (const [name, numbers] of repositories) {
+      for (const publication of (
+        await reviewPublications(store, name, numbers)
+      ).values())
+        links.add(publication.run_id);
+    }
+  const expired =
+    store instanceof PostgresStore
+      ? await expiredReviewRuns(
+          store,
+          runs
+            .filter((run) => run.repairResult && !links.has(run.id))
+            .map((run) => run.id),
+        )
+      : new Set<string>();
   return {
+    revision: repairRevision(project),
     settings: repairSettingsSchema.parse(
       project.repairSettings || { enabled: false },
     ),
@@ -184,6 +262,13 @@ export async function repairStatus(store: Storage, projectId: string) {
         publicationPending: r.repairPublishing && !r.repairResult,
         repair: r.repair,
         result: r.repairResult,
+        ...(links.has(r.id) && { published: true }),
+        // Lux saves this at the merge and keeps it after the review expires.
+        ...((links.has(r.id) || expired.has(r.id)) && {
+          mergeVerification: r.mergeVerification,
+        }),
+        ...(expired.has(r.id) &&
+          !r.mergeVerification && { reviewExpired: true }),
       })),
     reviewUrl: "#reviews",
   };

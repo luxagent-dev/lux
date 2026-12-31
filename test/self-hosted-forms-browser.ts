@@ -247,36 +247,72 @@ try {
   assert.deepEqual([...new Set(referers)], [undefined]);
   checks.push("Another site never learns the address, or its token");
 
-  // The owner made this link before the server required single sign-on.
-  const required = await startProductionApp(".", {
-    DATABASE_URL: database.url,
-    LUX_IDENTITY: "local",
-    LUX_OWNER_EMAIL: "owner@forms.test",
-    LUX_OWNER_PASSWORD: randomUUID(),
-    LUX_REQUIRE_SSO: "true",
-    LUX_OIDC_ISSUER: "https://id.forms.test",
-    LUX_OIDC_CLIENT_ID: "forms",
-    LUX_OIDC_CLIENT_SECRET: randomUUID(),
-  });
-  try {
-    const page = await browser.newPage();
-    for (const token of [reset, randomUUID()]) {
-      await page.goto(`${required.origin}/reset-password?token=${token}`);
-      assert.equal(await page.getByLabel("New password").count(), 0);
-      assert.equal(await page.getByText(/Ask the server owner/).count(), 0);
-      assert.equal(
-        await page
-          .getByRole("main")
-          .getByRole("link", { name: "Sign in" })
-          .getAttribute("href"),
-        "/sign-in",
+  for (const required of [false, true]) {
+    const server = await startProductionApp(".", {
+      DATABASE_URL: database.url,
+      LUX_IDENTITY: "local",
+      LUX_OWNER_EMAIL: "owner@forms.test",
+      LUX_OWNER_PASSWORD: randomUUID(),
+      LUX_OIDC_ISSUER: "https://id.forms.test",
+      LUX_OIDC_CLIENT_ID: "forms",
+      LUX_OIDC_CLIENT_SECRET: randomUUID(),
+      LUX_OIDC_NAME: "Harbor",
+      LUX_REQUIRE_SSO: String(required),
+    });
+    try {
+      const fragment = "#findings?severity=high";
+      const start = (path: string) =>
+        "/sso/start?redirect_url=" + encodeURIComponent(path);
+      const before = await early();
+      await before.page.goto(server.origin + "/" + fragment);
+      const link = (page: Page) =>
+        page.getByRole("link", { name: "Continue with Harbor" });
+      assert.equal(await link(before.page).getAttribute("href"), start("/"));
+      await before.context.close();
+
+      const page = await browser.newPage({
+        viewport: { width: required ? 390 : 1440, height: 844 },
+      });
+      const filtered = link(page).and(
+        page.locator(`[href="${start("/" + fragment)}"]`),
       );
+      await page.goto(server.origin + "/" + fragment + "&q=words&search=words");
+      await filtered.waitFor();
+      if (required) {
+        await page
+          .getByRole("link", { name: "Sign in with a password" })
+          .click();
+        await page.getByLabel("Password", { exact: true }).waitFor();
+        await filtered.waitFor();
+        await page.goto(server.origin + "/sign-in?password=owner" + fragment);
+        await filtered.waitFor();
+      }
+      await page.goto(signUp.replace(origin, server.origin) + fragment);
+      assert.equal(await link(page).getAttribute("href"), start(invitePath));
+
+      // The owner made this link before the server required single sign-on.
+      if (required) {
+        for (const token of [reset, randomUUID()]) {
+          await page.goto(`${server.origin}/reset-password?token=${token}`);
+          assert.equal(await page.getByLabel("New password").count(), 0);
+          assert.equal(await page.getByText(/Ask the server owner/).count(), 0);
+          assert.equal(
+            await page
+              .getByRole("main")
+              .getByRole("link", { name: "Sign in" })
+              .getAttribute("href"),
+            "/sign-in",
+          );
+        }
+        checks.push("Reset links offer sign-in when passwords are off");
+      }
+      await page.close();
+    } finally {
+      server.close();
     }
-    await page.close();
-    checks.push("Reset links offer sign-in when passwords are off");
-  } finally {
-    required.close();
   }
+
+  checks.push("Single sign-on keeps filters and honors explicit invitations");
 
   const forgot = await early();
   await submit(
@@ -331,9 +367,10 @@ try {
   ).rows[0].slug;
   const filters = "?severity=high&snooze=all";
   const destination = "/" + slug + "/findings" + filters;
-  for (const [link, documentPath] of [
-    [destination, destination],
-    ["/#findings" + filters, "/"],
+  const words = "search=coupon";
+  for (const [link, documentPath, landing] of [
+    [destination, destination, destination],
+    ["/#findings" + filters + "&" + words, "/", destination + "#?" + words],
   ] as const) {
     const filtered = await browser.newPage();
     await filtered.goto(origin + link);
@@ -349,12 +386,14 @@ try {
     });
     await filtered.getByRole("button", { name: "Sign in" }).click();
     await filtered.locator('[data-inbox-ready="true"]').waitFor();
-    await filtered.waitForURL(origin + destination);
-    assert.equal(filtered.url(), origin + destination);
+    await filtered.waitForURL(origin + landing);
+    assert.equal(filtered.url(), origin + landing);
     assert.deepEqual(documents, [origin + documentPath]);
     await filtered.close();
   }
-  checks.push("Signing in returns to the filtered list in one load");
+  checks.push(
+    "Signing in with a password keeps the filters and search in one load",
+  );
 
   const signInAgain = async () => {
     await page.getByLabel("Email", { exact: true }).fill(resetEmail);

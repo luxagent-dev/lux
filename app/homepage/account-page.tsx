@@ -4,7 +4,7 @@ import { LoadsAnew } from "./action-link.tsx";
 import { BlackHole } from "./black-hole.tsx";
 import { AccountFooter } from "./footer.tsx";
 import { LogoBar, SiteBar } from "./site-bar.tsx";
-import { typefaces } from "./typefaces.ts";
+import { typefaces } from "./fonts/typefaces.ts";
 
 /**
  * The page around sign-in, sign-up and the other account forms. The form
@@ -13,11 +13,14 @@ import { typefaces } from "./typefaces.ts";
  */
 export function AccountPage({
   hosted,
+  signedIn,
   redirectUrl,
   children,
 }: {
   /** A self-hosted server has only the logo in the bar, and no footer. */
   hosted: boolean;
+  /** Someone who is signed in needs no links to sign in or sign up. */
+  signedIn?: boolean;
   /** The bar's links to the other form keep it, as the form's own link does. */
   redirectUrl?: string;
   children: ReactNode;
@@ -25,7 +28,11 @@ export function AccountPage({
   return (
     <div className={`landing ${typefaces}`} data-mode="dark">
       <LoadsAnew>
-        {hosted ? <SiteBar redirectUrl={redirectUrl} /> : <LogoBar />}
+        {hosted && !signedIn ? (
+          <SiteBar redirectUrl={redirectUrl} />
+        ) : (
+          <LogoBar />
+        )}
       </LoadsAnew>
       <main
         id="content"

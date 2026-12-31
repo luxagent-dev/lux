@@ -2,6 +2,7 @@ import { prepareFinancialErasure } from "./run-attribution.ts";
 import { randomUUID } from "node:crypto";
 import { PostgresStore, database } from "./postgres.ts";
 import { ensure, UserError } from "./domain.ts";
+import { eachOwnerTogether } from "./settled.ts";
 import type { Run } from "./domain.ts";
 import { runFinished } from "./run-transitions.ts";
 import { command } from "./hosted-runs.ts";
@@ -11,6 +12,7 @@ import { listRunEvidence, deleteEvidenceBatch } from "./evidence-bucket.ts";
 import { runDataTables } from "./run-data-records.ts";
 import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
 import { withExecutionSignal } from "./execution-scope.ts";
+import type { AgentsAPI } from "./provider.ts";
 
 type Deletion = {
   id: string;
@@ -75,14 +77,8 @@ async function waitingForCleanup(store: PostgresStore, run: Run) {
     return "Waiting for worker, provider, and request cleanup to finish.";
   return null;
 }
-async function providerDeletion(
-  store: PostgresStore,
-  run: Run,
-  id: string,
-  deadline: number,
-) {
-  const api = await accountProvider(store, true, run);
-  api.observe = undefined;
+const SESSIONS_AT_ONCE = 8;
+async function providerDeletion(api: AgentsAPI, id: string, deadline: number) {
   try {
     await withExecutionSignal(
       AbortSignal.timeout(Math.max(1, deadline - Date.now())),
@@ -132,7 +128,13 @@ async function advance(store: PostgresStore, job: Deletion, deadline: number) {
     return;
   }
   if (job.phase === "artifacts") {
-    const page = await listRunEvidence(store.owner, run.id, 20, null, deadline);
+    const page = await listRunEvidence(
+      store.owner,
+      run.id,
+      100,
+      null,
+      deadline,
+    );
     if (page.rows.length) {
       const result = await deleteEvidenceBatch(
         store.owner,
@@ -160,31 +162,37 @@ async function advance(store: PostgresStore, job: Deletion, deadline: number) {
     return;
   }
   if (job.phase === "provider") {
-    const id = job.session_ids.find(
-      (id) => !job.provider_confirmed.includes(id),
-    );
-    if (id) {
-      await providerDeletion(store, run, id, deadline);
-      await store.query(
-        "UPDATE lux_run_data_deletions SET provider_confirmed=array_append(provider_confirmed,$3) WHERE owner=$1 AND id=$2 AND NOT $3=ANY(provider_confirmed)",
-        [store.owner, job.id, id],
+    const ids = job.session_ids
+      .filter((id) => !job.provider_confirmed.includes(id))
+      .slice(0, SESSIONS_AT_ONCE);
+    if (ids.length) {
+      const api = await accountProvider(store, true, run);
+      api.observe = undefined;
+      const results = await Promise.allSettled(
+        ids.map((id) => providerDeletion(api, id, deadline)),
       );
+      const confirmed = ids.filter(
+        (_, index) => results[index]!.status === "fulfilled",
+      );
+      if (confirmed.length) {
+        await store.query(
+          "UPDATE lux_run_data_deletions SET provider_confirmed=provider_confirmed||$3::text[],attempts=0 WHERE owner=$1 AND id=$2",
+          [store.owner, job.id, confirmed],
+        );
+      }
+      const failed = results.find((result) => result.status === "rejected");
+      if (failed) {
+        await failDeletion(store, job, deletionFailure(failed.reason));
+        return "retry" as const;
+      }
       return;
     }
     // The old prepaid adapter uses store:false. Its local encrypted conversation
     // is erased while settled payment facts keep their stable foreign keys.
-    const funded = (
-      await store.query(
-        "SELECT id FROM lux_funded_sessions WHERE owner=$1 AND run_id=$2 AND value<>'' LIMIT 100",
-        [store.owner, run.id],
-      )
-    ).rows;
-    for (const row of funded)
-      await store.query(
-        "UPDATE lux_funded_sessions SET value='' WHERE owner=$1 AND run_id=$2 AND id=$3",
-        [store.owner, run.id, row.id],
-      );
-    if (funded.length) return;
+    await store.query(
+      "UPDATE lux_funded_sessions SET value='' WHERE owner=$1 AND run_id=$2 AND value<>''",
+      [store.owner, run.id],
+    );
     await store.query(
       "UPDATE lux_run_data_deletions SET phase='records' WHERE owner=$1 AND id=$2",
       [store.owner, job.id],
@@ -262,8 +270,7 @@ export async function processRunDataDeletions(
     [limit],
   );
   let processed = 0;
-  for (const claimed of jobs.rows) {
-    if (Date.now() >= deadline) break;
+  const erase = async (claimed: (typeof jobs.rows)[number]) => {
     const store = new PostgresStore(claimed.owner);
     try {
       for (let step = 0; step < 6 && Date.now() < deadline; step++) {
@@ -287,12 +294,7 @@ export async function processRunDataDeletions(
         if (!again) break;
       }
     } catch (error) {
-      const message =
-        error instanceof UserError
-          ? error.message
-          : error instanceof APIError
-            ? `Provider deletion failed (HTTP ${error.status || "unknown"}). Check the original billing key and retry.`
-            : "Deletion is incomplete. Check storage and provider access, then retry.";
+      const message = deletionFailure(error);
       await store.transaction(() =>
         failDeletion(store, claimed as Deletion, message),
       );
@@ -303,10 +305,18 @@ export async function processRunDataDeletions(
       );
     }
     processed++;
-  }
+  };
+  // Each waits for storage and its provider.
+  await eachOwnerTogether(jobs.rows, deadline, erase);
   return processed;
 }
 
+const deletionFailure = (error: unknown) =>
+  error instanceof UserError
+    ? error.message
+    : error instanceof APIError
+      ? `Provider deletion failed (HTTP ${error.status || "unknown"}). Check the original billing key and retry.`
+      : "Deletion is incomplete. Check storage and provider access, then retry.";
 async function failDeletion(
   store: PostgresStore,
   job: Deletion,

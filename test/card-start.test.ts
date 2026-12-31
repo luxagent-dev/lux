@@ -107,6 +107,7 @@ test(
       assert.equal(saved.agent.maxFindings, 10);
       // The remaining checks exercise billing for an existing worker agent.
       await new PostgresStore(owner).update("agent", saved.agent.id, {
+        model: MODEL,
         mode: "first",
         maxCostCents: 100,
       });

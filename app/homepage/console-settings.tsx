@@ -3,9 +3,11 @@
 import {
   useState,
   type Dispatch,
+  type FormEvent,
   type ReactNode,
   type SetStateAction,
 } from "react";
+import { Readout } from "../../web/uiarc/animated-counter/animated-counter";
 import {
   agentAccess,
   allowance,
@@ -19,7 +21,7 @@ import {
 } from "./content/settings.ts";
 import type { Run } from "./content/types.ts";
 import { Dialog, field, Field, Options } from "./console-dialog.tsx";
-import { Menu, MenuChoices, MenuItem } from "./console-menu.tsx";
+import { Menu, MenuChoices, MenuItem, MenuLine } from "./console-menu.tsx";
 import { Author, Button, type ConsoleState } from "./console-parts.tsx";
 import { Block, line, List, Row, small } from "./console-rows.tsx";
 import { Icon } from "./icons.tsx";
@@ -91,9 +93,13 @@ function TextSetting({
 }
 
 const quiet =
-  "flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[0.4375rem] px-2 text-[#b4b4b2] transition-colors hover:bg-white/[0.05] hover:text-white data-[state=open]:bg-white/[0.05] data-[state=open]:text-white max-lg:h-10";
+  "flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[0.4375rem] px-2 text-[#a4a4a2] transition-colors hover:bg-white/[0.05] hover:text-white data-[state=open]:bg-white/[0.05] data-[state=open]:text-white max-lg:h-11";
 
-/** A quiet button that opens a menu to pick one of a few. */
+/** Looks like `Button`, and can open a menu. */
+const plain =
+  "flex h-[2.125rem] min-w-[6.5em] cursor-pointer items-center justify-center whitespace-nowrap rounded-[0.5rem] border border-white/[0.1] bg-white/[0.04] px-3 font-medium text-[#ededeb] transition-colors hover:border-white/[0.22] hover:text-white data-[state=open]:text-white max-lg:h-11";
+
+/** A button that opens a menu to pick one of a few. */
 function Pick({
   label,
   value,
@@ -113,10 +119,10 @@ function Pick({
         <button
           type="button"
           aria-label={`${label}: ${value}`}
-          className={quiet}
+          className={`${plain} justify-between gap-2 !font-normal`}
         >
           {value}
-          <Icon name="open" className="size-[0.875rem] text-[#8a8a8a]" />
+          <Icon name="open" className="size-[0.875rem] text-[#858585]" />
         </button>
       }
     >
@@ -137,7 +143,7 @@ function More({ name, children }: { name: string; children: ReactNode }) {
         <button
           type="button"
           aria-label={`Actions for ${name}`}
-          className={`${quiet} w-8 justify-center !px-0 max-lg:w-10`}
+          className={`${quiet} w-8 justify-center !px-0 max-lg:w-11`}
         >
           <Icon name="more" className="size-[1.125rem]" />
         </button>
@@ -179,85 +185,65 @@ function Invite({
   );
 }
 
-function Workspace({ app, prefs, set, ask, done }: Page) {
+function General({ app }: Page) {
+  const spent = total(finished(app));
   return (
-    <>
-      <Block>
-        <List>
-          <Row name="Name">
-            <TextSetting
-              label="Workspace name"
-              value={app.workspace}
-              className="lg:!w-[14rem]"
-              clean={(v) => v.trim().slice(0, 24)}
-              onSave={(v) => {
-                app.rename(v);
-                app.say("Name saved");
-              }}
+    <Block>
+      <List>
+        <Row name="Name">
+          <TextSetting
+            label="Workspace name"
+            value={app.workspace}
+            className="lg:!w-[14rem]"
+            clean={(v) => v.trim().slice(0, 24)}
+            onSave={(v) => {
+              app.rename(v);
+              app.say("Name saved");
+            }}
+          />
+        </Row>
+        <Row name="Monthly usage" does={`${dollars(spent)} spent`}>
+          <Button onClick={() => app.go("settings/usage")}>View usage</Button>
+        </Row>
+      </List>
+    </Block>
+  );
+}
+
+/* Members */
+
+function Members({ prefs, set }: Page) {
+  return (
+    <List>
+      {prefs.members.map((m) => (
+        <Row
+          key={m.name}
+          icon={<Author name={m.name} />}
+          name={m.name}
+          does={m.invited ? "Invited" : undefined}
+        >
+          {m === prefs.members[0] ? (
+            <span className={`px-3 ${small}`}>{m.role}</span>
+          ) : (
+            <Pick
+              label={`Role of ${m.name}`}
+              value={m.role}
+              options={roles}
+              onChange={(role) =>
+                set(
+                  {
+                    members: prefs.members.map((x) =>
+                      x === m ? { ...x, role } : x,
+                    ),
+                  },
+                  "Role saved",
+                )
+              }
             />
-          </Row>
-        </List>
-      </Block>
-      <Block
-        title="Members"
-        note={String(prefs.members.length)}
-        action={
-          <Button
-            onClick={() =>
-              ask(
-                <Invite
-                  onClose={done}
-                  onInvite={(name, role) =>
-                    set(
-                      {
-                        members: [
-                          ...prefs.members,
-                          { name, role, invited: true },
-                        ],
-                      },
-                      "Invite sent",
-                    )
-                  }
-                />,
-              )
-            }
-          >
-            Invite
-          </Button>
-        }
-      >
-        <List>
-          {prefs.members.map((m) => (
-            <Row
-              key={m.name}
-              icon={<Author name={m.name} />}
-              name={m.name}
-              does={m.invited ? "Invited" : undefined}
-            >
-              {m === prefs.members[0] ? (
-                <span className="px-2 text-[#8f8f8d]">{m.role}</span>
-              ) : (
-                <Pick
-                  label={`Role of ${m.name}`}
-                  value={m.role}
-                  options={roles}
-                  onChange={(role) =>
-                    set(
-                      {
-                        members: prefs.members.map((x) =>
-                          x === m ? { ...x, role } : x,
-                        ),
-                      },
-                      "Role saved",
-                    )
-                  }
-                />
-              )}
-            </Row>
-          ))}
-        </List>
-      </Block>
-    </>
+          )}
+        </Row>
+      ))}
+    </List>
   );
 }
 
@@ -293,27 +279,27 @@ function Usage({ app, prefs }: Page) {
   const most = allowance.monthly * 100;
   return (
     <>
+      <dl className="mb-6 grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-x-8">
+        <div>
+          <dt className={small}>Monthly spending</dt>
+          <dd className="mb-3 mt-1 text-[1.125rem] tabular-nums text-[#ededeb]">
+            <Readout value={spent} text={dollars(spent)} /> /{" "}
+            <Readout value={most} text={dollars(most)} />
+          </dd>
+          <Bar
+            share={(spent / most) * 100}
+            label={`${Math.round((spent / most) * 100)} percent of the limit`}
+          />
+        </div>
+        <div>
+          <dt className={small}>Active runs</dt>
+          <dd className="mt-1 text-[1.125rem] tabular-nums text-[#ededeb]">
+            <Readout value={active} /> / <Readout value={allowance.atOnce} />
+          </dd>
+        </div>
+      </dl>
       <Block>
         <List>
-          <li className={`py-[0.8125rem] ${line}`}>
-            <p className="mb-3 flex justify-between gap-4">
-              <span className="font-medium text-[#ededeb]">
-                Monthly spending
-              </span>
-              <span className="tabular-nums text-[#c4c4c2]">
-                {dollars(spent)} / {dollars(most)}
-              </span>
-            </p>
-            <Bar
-              share={(spent / most) * 100}
-              label={`${Math.round((spent / most) * 100)} percent of the limit`}
-            />
-          </li>
-          <Row name="Active runs">
-            <span className="tabular-nums text-[#c4c4c2]">
-              {active} / {allowance.atOnce}
-            </span>
-          </Row>
           <Row
             name="AI provider keys"
             does={
@@ -338,10 +324,10 @@ function Usage({ app, prefs }: Page) {
                 key={p.name}
                 className={`${items} grid-cols-[minmax(0,9rem)_minmax(0,1fr)_3.5em] ${line}`}
               >
-                <span className="text-[#dcdcda]">{p.name}</span>
+                <span className="text-[#c4c4c2]">{p.name}</span>
                 <Bar share={share} label={`${share} percent`} />
                 <span className="text-right tabular-nums text-[#c4c4c2]">
-                  {dollars(cost)}
+                  <Readout value={cost} text={dollars(cost)} />
                 </span>
               </li>
             );
@@ -357,8 +343,8 @@ function Usage({ app, prefs }: Page) {
                 onClick={() => app.go(`runs/${r.id}`)}
                 className={`${items} w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto_4.25em] text-left transition-colors hover:bg-white/[0.025]`}
               >
-                <span className="text-[#dcdcda]">{r.title}</span>
-                <span className="tabular-nums text-[#8f8f8d]">{r.pr}</span>
+                <span className="text-[#c4c4c2]">{r.title}</span>
+                <span className="tabular-nums text-[#858585]">{r.pr}</span>
                 <span className="text-right tabular-nums text-[#c4c4c2]">
                   {app.running(r) ? "Running" : r.cost}
                 </span>
@@ -383,280 +369,269 @@ function Connections({ prefs, set, ask, done }: Page) {
       { links: { ...prefs.links, [id]: { ...prefs.links[id]!, ...next } } },
       said,
     );
-  return (
-    <Block>
-      <List>
-        {integrations.map((x) => {
-          const link = prefs.links[x.id];
-          return (
-            <Row
-              key={x.id}
-              icon={
-                <Mark
-                  id={x.id}
-                  className={`size-[1.125rem] shrink-0 ${link!.on ? "text-[#ededeb]" : "text-[#767676]"}`}
-                />
-              }
-              name={x.name}
-              does={x.does}
-            >
-              {link!.on &&
-                (x.places ? (
-                  <Pick
-                    label={`${x.name} destination`}
-                    value={link!.where}
-                    options={x.places}
-                    onChange={(where) =>
-                      change(x.id, { where }, `${x.name} now uses ${where}`)
-                    }
-                  />
-                ) : (
-                  <span className="px-2 text-[#8f8f8d]">{link!.where}</span>
-                ))}
-              <Button
-                onClick={() =>
-                  link!.on
-                    ? ask(
-                        <Dialog
-                          title={`Disconnect ${x.name}?`}
-                          text={
-                            x.id === "github"
-                              ? "Lux can no longer test pull requests or open draft fixes."
-                              : `Nothing more is sent to ${x.name}.`
-                          }
-                          confirm="Disconnect"
-                          onConfirm={() =>
-                            change(
-                              x.id,
-                              { on: false },
-                              `${x.name} disconnected`,
-                            )
-                          }
-                          onClose={done}
-                        />,
-                      )
-                    : change(x.id, { on: true }, `${x.name} connected`)
-                }
-              >
-                <span className="min-w-[5.25em]">
-                  {link!.on ? "Disconnect" : "Connect"}
-                </span>
-                <span className="sr-only"> {x.name}</span>
-              </Button>
-            </Row>
-          );
-        })}
-      </List>
-    </Block>
+  const disconnect = (x: (typeof integrations)[number]) =>
+    ask(
+      <Dialog
+        title={`Disconnect ${x.name}?`}
+        text={
+          x.id === "github"
+            ? "Lux can no longer test pull requests or open draft fixes."
+            : `Nothing more is sent to ${x.name}.`
+        }
+        confirm="Disconnect"
+        onConfirm={() => change(x.id, { on: false }, `${x.name} disconnected`)}
+        onClose={done}
+      />,
+    );
+  return (["Bug alerts", "Issue trackers", "Deployment runs"] as const).map(
+    (group) => (
+      <Block key={group} title={group}>
+        <List>
+          {integrations
+            .filter((x) => x.group === group)
+            .map((x) => {
+              const { on, where } = prefs.links[x.id]!;
+              return (
+                <Row
+                  key={x.id}
+                  icon={
+                    <Mark
+                      id={x.id}
+                      className={`size-[1.125rem] shrink-0 ${on ? "text-[#ededeb]" : "text-[#858585]"}`}
+                    />
+                  }
+                  name={x.name}
+                  does={x.does}
+                >
+                  <span className={small}>{on ? where : "Not connected"}</span>
+                  {on ? (
+                    <Menu
+                      label={`Manage ${x.name}`}
+                      className="min-w-[10rem]"
+                      trigger={
+                        <button type="button" className={plain}>
+                          Manage<span className="sr-only"> {x.name}</span>
+                        </button>
+                      }
+                    >
+                      {x.places && (
+                        <>
+                          <MenuChoices
+                            value={where}
+                            onChange={(to) =>
+                              change(
+                                x.id,
+                                { where: to },
+                                `${x.name} now uses ${to}`,
+                              )
+                            }
+                            choices={x.places.map((o) => ({
+                              value: o,
+                              name: o,
+                            }))}
+                          />
+                          <MenuLine />
+                        </>
+                      )}
+                      <MenuItem onSelect={() => disconnect(x)}>
+                        Disconnect
+                      </MenuItem>
+                    </Menu>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        change(x.id, { on: true }, `${x.name} connected`)
+                      }
+                      className={plain}
+                    >
+                      {x.id === "webhooks" ? "Set up" : "Connect"}
+                      <span className="sr-only"> {x.name}</span>
+                    </button>
+                  )}
+                </Row>
+              );
+            })}
+        </List>
+      </Block>
+    ),
   );
 }
 
 /* Credentials */
 
-function AddLogin({
-  projects,
-  onAdd,
-  onClose,
-}: {
-  projects: string[];
-  onAdd: (name: string, project: string) => void;
-  onClose: () => void;
-}) {
-  const [name, setName] = useState("");
-  const [user, setUser] = useState("");
-  const [secret, setSecret] = useState("");
-  const [project, setProject] = useState(projects[0]);
+/** One label above its control. */
+function Labeled({ name, children }: { name: string; children: ReactNode }) {
   return (
-    <Dialog
-      title="Add a test login"
-      text="Use a test account, not a real customer."
-      confirm="Add login"
-      ready={Boolean(name.trim() && user.trim() && secret)}
-      onConfirm={() => onAdd(name.trim(), project!)}
-      onClose={onClose}
-    >
-      <Field
-        label="Name"
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        placeholder="Wholesale customer"
-      />
-      <Options
-        label="Project"
-        value={project!}
-        options={projects}
-        onChange={setProject}
-      />
-      <Field
-        label="Email or username"
-        value={user}
-        onChange={(e) => setUser(e.target.value)}
-      />
-      <Field
-        label="Password"
-        type="password"
-        autoComplete="new-password"
-        value={secret}
-        onChange={(e) => setSecret(e.target.value)}
-      />
-    </Dialog>
+    <div>
+      <p className="mb-[0.375rem] text-[#a4a4a2]">{name}</p>
+      <div className="flex">{children}</div>
+    </div>
   );
 }
 
 function Credentials({ app, prefs, set, ask, done }: Page) {
+  const projects = app.projects.map((p) => p.name);
+  const [project, setProject] = useState(projects[0]!);
+  const [user, setUser] = useState("");
+  const [secret, setSecret] = useState("");
+  const saved = prefs.logins.filter((l) => l.project === project);
+  const ready = Boolean(user.trim() && secret);
+  const save = (e: FormEvent) => {
+    e.preventDefault();
+    if (!ready) return;
+    set(
+      { logins: [...prefs.logins, { name: user.trim(), project }] },
+      "Login saved",
+    );
+    setUser("");
+    setSecret("");
+  };
   return (
-    <Block
-      title="Test logins"
-      action={
-        <Button
-          onClick={() =>
-            ask(
-              <AddLogin
-                projects={app.projects.map((p) => p.name)}
-                onClose={done}
-                onAdd={(name, project) =>
-                  set(
-                    { logins: [...prefs.logins, { name, project }] },
-                    "Login added",
-                  )
-                }
-              />,
-            )
-          }
-        >
-          Add login
-        </Button>
-      }
-    >
-      <List>
-        {prefs.logins.map((l) => (
-          <Row key={l.name} name={l.name} does={l.project}>
-            <span
-              className={`tracking-[0.1em] max-sm:hidden ${small}`}
-              aria-label="Password hidden"
-              role="img"
-            >
-              ••••••••
-            </span>
-            <More name={l.name}>
-              <MenuItem
-                onSelect={() =>
-                  ask(
-                    <Dialog
-                      title={`Remove ${l.name}?`}
-                      text="Runs can no longer sign in with it."
-                      confirm="Remove"
-                      onConfirm={() =>
-                        set(
-                          { logins: prefs.logins.filter((x) => x !== l) },
-                          "Login removed",
-                        )
-                      }
-                      onClose={done}
-                    />,
-                  )
-                }
-              >
-                Remove login
-              </MenuItem>
-            </More>
-          </Row>
-        ))}
-      </List>
-      {!prefs.logins.length && (
-        <p className={`py-4 ${small}`}>No logins yet.</p>
-      )}
-    </Block>
+    <>
+      <Labeled name="Project">
+        <Pick
+          label="Project"
+          value={project}
+          options={projects}
+          onChange={setProject}
+        />
+      </Labeled>
+      <Block title="Test logins">
+        {saved.length ? (
+          <List>
+            {saved.map((l) => (
+              <Row key={l.name} name={l.name}>
+                <span
+                  className={`tracking-[0.1em] ${small}`}
+                  aria-label="Password hidden"
+                  role="img"
+                >
+                  ••••••••
+                </span>
+                <More name={l.name}>
+                  <MenuItem
+                    onSelect={() =>
+                      ask(
+                        <Dialog
+                          title={`Remove ${l.name}?`}
+                          text="Runs can no longer sign in with it."
+                          confirm="Remove"
+                          onConfirm={() =>
+                            set(
+                              { logins: prefs.logins.filter((x) => x !== l) },
+                              "Login removed",
+                            )
+                          }
+                          onClose={done}
+                        />,
+                      )
+                    }
+                  >
+                    Remove login
+                  </MenuItem>
+                </More>
+              </Row>
+            ))}
+          </List>
+        ) : (
+          <p className={small}>No test login is saved.</p>
+        )}
+      </Block>
+      <form onSubmit={save} className="mt-7 flex flex-col gap-4">
+        <Field
+          label="Test username"
+          value={user}
+          onChange={(e) => setUser(e.target.value)}
+        />
+        <Field
+          label="Test password"
+          type="password"
+          autoComplete="new-password"
+          value={secret}
+          onChange={(e) => setSecret(e.target.value)}
+        />
+        <div className="flex justify-end">
+          <Button strong submit disabled={!ready}>
+            Save credential
+          </Button>
+        </div>
+      </form>
+    </>
   );
 }
 
 /* AI provider keys */
 
-function AddKey({
-  name,
-  onAdd,
-  onClose,
-}: {
-  name: string;
-  onAdd: (ends: string) => void;
-  onClose: () => void;
-}) {
-  const [key, setKey] = useState("");
-  return (
-    <Dialog
-      title={`Connect ${name}`}
-      confirm="Save key"
-      ready={key.trim().length > 7}
-      onConfirm={() => onAdd(key.trim().slice(-4))}
-      onClose={onClose}
-    >
-      <Field
-        label="Key"
-        type="password"
-        autoComplete="new-password"
-        value={key}
-        onChange={(e) => setKey(e.target.value)}
-      />
-    </Dialog>
-  );
-}
-
 function Keys({ prefs, set, ask, done }: Page) {
-  const save = (id: string, ends: string, said: string) =>
-    set({ keys: { ...prefs.keys, [id]: ends } }, said);
+  const [id, setId] = useState<string>(providers[0]!.id);
+  const [key, setKey] = useState("");
+  const { name } = providers.find((p) => p.id === id)!;
+  const ends = prefs.keys[id];
+  const ready = key.trim().length > 7;
+  const keep = (value: string, said: string) =>
+    set({ keys: { ...prefs.keys, [id]: value } }, said);
   return (
-    <Block>
-      <List>
-        {providers.map((p) => {
-          const ends = prefs.keys[p.id];
-          return (
-            <Row
-              key={p.id}
-              name={p.name}
-              does={
-                ends ? (
-                  <span className="font-mono text-[0.95em]">sk-...{ends}</span>
-                ) : (
-                  "Not connected"
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!ready) return;
+        keep(key.trim().slice(-4), `${name} key saved`);
+        setKey("");
+      }}
+      className="flex flex-col gap-5"
+    >
+      <Labeled name="Provider">
+        <Pick
+          label="Provider"
+          value={name}
+          options={providers.map((p) => p.name)}
+          onChange={(to) => {
+            setId(providers.find((p) => p.name === to)!.id);
+            setKey("");
+          }}
+        />
+      </Labeled>
+      {ends ? (
+        <div>
+          <p className="mb-[0.375rem] text-[#a4a4a2]">Saved key</p>
+          <div className="flex items-center justify-between gap-4 border-y border-white/[0.05] py-2">
+            <span className="font-mono text-[#ededeb]">sk-...{ends}</span>
+            <Button
+              onClick={() =>
+                ask(
+                  <Dialog
+                    title={`Remove the ${name} key?`}
+                    text="Agents that use it can no longer run."
+                    confirm="Remove"
+                    onConfirm={() => keep("", `${name} key removed`)}
+                    onClose={done}
+                  />,
                 )
               }
             >
-              <Button
-                onClick={() =>
-                  ask(
-                    ends ? (
-                      <Dialog
-                        title={`Remove the ${p.name} key?`}
-                        text="Agents that use it can no longer run."
-                        confirm="Remove"
-                        onConfirm={() =>
-                          save(p.id, "", `${p.name} key removed`)
-                        }
-                        onClose={done}
-                      />
-                    ) : (
-                      <AddKey
-                        name={p.name}
-                        onClose={done}
-                        onAdd={(v) => save(p.id, v, `${p.name} connected`)}
-                      />
-                    ),
-                  )
-                }
-              >
-                <span className="min-w-[4.25em]">
-                  {ends ? "Remove" : "Connect"}
-                </span>
-                <span className="sr-only"> {p.name}</span>
-              </Button>
-            </Row>
-          );
-        })}
-      </List>
-      <p className={`mt-3 leading-[1.5] ${small}`}>
-        Your AI provider bills you directly.
-      </p>
-    </Block>
+              Remove
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <Field
+          label={`${name} API key`}
+          type="password"
+          autoComplete="new-password"
+          value={key}
+          onChange={(e) => setKey(e.target.value)}
+        />
+      )}
+      <p className={small}>Usage is billed to your {name} account.</p>
+      {!ends && (
+        <div className="flex justify-end">
+          <Button strong submit disabled={!ready}>
+            Validate and save
+          </Button>
+        </div>
+      )}
+    </form>
   );
 }
 
@@ -666,7 +641,7 @@ function Command({ text, name }: { text: string; name: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <span className="mt-2 flex items-start gap-2 rounded-[0.5rem] border border-white/[0.08] bg-[#080808] py-[0.3125rem] pl-3 pr-[0.3125rem]">
-      <code className="min-w-0 flex-1 self-center break-words font-mono text-[0.95em] leading-[1.5] text-[#dcdcda]">
+      <code className="min-w-0 flex-1 self-center break-words font-mono text-[0.95em] leading-[1.5] text-[#c4c4c2]">
         {text.split(" ").map((word, i) => (
           <span key={i}>
             {i > 0 && " "}
@@ -720,14 +695,15 @@ function Agents() {
         </List>
       </Block>
       <Block title="Command line">
-        <p className="leading-[1.5] text-[#b4b4b2]">{agentAccess.cli}</p>
+        <p className="leading-[1.5] text-[#a4a4a2]">{agentAccess.cli}</p>
       </Block>
     </>
   );
 }
 
 const PAGES: Record<SettingsPage, (p: Page) => ReactNode> = {
-  workspace: Workspace,
+  workspace: General,
+  members: Members,
   usage: Usage,
   connections: Connections,
   credentials: Credentials,
@@ -750,25 +726,48 @@ export function SettingsView({
   const known = settingsPages.find((p) => p.id === page) ?? settingsPages[0];
   const View = PAGES[known!.id];
   const now = prefs ?? START;
+  const set = (change: Partial<Prefs>, said: string) => {
+    onPrefs({ ...now, ...change });
+    app.say(said);
+  };
+  const done = () => ask(null);
   return (
-    <div className="mx-auto max-w-[46rem] px-4 pb-12 pt-6 lg:px-8 lg:pt-10">
-      <h3
-        data-title
-        tabIndex={-1}
-        className="mb-6 font-sans text-[1.5rem] font-[650] leading-[1.9rem] text-ink outline-none"
-      >
-        {known!.name}
-      </h3>
-      <View
-        app={app}
-        prefs={now}
-        set={(change, said) => {
-          onPrefs({ ...now, ...change });
-          app.say(said);
-        }}
-        ask={ask}
-        done={() => ask(null)}
-      />
+    <div className="mx-auto max-w-[46rem] px-4 pb-12 pt-6 lg:px-8 lg:pt-8">
+      <div className="mb-6 flex min-h-[2.125rem] items-center justify-between gap-4">
+        <h3
+          data-title
+          tabIndex={-1}
+          className="font-sans text-[1.625rem] font-[650] leading-[2rem] tracking-[-0.01em] text-ink outline-none"
+        >
+          {known!.name}
+        </h3>
+        {known!.id === "members" && (
+          <Button
+            strong
+            onClick={() =>
+              ask(
+                <Invite
+                  onClose={done}
+                  onInvite={(name, role) =>
+                    set(
+                      {
+                        members: [
+                          ...now.members,
+                          { name, role, invited: true },
+                        ],
+                      },
+                      "Invite sent",
+                    )
+                  }
+                />,
+              )
+            }
+          >
+            Invite people
+          </Button>
+        )}
+      </div>
+      <View app={app} prefs={now} set={set} ask={ask} done={done} />
       {dialog}
     </div>
   );

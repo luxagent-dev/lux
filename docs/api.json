@@ -134,6 +134,11 @@
                           }
                         ]
                       },
+                      "schedulePaymentMethod": {
+                        "description": "What pays for scheduled runs: customer_key (your provider key, the default) or prepaid (Lux credits, Claude models in the hosted sandbox only). With prepaid, Lux holds maxCostCents before each run and skips a run that the balance can't cover. Runs you start choose their own paymentMethod.",
+                        "type": "string",
+                        "enum": ["prepaid", "customer_key"]
+                      },
                       "inputFiles": {
                         "maxItems": 4,
                         "type": "array",
@@ -170,7 +175,7 @@
                         ]
                       },
                       "model": {
-                        "description": "Model for new runs. A new agent that omits it uses the account default model from PUT /account/launch-defaults, or gpt-6.2-sol. Existing runs keep their saved model and prices.",
+                        "description": "Model for new runs. A new agent that omits it uses the account default model from PUT /account/launch-defaults, or a model that your saved key or Lux credits can pay for. Existing runs keep their saved model and prices.",
                         "type": "string",
                         "enum": [
                           "gpt-6.2-sol",
@@ -761,6 +766,11 @@
                       }
                     ]
                   },
+                  "schedulePaymentMethod": {
+                    "description": "What pays for scheduled runs: customer_key (your provider key, the default) or prepaid (Lux credits, Claude models in the hosted sandbox only). With prepaid, Lux holds maxCostCents before each run and skips a run that the balance can't cover. Runs you start choose their own paymentMethod.",
+                    "type": "string",
+                    "enum": ["prepaid", "customer_key"]
+                  },
                   "inputFiles": {
                     "maxItems": 4,
                     "type": "array",
@@ -797,7 +807,7 @@
                     ]
                   },
                   "model": {
-                    "description": "Model for new runs. A new agent that omits it uses the account default model from PUT /account/launch-defaults, or gpt-6.2-sol. Existing runs keep their saved model and prices.",
+                    "description": "Model for new runs. A new agent that omits it uses the account default model from PUT /account/launch-defaults, or a model that your saved key or Lux credits can pay for. Existing runs keep their saved model and prices.",
                     "type": "string",
                     "enum": [
                       "gpt-6.2-sol",
@@ -1313,6 +1323,112 @@
         ]
       }
     },
+    "/account/launch-defaults": {
+      "patch": {
+        "x-permission": "write",
+        "x-company-permission": "admin",
+        "x-company-token": "Full access",
+        "x-roles": ["Administrator"],
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "verificationMaxMinutes": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1440
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "model": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "gpt-6.2-sol",
+                          "gpt-6.2-astra",
+                          "gpt-6-astra",
+                          "gpt-6.1-sol",
+                          "gpt-6.1-terra",
+                          "gpt-6-luna",
+                          "gpt-6-sol",
+                          "gpt-5.6-sol",
+                          "gpt-5.6-terra",
+                          "gpt-5.6-luna",
+                          "gpt-5.5",
+                          "gpt-5.5-pro",
+                          "gpt-5.4",
+                          "gpt-5.4-mini",
+                          "gpt-5.2",
+                          "claude-sonnet-5-5",
+                          "claude-opus-5-5",
+                          "claude-haiku-5-5",
+                          "claude-fable-5-2",
+                          "claude-fable-5-1",
+                          "claude-fable-5",
+                          "claude-mythos-5-2",
+                          "claude-mythos-5-1",
+                          "claude-mythos-5",
+                          "claude-opus-5",
+                          "claude-opus-4-8",
+                          "claude-opus-4-7",
+                          "claude-opus-4-6",
+                          "claude-sonnet-5",
+                          "claude-sonnet-4-6",
+                          "claude-haiku-4-5-20251001",
+                          "gemini-4-hydrogen",
+                          "gemini-4-carbon",
+                          "gemini-4-neon",
+                          "gemini-3.8-flash",
+                          "gemini-3.6-flash",
+                          "gemini-3.5-flash-lite",
+                          "gemini-3.1-flash-lite",
+                          "gemini-3.1-pro-preview",
+                          "gemini-3-flash-preview",
+                          "gemini-2.5-flash-lite"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "execution": {
+                    "type": "string",
+                    "enum": ["openai_hosted", "local_worker"]
+                  },
+                  "maxMinutes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1440
+                  },
+                  "maxCostCents": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100000
+                  },
+                  "applyToExistingAgents": {
+                    "type": "boolean"
+                  },
+                  "confirmScheduleChanges": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
     "/agents": {
       "get": {
         "x-permission": "read",
@@ -1728,6 +1844,103 @@
         }
       }
     },
+    "/projects/{id}/issue-tracking": {
+      "get": {
+        "x-permission": "read",
+        "x-roles": ["Administrator", "Operator", "Viewer"],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/projects/{id}/issue-preview": {
+      "post": {
+        "x-permission": "read",
+        "x-roles": ["Administrator", "Operator", "Viewer"],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "findingId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  }
+                },
+                "required": ["findingId"],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{id}/issue": {
+      "post": {
+        "x-permission": "write",
+        "x-roles": ["Administrator", "Operator"],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "findingId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "preview": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "issueId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  }
+                },
+                "required": ["findingId", "preview"],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
     "/agents/{id}/runs": {
       "post": {
         "x-permission": "run",
@@ -1749,6 +1962,10 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "fixPreference": {
+                    "type": "string",
+                    "enum": ["manual", "critical"]
+                  },
                   "paymentMethod": {
                     "type": "string",
                     "enum": ["prepaid", "customer_key"]
@@ -1792,6 +2009,10 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "fixPreference": {
+                    "type": "string",
+                    "enum": ["manual", "critical"]
+                  },
                   "paymentMethod": {
                     "type": "string",
                     "enum": ["prepaid", "customer_key"]
@@ -1836,6 +2057,15 @@
               "type": "string",
               "format": "date-time",
               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+            }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "const": "results"
             }
           }
         ]

@@ -1,3 +1,4 @@
+import { ConfirmAction } from "./confirmation.tsx";
 import { ReadError, useRead } from "./read-error.tsx";
 import { useCallback, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
@@ -7,7 +8,10 @@ import { Banner } from "@cloudflare/kumo/components/banner";
 import { SettingsSurface } from "./ui.tsx";
 import { TokenDialog } from "./token-dialog.tsx";
 import type { RequestFn } from "./model.ts";
-import type { ServiceAccountSummary } from "../src/service-account-inputs.ts";
+import type {
+  ServiceAccountSummary,
+  ServiceTokenSummary,
+} from "../src/service-account-inputs.ts";
 import {
   workspaceRoleLabels,
   rolePermissions,
@@ -22,23 +26,30 @@ export function ServiceAccountsDialog({
   close: () => void;
 }) {
   const [accounts, setAccounts] = useState<ServiceAccountSummary[]>();
+  const [toRotate, setToRotate] = useState<Record<string, number>>({});
   const [editing, setEditing] = useState<ServiceAccountSummary | "new">();
   const [tokens, setTokens] = useState<ServiceAccountSummary>();
   const [name, setName] = useState("");
   const [role, setRole] = useState<WorkspaceRole>("operator");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const load = useCallback(
-    async () =>
-      setAccounts(
-        (
-          await request<{ accounts: ServiceAccountSummary[] }>(
-            "/api/workspace/service-accounts",
-          )
-        ).accounts,
-      ),
-    [request],
-  );
+  const load = useCallback(async () => {
+    const { accounts, tokens } = await request<{
+      accounts: ServiceAccountSummary[];
+      tokens: ServiceTokenSummary[];
+    }>("/api/workspace/service-accounts");
+    const counts: Record<string, number> = {};
+    for (const token of tokens) {
+      if (
+        token.stopped ||
+        token.creators.some((person) => !person.administrator)
+      )
+        counts[token.serviceAccountId] =
+          (counts[token.serviceAccountId] ?? 0) + 1;
+    }
+    setAccounts(accounts);
+    setToRotate(counts);
+  }, [request]);
   const readError = useRead(load);
   const act = async (work: () => Promise<void>) => {
     if (busy) return;
@@ -153,6 +164,9 @@ export function ServiceAccountsDialog({
                 {account.revokedAt
                   ? "Revoked"
                   : workspaceRoleLabels[account.role as WorkspaceRole]}
+                {!account.revokedAt && toRotate[account.id]
+                  ? ` · ${toRotate[account.id]} ${toRotate[account.id] === 1 ? "token" : "tokens"} to rotate`
+                  : null}
               </p>
             </div>
             {!account.revokedAt ? (
@@ -170,25 +184,27 @@ export function ServiceAccountsDialog({
                 >
                   Edit
                 </Button>
-                <Button
-                  disabled={busy}
-                  onClick={() => {
-                    if (
-                      window.confirm(
-                        `Revoke ${account.name}? Its tokens and future automated starts will be denied.`,
-                      )
-                    )
-                      void act(async () => {
-                        await request(
-                          `/api/workspace/service-accounts/${account.id}`,
-                          "DELETE",
-                        );
-                        await load();
-                      });
+                <ConfirmAction
+                  destructive
+                  title={`Revoke access for ${account.name}?`}
+                  description={`Its tokens will stop working and it won’t be able to start new runs.`}
+                  action="Revoke access"
+                  onConfirm={() => {
+                    void act(async () => {
+                      await request(
+                        `/api/workspace/service-accounts/${account.id}`,
+                        "DELETE",
+                      );
+                      await load();
+                    });
                   }}
                 >
-                  Revoke
-                </Button>
+                  {(ask) => (
+                    <Button disabled={busy} type="button" onClick={ask}>
+                      Revoke
+                    </Button>
+                  )}
+                </ConfirmAction>
               </div>
             ) : null}
           </li>

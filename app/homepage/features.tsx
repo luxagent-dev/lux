@@ -16,6 +16,15 @@ import { SectionHeading } from "./ui.tsx";
  * up, so what the same request gets back can be read across.
  */
 
+// Both links point to #console. Remember which one was clicked even before
+// React attaches its handlers. The console consumes the choice in takeAskedView.
+// While React starts, it stops clicks at the document, so listen on the window.
+const rememberView = `window.addEventListener("click", event => {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const link = event.target.closest("a[data-console-view]");
+  if (link) document.documentElement.dataset.askedView = link.dataset.consoleView;
+}, true);`;
+
 const { bug, fix } = features;
 const SAYS: Record<CodeRow["sign"], string> = {
   "-": "removed: ",
@@ -78,6 +87,7 @@ export function Features() {
       aria-label="Features"
       className="border-t border-[#1b1b1b] py-20 lg:py-[7.5rem]"
     >
+      <script dangerouslySetInnerHTML={{ __html: rememberView }} />
       <div className="wide">
         <SectionHeading
           heading={features.heading}

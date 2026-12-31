@@ -5,24 +5,27 @@ import { Button } from "@cloudflare/kumo/components/button";
 import type { ApiCredentialMetadata } from "../src/api-credentials.ts";
 import type { RequestFn } from "./model.ts";
 
-export function ApiTokenSelection({
+/** The API tokens saved in a project, to offer them only when it has some. */
+export function useApiTokens({
   projectId,
   selected,
+  savedCredentials,
   request,
-  change,
 }: {
+  /** Empty when the agent can't use tokens. */
   projectId: string;
   selected: string[];
+  savedCredentials?: string[];
   request: RequestFn;
-  change: (names: string[]) => void;
 }) {
   const [tokens, setTokens] = useState<ApiCredentialMetadata[]>();
   const [error, setError] = useState("");
-  const [retry, setRetry] = useState(0);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    let active = true;
     setTokens(undefined);
     setError("");
+    if (!projectId) return;
+    let active = true;
     void request<ApiCredentialMetadata[]>(
       `/api/projects/${projectId}/api-tokens`,
     )
@@ -35,24 +38,44 @@ export function ApiTokenSelection({
     return () => {
       active = false;
     };
-  }, [projectId, request, retry]);
+  }, [projectId, request, attempt]);
+  return {
+    tokens,
+    error,
+    // Keep the other settings in place while the project list loads. Once
+    // it arrives it takes precedence over the workspace snapshot.
+    shown: Boolean(
+      selected.length ||
+      error ||
+      (tokens
+        ? tokens.length
+        : projectId &&
+          savedCredentials?.some((name) => name.startsWith("api:"))),
+    ),
+    retry: () => setAttempt((value) => value + 1),
+  };
+}
+
+export function ApiTokenSelection({
+  tokens: { tokens, error, retry },
+  selected,
+  change,
+}: {
+  tokens: ReturnType<typeof useApiTokens>;
+  selected: string[];
+  change: (names: string[]) => void;
+}) {
   if (error)
     return (
       <div role="alert">
         {error}{" "}
-        <Button
-          type="button"
-          variant="secondary"
-          onClick={() => setRetry((value) => value + 1)}
-        >
+        <Button type="button" variant="secondary" onClick={retry}>
           Retry
         </Button>
       </div>
     );
-  if (!tokens?.length && !selected.length) return null;
   return (
-    <fieldset className="setup-section">
-      <legend>API tokens</legend>
+    <fieldset className="setup-section" aria-label="API tokens">
       {tokens?.map((token) => (
         <Checkbox
           key={token.name}

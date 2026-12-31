@@ -91,6 +91,8 @@ export interface Account {
 }
 
 export interface IdentityDirectory {
+  // A GitHub identity verified by the sign-in provider, if linked.
+  githubUserId?(owner: string): Promise<string | undefined>;
   // Fails with 403 when the account is missing, banned, locked, or removed.
   requireActiveAccount(owner: string): Promise<Account>;
   // Fails with 403 unless the browser session is live and belongs to owner.

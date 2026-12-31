@@ -11,7 +11,7 @@ import { dependencyPlan, testInventory } from "./ci-plan.mjs";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { caseTasks, caseDurations } from "./test-cases.mjs";
-import { balancedTestShards } from "./test-shards.mjs";
+import { balancedTestShards, videoTests } from "./test-shards.mjs";
 import { siteSelection } from "./site-release.mjs";
 import { productionBuildIdentity } from "./ci-production-build.mjs";
 
@@ -26,7 +26,8 @@ export function configuredPartitionCounts(value) {
   // Keep the previous topology as the upgrade default. The trusted workflow
   // supplies its own counts, so candidate edits cannot reinterpret its matrix.
   if (value === undefined) return { unit: 4, browser: 8, hosted: 3 };
-  const counts = JSON.parse(value);
+  // The workflow on main still sends "images" for the release that drops it.
+  const { images: _images, ...counts } = JSON.parse(value);
   assert.deepEqual(Object.keys(counts).sort(), ["browser", "hosted", "unit"]);
   for (const [suite, maximum] of Object.entries({
     unit: 8,
@@ -114,7 +115,9 @@ export async function fullInventory({
         // Every job must make this choice, because it also shortens the hosted
         // tests. It needs no dependencies.
         site = siteSelection(changed, { browser, hosted });
-        if (changed && !site && selectUi)
+        // A changed screen needs every UI test, whatever else changed.
+        const screens = changed?.some((file) => /^(web|app)\//.test(file));
+        if (changed && !site && selectUi && !screens)
           selectedUi = dependencyPlan({ root, changed }).ui;
       }
     }
@@ -145,8 +148,6 @@ export function partitionPlan(inventory, counts = partitionCounts) {
   }
   for (const suite of ["prepare", "contracts", "security", "local"])
     partitions.push({ suite, shard: 1, tasks: [suite] });
-  for (const [index, task] of ["worker"].entries())
-    partitions.push({ suite: "images", shard: index + 1, tasks: [task] });
   for (const [index, task] of workerCases.entries())
     partitions.push({ suite: "worker", shard: index + 1, tasks: [task] });
   return partitions;
@@ -388,7 +389,7 @@ if (
       if (process.env.GITHUB_OUTPUT)
         await appendFile(
           process.env.GITHUB_OUTPUT,
-          `needs-ffmpeg=${partition.tasks.includes("test/repair.test.ts")}\n`,
+          `needs-ffmpeg=${partition.tasks.some((task) => videoTests.includes(task))}\n`,
         );
     }
     console.log(JSON.stringify(plan));

@@ -24,6 +24,13 @@ export type ServiceAccountSummary = {
   createdAt: string;
   revokedAt: string | null;
 };
+// Someone a service token can be traced back to, and whether they are an
+// administrator now.
+export type TokenCreator = {
+  memberId: string;
+  email: string | null;
+  administrator: boolean;
+};
 export type ServiceTokenSummary = {
   id: string;
   name: string;
@@ -32,4 +39,7 @@ export type ServiceTokenSummary = {
   expiresAt: string;
   revokedAt: string | null;
   lastUsedAt: string | null;
+  creators: TokenCreator[];
+  // An admin token stops when its creator is no longer an administrator.
+  stopped: boolean;
 };

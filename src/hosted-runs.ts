@@ -1,3 +1,8 @@
+import {
+  admissionTransaction,
+  defaultInvestigation,
+} from "./repository-admission.ts";
+import { projectRepository } from "./repository-address.ts";
 import { missingIdentitySettings } from "./identity.ts";
 import { AdmissionCapacityError } from "./admission-errors.ts";
 import { requireProjectAllowance } from "./project-allowances.ts";
@@ -7,6 +12,10 @@ import { requireAgentExecution } from "./connectors.ts";
 import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
 import { isPersonRemoved } from "./account-status.ts";
 import { workspaceAutomationAccess } from "./service-accounts.ts";
+import {
+  AutomationDenied,
+  AutomationLookupError,
+} from "./automation-grants.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
 import { prepareVerification } from "./verification.ts";
 import { launchDefaults } from "./launch-defaults.ts";
@@ -22,10 +31,13 @@ import { log } from "./operational-logs.ts";
 import { logFailure } from "./observability.ts";
 import { resumeBudgetRun } from "./run-budget.ts";
 import {
+  hostedRunCount,
   lockHostedAdmission,
   requireHostedCapacity,
+  requireHostedPlace,
 } from "./hosted-capacity.ts";
-export { HOSTED_RUN_LIMIT, hostedRunCount } from "./hosted-capacity.ts";
+export { hostedRunCount };
+import { platformLimits, type PlatformLimits } from "./platform-limits.ts";
 import {
   nativeExecution,
   NATIVE_RUN_SQL,
@@ -33,9 +45,10 @@ import {
   UnsupportedExecutionPolicy,
   type PreviewPreparation,
 } from "./native-execution.ts";
-import { prepareRepair } from "./repair.ts";
+import { prepareRepair, repairRequesterId } from "./repair.ts";
 import type { RepairRequest } from "./repair.ts";
 import {
+  MAX_RUN_WAIT_MS,
   runCostLimit,
   hasCompleteRunCost,
   hasFixedRunBudget,
@@ -58,6 +71,7 @@ import {
   UserError,
   continuationSchema,
   scopeOverlap,
+  runScope,
   agentSchema,
 } from "./domain.ts";
 import type {
@@ -72,6 +86,9 @@ import {
   OpenAIKeyError,
 } from "./account-openai.ts";
 import {
+  availableCreditMicros,
+  insufficientCredits,
+  CREDITS_NEED_HOSTED,
   reservePrepaid,
   selectedPaymentMethod,
   runBillingMode,
@@ -81,6 +98,7 @@ import {
   nextEligibleScheduleTime,
   nextScheduleTime,
   scheduleDue,
+  scheduleCreditsShort,
   scheduleKeyRequired,
   scheduleKeyRefused,
   scheduleStartFailed,
@@ -98,11 +116,11 @@ class AllowanceError extends UserError {
   }
 }
 
-export async function usageLedger(store: PostgresStore): Promise<UsageLedger> {
-  const limits = await accountLimits(store);
-  const {
-    rows: [row],
-  } = await store.query(
+export async function usageLedger(
+  store: PostgresStore,
+  saved = accountLimits(store),
+): Promise<UsageLedger> {
+  const usage = store.query(
     `SELECT to_char(date_trunc('month',now()),'YYYY-MM') AS month,
       COALESCE(u.cents,0) AS committed,
       COALESCE((SELECT sum(reserved_cents)::int FROM lux_reservations WHERE owner=$1
@@ -112,6 +130,13 @@ export async function usageLedger(store: PostgresStore): Promise<UsageLedger> {
     LEFT JOIN lux_usage u ON u.owner=account.owner AND u.month=date_trunc('month',now() AT TIME ZONE 'UTC')::date`,
     [store.owner],
   );
+  const [
+    limits,
+    {
+      rows: [row],
+    },
+    activeRuns,
+  ] = await Promise.all([saved, usage, activeRunCount(store)]);
   return {
     month: row!.month,
     reservedCents: row!.reserved,
@@ -119,7 +144,7 @@ export async function usageLedger(store: PostgresStore): Promise<UsageLedger> {
     monthlyCents: limits.monthly_cents,
     remainingCents: Math.max(0, limits.monthly_cents - row!.committed),
     activeWorkers: row!.workers,
-    activeRuns: Number(await activeRunCount(store)),
+    activeRuns: Number(activeRuns),
     concurrentRuns: limits.concurrent_runs,
   };
 }
@@ -137,23 +162,31 @@ export async function usageLedger(store: PostgresStore): Promise<UsageLedger> {
 const SCHEDULE_WAIT_MS = 60 * 60000;
 // Sooner than the dispatcher's next minute, so every tick tries once.
 const SCHEDULE_RETRY_MS = 30000;
-function scheduleRetry(agent: Agent, now: number) {
+function waitDeadline(agent: Agent, since: number, limit: number) {
+  return Math.min(since + limit, nextScheduleTime(agent, since) ?? Infinity);
+}
+function scheduleRetry(
+  agent: Agent,
+  now: number,
+  reason: "branch" | "capacity",
+) {
+  const limit = reason === "branch" ? MAX_RUN_WAIT_MS : SCHEDULE_WAIT_MS;
   const due = agent.nextRunAt!;
   // An edit can leave an older wait behind. It does not count for a new time.
   const since =
-    agent.scheduleWaitingSince &&
-    due - agent.scheduleWaitingSince <= SCHEDULE_WAIT_MS
+    agent.scheduleWaitingSince && due - agent.scheduleWaitingSince <= limit
       ? agent.scheduleWaitingSince
       : due;
   const retry = now + SCHEDULE_RETRY_MS;
-  const until = Math.min(
-    since + SCHEDULE_WAIT_MS,
-    nextScheduleTime(agent, since) ?? Infinity,
-  );
-  return retry < until
-    ? { nextRunAt: retry, scheduleWaitingSince: since }
+  return retry < waitDeadline(agent, since, limit)
+    ? {
+        nextRunAt: retry,
+        scheduleWaitingSince: since,
+        scheduleBranchRetryAt: reason === "branch" ? retry : undefined,
+      }
     : undefined;
 }
+const scheduleMissed = "The scheduled time was missed.";
 // Keep internal errors out of the schedule history.
 function scheduleFailure(error: unknown) {
   if (error instanceof AdmissionCapacityError)
@@ -162,13 +195,21 @@ function scheduleFailure(error: unknown) {
     return error.refused ? scheduleKeyRefused : scheduleKeyRequired;
   if (error instanceof OpenAIKeyError && error.code.endsWith("_key_invalid"))
     return scheduleKeyRefused;
+  if (error instanceof UserError && error.status === 402)
+    return scheduleCreditsShort;
   return error instanceof UserError
     ? redact(error.message)
     : scheduleStartFailed;
 }
 
-export async function enqueueScheduled(store: PostgresStore, agentId: string) {
-  return store.transaction(async () => {
+export async function enqueueScheduled(
+  store: PostgresStore,
+  agentId: string,
+  defer = false,
+  signal?: AbortSignal,
+) {
+  const lookup = { agentId: defer ? undefined : agentId, signal };
+  return admissionTransaction(store, lookup, async () => {
     const agent = await store.get("agent", agentId);
     if (!scheduleEnabled(agent)) {
       if (agent.nextRunAt)
@@ -176,9 +217,7 @@ export async function enqueueScheduled(store: PostgresStore, agentId: string) {
       return;
     }
     if (!agent.nextRunAt || agent.nextRunAt > Date.now()) return;
-    try {
-      await workspaceAutomationAccess(store, agent);
-    } catch (error) {
+    const disable = async (error: AutomationDenied) => {
       logFailure("A schedule was turned off", error, {
         owner: store.owner,
         agentId,
@@ -187,13 +226,16 @@ export async function enqueueScheduled(store: PostgresStore, agentId: string) {
         intervalMinutes: 0,
         cronExpression: undefined,
         nextRunAt: undefined,
-        scheduleDisabledReason:
-          error instanceof Error
-            ? error.message
-            : "Workspace automation is unavailable.",
+        scheduleDisabledReason: error.message,
       });
       await queueScheduleCompletion(store, updated);
-      return;
+    };
+    try {
+      await workspaceAutomationAccess(store, agent);
+    } catch (error) {
+      if (error instanceof AutomationDenied) return disable(error);
+      // Roll back and leave the run due for the next dispatch.
+      throw error;
     }
     const advance = async (from: number, reason?: string) => {
       const nextRunAt = nextEligibleScheduleTime(agent, from);
@@ -204,6 +246,7 @@ export async function enqueueScheduled(store: PostgresStore, agentId: string) {
           ? {
               nextRunAt,
               scheduleWaitingSince: undefined,
+              scheduleBranchRetryAt: undefined,
               ...(reason
                 ? {
                     skippedScheduledRuns: (agent.skippedScheduledRuns ?? 0) + 1,
@@ -216,6 +259,7 @@ export async function enqueueScheduled(store: PostgresStore, agentId: string) {
               cronExpression: undefined,
               nextRunAt: undefined,
               scheduleWaitingSince: undefined,
+              scheduleBranchRetryAt: undefined,
               scheduleDisabledReason: "Schedule end reached.",
               ...(reason
                 ? {
@@ -234,6 +278,7 @@ export async function enqueueScheduled(store: PostgresStore, agentId: string) {
         cronExpression: undefined,
         nextRunAt: undefined,
         scheduleWaitingSince: undefined,
+        scheduleBranchRetryAt: undefined,
         scheduleDisabledReason: stopReason,
       });
       await queueScheduleCompletion(store, completed);
@@ -263,35 +308,75 @@ export async function enqueueScheduled(store: PostgresStore, agentId: string) {
     }
     const active = await store.active();
     const project = await store.get("project", agent.projectId);
-    const conflict = active.some(
-      (run) =>
-        run.agentId === agentId ||
-        scopeOverlap({ agent, project }, run.snapshot),
+    const investigation = defaultInvestigation(agent, project);
+    const own = active.some((run) => run.agentId === agentId);
+    const overlap = active.some((run) =>
+      scopeOverlap({ agent, project, investigation }, runScope(run)),
     );
+    // A busy branch can keep a cron out of several dispatch batches.
+    // Capacity retries and new times still have the usual lateness check.
+    const since = agent.scheduleWaitingSince;
+    const branchWait =
+      agent.scheduleBranchRetryAt === agent.nextRunAt &&
+      since !== undefined &&
+      since <= agent.nextRunAt;
+    const late =
+      (agent.cronExpression || agent.maxScheduledRuns || agent.scheduleEndAt) &&
+      Date.now() - agent.nextRunAt > 120000;
     if (
-      conflict ||
-      ((agent.cronExpression ||
-        agent.maxScheduledRuns ||
-        agent.scheduleEndAt) &&
-        Date.now() - agent.nextRunAt > 120000)
+      !own &&
+      overlap &&
+      projectRepository(project) &&
+      (branchWait || !late)
     ) {
+      const retry = scheduleRetry(agent, Date.now(), "branch");
+      if (retry) await store.update("agent", agentId, retry);
+      else await advance(Date.now(), "A matching run was still active.");
+      return;
+    }
+    const conflict = own || (overlap && !projectRepository(project));
+    const missed = branchWait
+      ? Date.now() >= waitDeadline(agent, since, MAX_RUN_WAIT_MS)
+      : late;
+    if (conflict || missed) {
       await advance(
         Date.now(),
-        conflict
-          ? "A matching run was still active."
-          : "The scheduled time was missed.",
+        conflict ? "A matching run was still active." : scheduleMissed,
       );
+      return;
+    }
+    // A full batch left an earlier schedule out. Keep this time eligible
+    // under the same wait limits without reserving a slot ahead of it.
+    if (defer) {
+      // A renewal alone cannot tell us that a free branch lacks capacity.
+      if (branchWait) return;
+      const retry = scheduleRetry(agent, Date.now(), "capacity");
+      if (retry) await store.update("agent", agentId, retry);
+      // No reservation was attempted, so we don't know that capacity ran out.
+      else await advance(Date.now(), scheduleMissed);
       return;
     }
     // Keep the account lock while rolling back a rejected reservation.
     await store.query("SAVEPOINT scheduled_admission");
     try {
-      await enqueue(store, agentId, true);
+      await enqueue(
+        store,
+        agentId,
+        true,
+        undefined,
+        undefined,
+        agent.schedulePaymentMethod,
+      );
       await store.query("RELEASE SAVEPOINT scheduled_admission");
     } catch (error) {
       await store.query("ROLLBACK TO SAVEPOINT scheduled_admission");
+      // Admission rechecks the identity after the schedule checks above.
+      if (error instanceof AutomationLookupError) throw error;
+      if (error instanceof AutomationDenied) return disable(error);
       const full = error instanceof AdmissionCapacityError;
-      const retry = full ? scheduleRetry(agent, Date.now()) : undefined;
+      const retry = full
+        ? scheduleRetry(agent, Date.now(), "capacity")
+        : undefined;
       if (retry) {
         await store.update("agent", agentId, retry);
         return;
@@ -368,46 +453,53 @@ export function hostedServiceCheck() {
   };
 }
 
+export function activeRunCountSql(
+  owner: "$1" | "w.owner",
+  runs: "lux_records" | "unfinished" = "lux_records",
+) {
+  return `SELECT (SELECT count(*) FROM lux_jobs WHERE owner=${owner} AND state NOT IN ('retired','blocked'))
+        + (SELECT count(*) FROM ${runs} WHERE owner=${owner} AND kind='run'
+          AND ${NATIVE_RUN_SQL}
+          AND data->>'state' NOT IN ('completed','stopped','failed') AND NOT (data->>'state'='blocked' AND data->>'completedAt' IS NOT NULL))`;
+}
+
 export async function activeRunCount(store: PostgresStore) {
   return (
-    await store.query(
-      `SELECT (SELECT count(*) FROM lux_jobs WHERE owner=$1 AND state NOT IN ('retired','blocked'))
-        + (SELECT count(*) FROM lux_records WHERE owner=$1 AND kind='run'
-          AND ${NATIVE_RUN_SQL}
-          AND data->>'state' NOT IN ('completed','stopped','failed') AND NOT (data->>'state'='blocked' AND data->>'completedAt' IS NOT NULL)) AS count`,
-      [store.owner],
-    )
+    await store.query(`${activeRunCountSql("$1")} AS count`, [store.owner])
   ).rows[0]!.count as number;
 }
 
-async function requireWorkspaceCapacity(store: PostgresStore, limit?: number) {
-  const maximum = limit ?? (await accountLimits(store)).concurrent_runs;
-  if ((await activeRunCount(store)) >= maximum)
+// Returns the account's limits. They and its number of runs stay as they are
+// until the caller's transaction ends, because it holds the account lock.
+async function requireWorkspaceCapacity(store: PostgresStore) {
+  const limits = await accountLimits(store);
+  if ((await activeRunCount(store)) >= limits.concurrent_runs)
     throw new AdmissionCapacityError(
       "workspace_capacity",
       "Your concurrent run limit is reached.",
     );
+  return limits;
+}
+
+// Every account's starts wait for this lock, so take it only after the provider
+// has answered. Another start may have used the last place meanwhile.
+async function admitHostedRun(store: PostgresStore, local: boolean) {
+  await lockHostedAdmission(store);
+  const platform = await platformLimits(store);
+  if (!local) requireHostedPlace(platform, await hostedRunCount(store));
+  return platform;
 }
 
 async function reserveAllowance(
   store: PostgresStore,
   reservedCents: number,
-  _replay = false,
-  _paymentMethod?: PaymentMethod,
+  limits: Awaited<ReturnType<typeof accountLimits>>,
+  { monthlyCents: globalLimit }: PlatformLimits,
 ) {
   // Provider access is checked for the selected model before admission.
-  const defaults = await accountLimits(store);
   await store.query(
     "INSERT INTO lux_limits(owner,concurrent_runs,monthly_cents) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
-    [store.owner, defaults.concurrent_runs, defaults.monthly_cents],
-  );
-  const limits = await accountLimits(store);
-  await requireWorkspaceCapacity(store, limits.concurrent_runs);
-  const globalLimit = Number(process.env.LUX_MONTHLY_CENTS || 100000);
-  ensure(
-    Number.isInteger(globalLimit) && globalLimit > 0,
-    "Invalid global spending limit.",
-    503,
+    [store.owner, limits.concurrent_runs, limits.monthly_cents],
   );
   const globalUsage = await store.query(
     `INSERT INTO lux_usage(owner,month,cents) VALUES('__platform__',date_trunc('month',now() AT TIME ZONE 'UTC')::date,$1) ON CONFLICT(owner,month) DO UPDATE SET cents=lux_usage.cents+EXCLUDED.cents WHERE lux_usage.cents+EXCLUDED.cents<=$2 RETURNING cents`,
@@ -425,7 +517,7 @@ async function reserveAllowance(
     throw new AllowanceError(
       "This run's cost limit is more than the rest of your monthly spending limit.",
     );
-  return { limits, usage, globalUsage, globalLimit };
+  return { usage, globalUsage, globalLimit };
 }
 
 export async function enqueue(
@@ -440,6 +532,7 @@ export async function enqueue(
   billingKey?: { id?: string; revision?: number },
   verificationMinutes?: number,
   preview?: PreviewPreparation,
+  fixPreference?: import("./repair-rules.ts").FixChoice,
 ) {
   const service = hostedServiceCheck();
   ensure(service.status === "pass", service.detail, 503);
@@ -466,23 +559,32 @@ export async function enqueue(
     }
 
     const agent = fix?.snapshot.agent || (await store.get("agent", agentId));
+    // Checks and repairs replay the finding's workload. Only the new run
+    // uses the agent's current automation identity, under the workspace lock.
+    if (
+      (findingId || repairRequest) &&
+      !currentWorkspaceRequest() &&
+      store.owner.startsWith("workspace:")
+    ) {
+      const current = await store.get("agent", agent.id);
+      // Archiving stops new agent runs. Existing findings keep their snapshot.
+      agent.automationId = current.automationId;
+    }
     const automation = !currentWorkspaceRequest()
       ? await workspaceAutomationAccess(store, agent)
       : undefined;
+    const project =
+      fix?.snapshot.project || (await store.get("project", agent.projectId));
     await requireWorkspaceRunPolicy(
       store,
       agent,
-      fix?.snapshot.project || (await store.get("project", agent.projectId)),
+      project,
       currentWorkspaceRequest()?.role || automation?.role,
     );
     ensure(!agent.archivedAt, "Restore this agent before running it.", 409);
     const method = selectedPaymentMethod(paymentMethod, agent.model);
     const local = agent.execution === "local_worker";
-    ensure(
-      !local || method !== "prepaid",
-      "Lux credits run in the hosted sandbox. Use your own key for a local worker.",
-      409,
-    );
+    ensure(!local || method !== "prepaid", CREDITS_NEED_HOSTED, 409);
     // Fix checks and repairs prepare their own execution; this guards agent runs.
     if (!fix || preview) requireHostedPolicy(agent, 409);
     await requireAgentExecution(store, agent, fix?.snapshot.project, true);
@@ -500,10 +602,16 @@ export async function enqueue(
       409,
     );
     await requireSelectedInputFiles(store, agent.projectId, agent.inputFiles);
-    const project =
-      fix?.snapshot.project || (await store.get("project", agent.projectId));
+    const requesterId =
+      repairRequest && source === "web" && !scheduled
+        ? await repairRequesterId(
+            store,
+            currentWorkspaceRequest(),
+            project.repairSettings?.installationId,
+          )
+        : undefined;
     await runApiTokens(store, project, agent);
-    await lockHostedAdmission(store);
+    // Without a place, stop before asking the provider.
     if (!local) await requireHostedCapacity(store);
     ensure(
       agent.maxCostCents && agent.maxCostCents > 0,
@@ -520,7 +628,13 @@ export async function enqueue(
     const reservedMinutes = agent.maxMinutes + 10;
     const reservedCents = agent.maxCostCents;
     await requireProjectAllowance(store, agent.projectId, reservedCents);
-    await requireWorkspaceCapacity(store);
+    const limits = await requireWorkspaceCapacity(store);
+    if (method === "prepaid")
+      ensure(
+        (await availableCreditMicros(store)) >= reservedCents * 10000,
+        insufficientCredits,
+        402,
+      );
     const selectedKey =
       method === "prepaid"
         ? undefined
@@ -537,11 +651,12 @@ export async function enqueue(
       method,
       selectedKey?.id,
     );
-    const { limits, usage, globalUsage, globalLimit } = await reserveAllowance(
+    const platform = await admitHostedRun(store, local);
+    const { usage, globalUsage, globalLimit } = await reserveAllowance(
       store,
       reservedCents,
-      false,
-      method,
+      limits,
+      platform,
     );
     let run = await reservePrepaid(
       store,
@@ -551,11 +666,40 @@ export async function enqueue(
         fix,
         source,
         method,
+        { agent, project },
       ),
     );
+    const attemptId = randomUUID();
     run = await store.update("run", run.id, {
+      ...(fixPreference ? { fixPreference } : {}),
+      ...(requesterId ? { repairRequesterId: requesterId } : {}),
       startedBy:
         currentWorkspaceRequest()?.actor || automation?.actor || store.owner,
+      ...(selectedKey
+        ? {
+            providerKeyId: selectedKey.id,
+            providerKeyRevision: selectedKey.revision,
+            providerKeyName: selectedKey.name,
+          }
+        : {}),
+      ...(local
+        ? { execution: "local_worker" }
+        : {
+            execution: "openai_hosted",
+            snapshot: {
+              ...run.snapshot,
+              agent: {
+                ...run.snapshot.agent,
+                mode: "vanilla",
+                maxFindings: agent.maxFindings,
+              },
+            },
+            model: runModel(agent.model),
+            sessionAttempt: attemptId,
+            ...(agent.nativeRegression
+              ? { nativeCheck: agent.nativeRegression }
+              : {}),
+          }),
     });
     if (automation)
       await recordWorkspaceAudit(store, {
@@ -563,36 +707,12 @@ export async function enqueue(
         action: "run.started",
         resourceId: run.id,
       });
-    if (selectedKey)
-      run = await store.update("run", run.id, {
-        providerKeyId: selectedKey.id,
-        providerKeyRevision: selectedKey.revision,
-        providerKeyName: selectedKey.name,
-      });
-    const attemptId = randomUUID();
-    if (local) {
-      run = await store.update("run", run.id, { execution: "local_worker" });
+    if (local)
       await queueLocalWorker(store, run, reservedMinutes, reservedCents);
-    } else {
-      run = await store.update("run", run.id, {
-        execution: "openai_hosted",
-        snapshot: {
-          ...run.snapshot,
-          agent: {
-            ...run.snapshot.agent,
-            mode: "vanilla",
-            maxFindings: agent.maxFindings,
-          },
-        },
-        model: runModel(agent.model),
-        sessionAttempt: attemptId,
-        ...(agent.nativeRegression
-          ? { nativeCheck: agent.nativeRegression }
-          : {}),
-      });
+    else {
       await recordReservation(
         store,
-        run.id,
+        run,
         attemptId,
         reservedMinutes,
         reservedCents,
@@ -945,7 +1065,7 @@ export async function continueRun(
       !active.some(
         (other) =>
           other.agentId === run.agentId ||
-          scopeOverlap(run.snapshot, other.snapshot),
+          scopeOverlap(runScope(run), runScope(other)),
       ),
       "An unfinished run overlaps this assignment. Stop it before continuing.",
       409,
@@ -964,7 +1084,6 @@ export async function continueRun(
       ...run.snapshot.agent,
       execution: local ? "local_worker" : "openai_hosted",
     });
-    await lockHostedAdmission(store);
     if (!local) await requireHostedCapacity(store);
     const reservedMinutes = data.additionalMinutes + 10;
     // Earlier attempts are settled, so only the raised limit is new exposure.
@@ -975,6 +1094,7 @@ export async function continueRun(
       run.snapshot.project.id,
       reservedCents,
     );
+    const limits = await requireWorkspaceCapacity(store);
     await checkModelAccess(
       store,
       currentModel(run.model) || MODEL,
@@ -982,7 +1102,8 @@ export async function continueRun(
       run.providerKeyId || "default",
       run.providerKeyRevision || 1,
     );
-    await reserveAllowance(store, reservedCents, false, runBillingMode(run));
+    const platform = await admitHostedRun(store, local);
+    await reserveAllowance(store, reservedCents, limits, platform);
     const candidate = run.candidateId
       ? await store.get("finding", run.candidateId)
       : null;
@@ -1017,7 +1138,7 @@ export async function continueRun(
       stopReason: undefined,
     });
     const attemptId = randomUUID();
-    await store.update("run", runId, {
+    const queued = await store.update("run", runId, {
       sessionAttempt: attemptId,
       vanillaStartedAt: undefined,
       vanillaResult: undefined,
@@ -1027,16 +1148,11 @@ export async function continueRun(
       completedAt: undefined,
     });
     if (local)
-      await queueLocalWorker(
-        store,
-        await store.get("run", runId),
-        reservedMinutes,
-        reservedCents,
-      );
+      await queueLocalWorker(store, queued, reservedMinutes, reservedCents);
     else {
       await recordReservation(
         store,
-        runId,
+        queued,
         attemptId,
         reservedMinutes,
         reservedCents,

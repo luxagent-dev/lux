@@ -1,3 +1,5 @@
+import { Readout } from "./uiarc/animated-counter/animated-counter";
+import { PROVIDERS } from "../src/models.ts";
 import { onPageReturn, pageAttended } from "./attention.ts";
 import { WorkspaceBilling } from "./workspace-billing.tsx";
 import { centsText } from "../src/pricing.ts";
@@ -11,7 +13,8 @@ import {
 import { Button } from "@cloudflare/kumo/components/button";
 import { Collapsible, SpendMeter } from "./ui.tsx";
 import { Grid } from "@cloudflare/kumo/components/grid";
-import { Input } from "@cloudflare/kumo/components/input";
+import { Input } from "./uiarc/input/input";
+import { Button as ArcButton } from "./uiarc/button/button";
 import { Table } from "@cloudflare/kumo/components/table";
 import {
   dollars,
@@ -39,6 +42,7 @@ const sourceLabels: Record<string, string> = {
 const sourceLabel = (source: string) => sourceLabels[source] || source;
 
 export function UsagePage({
+  inline = false,
   state,
   request,
   manageCredits,
@@ -47,6 +51,7 @@ export function UsagePage({
   state: State;
   request: RequestFn;
   manageCredits: () => void;
+  inline?: boolean;
   manageLimits: () => void;
 }) {
   const [costs, setCosts] = useState<AccountCost>();
@@ -142,12 +147,15 @@ export function UsagePage({
       id="usage-ledger"
       data-usage-ready={!!costs || !!costError || undefined}
     >
+      {inline && <h1 id="workspace-settings-title">Usage and billing</h1>}
       <div className="usage-page-heading">
         {usage && <p>{monthLabel(usage.month)}</p>}
         <div className="usage-page-actions">
-          <Button variant="secondary" onClick={manageLimits}>
-            Manage limits
-          </Button>
+          {(!state.permissions || state.permissions.includes("admin")) && (
+            <Button variant="secondary" onClick={manageLimits}>
+              Manage limits
+            </Button>
+          )}
           {state.prepaid && (
             <Button variant="secondary" onClick={manageCredits}>
               Manage credits
@@ -170,14 +178,19 @@ export function UsagePage({
             />
             {usage.reservedCents > 0 && (
               <p className="hint">
-                {centsText(usage.reservedCents)} held for active runs
+                <Readout
+                  value={usage.reservedCents}
+                  text={centsText(usage.reservedCents)}
+                />{" "}
+                held for active runs
               </p>
             )}
           </section>
           <section className="metric">
             <h3 className="metric-label">Active runs</h3>
             <strong>
-              {usage.activeRuns} / {usage.concurrentRuns}
+              <Readout value={usage.activeRuns} /> /{" "}
+              <Readout value={usage.concurrentRuns} />
             </strong>
           </section>
         </Grid>
@@ -200,7 +213,7 @@ export function UsagePage({
           <Collapsible.DefaultTrigger>
             Cost estimates{" "}
             <span className="usage-estimate-total">
-              {dollars(monthlyTotal)}
+              <Readout value={monthlyTotal} text={dollars(monthlyTotal)} />
             </span>
           </Collapsible.DefaultTrigger>
           <Collapsible.DefaultPanel className="usage-detail-panel cost-summary">
@@ -208,7 +221,12 @@ export function UsagePage({
               <section className="usage-cost-overview">
                 <div className="usage-cost-heading">
                   <h2>{monthLabel(costs.monthly.month)}</h2>
-                  <span>{dollars(monthlyTotal)}</span>
+                  <span>
+                    <Readout
+                      value={monthlyTotal}
+                      text={dollars(monthlyTotal)}
+                    />
+                  </span>
                 </div>
                 {costs.bySource.sources.length === 0 && (
                   <p className="hint">No recorded runs this month.</p>
@@ -237,7 +255,12 @@ export function UsagePage({
                               </small>
                             </Table.Cell>
                             <Table.Cell>
-                              {exactDollars(costs.monthly.modelEstimatedMicros)}
+                              <Readout
+                                value={costs.monthly.modelEstimatedMicros}
+                                text={exactDollars(
+                                  costs.monthly.modelEstimatedMicros,
+                                )}
+                              />
                             </Table.Cell>
                           </Table.Row>
                           <Table.Row>
@@ -245,18 +268,24 @@ export function UsagePage({
                               Workers <small>Paid by Lux</small>
                             </Table.Cell>
                             <Table.Cell>
-                              {exactDollars(
-                                costs.monthly.workerEstimatedMicros,
-                              )}
+                              <Readout
+                                value={costs.monthly.workerEstimatedMicros}
+                                text={exactDollars(
+                                  costs.monthly.workerEstimatedMicros,
+                                )}
+                              />
                             </Table.Cell>
                           </Table.Row>
                           {costs.monthly.sandboxEstimatedMicros > 0 && (
                             <Table.Row>
                               <Table.Cell>Sandbox use</Table.Cell>
                               <Table.Cell>
-                                {exactDollars(
-                                  costs.monthly.sandboxEstimatedMicros,
-                                )}
+                                <Readout
+                                  value={costs.monthly.sandboxEstimatedMicros}
+                                  text={exactDollars(
+                                    costs.monthly.sandboxEstimatedMicros,
+                                  )}
+                                />
                               </Table.Cell>
                             </Table.Row>
                           )}
@@ -278,21 +307,28 @@ export function UsagePage({
                               </Table.Row>
                             </Table.Header>
                             <Table.Body>
-                              {costs.bySource.sources.map((item) => (
-                                <Table.Row key={item.source}>
-                                  <Table.Cell>
-                                    {sourceLabel(item.source)}
-                                  </Table.Cell>
-                                  <Table.Cell>{item.runs}</Table.Cell>
-                                  <Table.Cell>
-                                    {exactDollars(
-                                      item.modelEstimatedMicros +
-                                        item.workerEstimatedMicros +
-                                        item.sandboxEstimatedMicros,
-                                    )}
-                                  </Table.Cell>
-                                </Table.Row>
-                              ))}
+                              {costs.bySource.sources.map((item) => {
+                                const estimate =
+                                  item.modelEstimatedMicros +
+                                  item.workerEstimatedMicros +
+                                  item.sandboxEstimatedMicros;
+                                return (
+                                  <Table.Row key={item.source}>
+                                    <Table.Cell>
+                                      {sourceLabel(item.source)}
+                                    </Table.Cell>
+                                    <Table.Cell>
+                                      <Readout value={item.runs} />
+                                    </Table.Cell>
+                                    <Table.Cell>
+                                      <Readout
+                                        value={estimate}
+                                        text={exactDollars(estimate)}
+                                      />
+                                    </Table.Cell>
+                                  </Table.Row>
+                                );
+                              })}
                             </Table.Body>
                           </Table>
                         </section>
@@ -312,6 +348,10 @@ export function UsagePage({
                       {costs.alert.thresholdCents === null ? "Off" : "On"}
                     </span>
                   </div>
+                  <p className="usage-help">
+                    An alert won’t stop runs. Your monthly spending limit still
+                    applies. Clear the amount to turn alerts off.
+                  </p>
                   <div className="usage-alert-row">
                     <Input
                       label="Alert threshold (USD)"
@@ -321,18 +361,34 @@ export function UsagePage({
                       step="0.01"
                       value={threshold}
                       disabled={saving}
-                      onValueChange={(value) => {
-                        setThreshold(value);
+                      onChange={(event) => {
+                        setThreshold(event.target.value);
                         setSaved(false);
                       }}
                     />
-                    <Button
-                      type="submit"
-                      variant="secondary"
-                      disabled={saving || !alertChanged}
-                    >
-                      <span>{saving ? "Saving…" : "Save alert"}</span>
-                    </Button>
+                    {alertChanged && (
+                      <>
+                        <ArcButton
+                          size="sm"
+                          type="button"
+                          variant="ghost"
+                          disabled={saving}
+                          onClick={() => {
+                            setThreshold(
+                              savedThreshold == null
+                                ? ""
+                                : (savedThreshold / 100).toFixed(2),
+                            );
+                            setSaveError("");
+                          }}
+                        >
+                          Discard
+                        </ArcButton>
+                        <ArcButton size="sm" type="submit" disabled={saving}>
+                          {saving ? "Saving…" : "Save alert"}
+                        </ArcButton>
+                      </>
+                    )}
                   </div>
                   {costs.alert.alertedMonth === `${costs.monthly.month}-01` &&
                     costs.alert.thresholdCents !== null && (
@@ -358,11 +414,21 @@ export function UsagePage({
                   <dl>
                     <div>
                       <dt>Model provider estimates</dt>
-                      <dd>{exactDollars(costs.modelEstimatedMicros)}</dd>
+                      <dd>
+                        <Readout
+                          value={costs.modelEstimatedMicros}
+                          text={exactDollars(costs.modelEstimatedMicros)}
+                        />
+                      </dd>
                     </div>
                     <div>
                       <dt>Worker estimates</dt>
-                      <dd>{exactDollars(costs.workerEstimatedMicros)}</dd>
+                      <dd>
+                        <Readout
+                          value={costs.workerEstimatedMicros}
+                          text={exactDollars(costs.workerEstimatedMicros)}
+                        />
+                      </dd>
                     </div>
                   </dl>
                   {(costs.unknownSessions > 0 ||
@@ -403,8 +469,10 @@ export function UsagePage({
                         <p
                           key={`${item.provider}-${item.period_start}-${item.scope}`}
                         >
-                          {item.provider === "fly" ? "Fly" : "OpenAI"} ·{" "}
-                          {item.scope} · {item.period_start} to{" "}
+                          {item.provider === "fly"
+                            ? "Fly"
+                            : PROVIDERS[item.provider]}{" "}
+                          · {item.scope} · {item.period_start} to{" "}
                           {item.period_end}:{" "}
                           {exactDollars(item.actual_usd_micros)}
                           {item.period_estimated_usd_micros !== null

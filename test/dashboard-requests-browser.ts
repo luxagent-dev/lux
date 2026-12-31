@@ -1,3 +1,4 @@
+import { releaseCases } from "../scripts/test-cases.mjs";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -49,187 +50,181 @@ try {
     evidenceIds: [],
     fingerprint: "dashboard-requests",
   });
-  for (const width of [390, 1440])
-    for (const colorScheme of ["light", "dark"] as const) {
-      const page = await browser.newPage({
-        viewport: { width, height: 960 },
-        colorScheme,
-        reducedMotion: "reduce",
+  for (const [width, colorScheme] of releaseCases([390, 1440], [
+    "light",
+    "dark",
+  ] as const)) {
+    const page = await browser.newPage({
+      viewport: { width, height: 960 },
+      colorScheme,
+      reducedMotion: "reduce",
+    });
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    let reads = 0;
+    await page.route(`**/api/findings/${finding.id}/read`, (route) => {
+      reads++;
+      return route.fulfill({
+        status: reads <= 20 ? 503 : 200,
+        json:
+          reads <= 20
+            ? { error: "Read status interrupted." }
+            : { readAt: new Date().toISOString() },
       });
-      const errors: string[] = [];
-      page.on("pageerror", (error) => errors.push(error.message));
-      let reads = 0;
-      await page.route(`**/api/findings/${finding.id}/read`, (route) => {
-        reads++;
-        return route.fulfill({
-          status: reads <= 20 ? 503 : 200,
-          json:
-            reads <= 20
-              ? { error: "Read status interrupted." }
-              : { readAt: new Date().toISOString() },
+    });
+    await page.goto(`${app.origin}/#finding/${finding.id}`);
+    await page
+      .getByRole("heading", { name: finding.title, exact: true })
+      .waitFor();
+    await page.getByText("Read status interrupted.", { exact: true }).waitFor();
+    await page.waitForTimeout(200);
+    receipts.push({ case: "read failure", width, colorScheme, reads });
+
+    const stateUrls: string[] = [];
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/api/state")
+        stateUrls.push(request.url());
+    });
+    // A hash change keeps the document, so networkidle can resolve before
+    // the route's state read starts. Wait for that read itself.
+    const routeState = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/api/state",
+    );
+    await page.goto(`${app.origin}/#agents`);
+    await routeState;
+    await page.getByText(agent.name, { exact: true }).first().waitFor();
+    await page.waitForLoadState("networkidle");
+    stateUrls.length = 0;
+    const visible = () =>
+      page.evaluate(() => {
+        Object.defineProperty(document, "visibilityState", {
+          configurable: true,
+          get: () => "visible",
         });
+        document.dispatchEvent(new Event("visibilitychange"));
       });
-      await page.goto(`${app.origin}/#finding/${finding.id}`);
-      await page
-        .getByRole("heading", { name: finding.title, exact: true })
-        .waitFor();
-      await page
-        .getByText("Read status interrupted.", { exact: true })
-        .waitFor();
-      await page.waitForTimeout(200);
-      receipts.push({ case: "read failure", width, colorScheme, reads });
+    const unchangedResponse = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/api/state",
+    );
+    await visible();
+    const unchanged = await (await unchangedResponse).json();
+    await page.waitForLoadState("networkidle");
+    receipts.push({
+      case: "unchanged visibility",
+      width,
+      colorScheme,
+      conditional: new URL(stateUrls[0]!).searchParams.has("revision"),
+      unchanged: unchanged.unchanged === true,
+    });
 
-      const stateUrls: string[] = [];
-      page.on("request", (request) => {
-        if (new URL(request.url()).pathname === "/api/state")
-          stateUrls.push(request.url());
-      });
-      // A hash change keeps the document, so networkidle can resolve before
-      // the route's state read starts. Wait for that read itself.
-      const routeState = page.waitForResponse(
-        (response) => new URL(response.url()).pathname === "/api/state",
-      );
-      await page.goto(`${app.origin}/#agents`);
-      await routeState;
-      await page.getByText(agent.name, { exact: true }).first().waitFor();
-      await page.waitForLoadState("networkidle");
-      stateUrls.length = 0;
-      const visible = () =>
-        page.evaluate(() => {
-          Object.defineProperty(document, "visibilityState", {
-            configurable: true,
-            get: () => "visible",
-          });
-          document.dispatchEvent(new Event("visibilitychange"));
-        });
-      const unchangedResponse = page.waitForResponse(
-        (response) => new URL(response.url()).pathname === "/api/state",
-      );
-      await visible();
-      const unchanged = await (await unchangedResponse).json();
-      await page.waitForLoadState("networkidle");
-      receipts.push({
-        case: "unchanged visibility",
-        width,
-        colorScheme,
-        conditional: new URL(stateUrls[0]!).searchParams.has("revision"),
-        unchanged: unchanged.unchanged === true,
-      });
+    // Navigation reuses the workspace revision. The agent page still reads
+    // its agent, and a change made before navigating still appears.
+    stateUrls.length = 0;
+    const navigationState = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/api/state",
+    );
+    const agentRead = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === `/api/agents/${agent.id}`,
+    );
+    await page.evaluate((id) => {
+      location.hash = `agent/${id}`;
+    }, agent.id);
+    const navigation = await (await navigationState).json();
+    await agentRead;
+    await page.locator(".agent-detail-grid").waitFor();
+    app.store.update("agent", agent.id, { name: "Renamed checkout" });
+    const renamedState = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/api/state",
+    );
+    await page.evaluate(() => {
+      location.hash = "agents";
+    });
+    await renamedState;
+    await page.getByText("Renamed checkout", { exact: true }).first().waitFor();
+    app.store.update("agent", agent.id, { name: agent.name });
+    receipts.push({
+      case: "unchanged navigation",
+      width,
+      colorScheme,
+      conditional: stateUrls.every((url) =>
+        new URL(url).searchParams.has("revision"),
+      ),
+      unchanged: navigation.unchanged === true,
+    });
+    app.store.update("agent", agent.id, { name: "Updated checkout" });
+    const changedResponse = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/api/state",
+    );
+    await visible();
+    await changedResponse;
+    await page.getByText("Updated checkout", { exact: true }).first().waitFor();
+    app.store.update("agent", agent.id, { name: agent.name });
 
-      // Navigation reuses the workspace revision. The agent page still reads
-      // its agent, and a change made before navigating still appears.
-      stateUrls.length = 0;
-      const navigationState = page.waitForResponse(
-        (response) => new URL(response.url()).pathname === "/api/state",
-      );
-      const agentRead = page.waitForResponse(
-        (response) =>
-          new URL(response.url()).pathname === `/api/agents/${agent.id}`,
-      );
-      await page.evaluate((id) => {
-        location.hash = `agent/${id}`;
-      }, agent.id);
-      const navigation = await (await navigationState).json();
-      await agentRead;
-      await page.locator(".agent-detail-grid").waitFor();
-      app.store.update("agent", agent.id, { name: "Renamed checkout" });
-      const renamedState = page.waitForResponse(
-        (response) => new URL(response.url()).pathname === "/api/state",
-      );
-      await page.evaluate(() => {
-        location.hash = "agents";
-      });
-      await renamedState;
-      await page
-        .getByText("Renamed checkout", { exact: true })
-        .first()
-        .waitFor();
-      app.store.update("agent", agent.id, { name: agent.name });
-      receipts.push({
-        case: "unchanged navigation",
-        width,
-        colorScheme,
-        conditional: stateUrls.every((url) =>
-          new URL(url).searchParams.has("revision"),
-        ),
-        unchanged: navigation.unchanged === true,
-      });
-      app.store.update("agent", agent.id, { name: "Updated checkout" });
-      const changedResponse = page.waitForResponse(
-        (response) => new URL(response.url()).pathname === "/api/state",
-      );
-      await visible();
-      await changedResponse;
-      await page
-        .getByText("Updated checkout", { exact: true })
-        .first()
-        .waitFor();
-      app.store.update("agent", agent.id, { name: agent.name });
-
-      let releaseState!: () => void;
-      let stateStarted!: () => void;
-      const started = new Promise<void>((resolve) => (stateStarted = resolve));
-      const held = new Promise<void>((resolve) => (releaseState = resolve));
-      let hold = true;
-      // The agent and its project are read alongside the workspace. Leaving
-      // the page while the workspace read is held must start no further
-      // reads for it and must not show the agent.
-      let left = false;
-      const early: string[] = [];
-      const obsolete: string[] = [];
-      page.on("request", (request) => {
-        const path = new URL(request.url()).pathname;
-        if (
-          path === `/api/agents/${agent.id}` ||
-          path === `/api/projects/${project.id}`
-        )
-          (left ? obsolete : early).push(path);
-      });
-      await page.route("**/api/state*", async (route) => {
-        if (hold) {
-          hold = false;
-          stateStarted();
-          await held;
-        }
-        await route.continue();
-      });
-      await page.evaluate((id) => {
-        location.hash = `agent/${id}`;
-      }, agent.id);
-      await started;
-      await page.waitForTimeout(200);
-      left = true;
-      await page.evaluate(() => {
-        location.hash = "agents";
-      });
-      await page.waitForFunction(
-        () =>
-          location.hash === "#agents" &&
-          !document.querySelector(".agent-detail-grid"),
-      );
-      releaseState();
-      await page.waitForResponse(
-        (response) => new URL(response.url()).pathname === "/api/state",
-      );
-      await page.getByText(agent.name, { exact: true }).first().waitFor();
-      await page.waitForTimeout(100);
-      receipts.push({
-        case: "abandoned agent",
-        width,
-        colorScheme,
-        early: [...early].sort(),
-        obsolete,
-        shown: await page.locator(".agent-detail-grid").count(),
-      });
-      const report = await checkPage(page, policy);
-      await writeFile(
-        `${output}/${width}-${colorScheme}.json`,
-        JSON.stringify(report, null, 2),
-      );
-      assert.deepEqual(report.findings, []);
-      assert.deepEqual(errors, []);
-      await page.close();
-    }
+    let releaseState!: () => void;
+    let stateStarted!: () => void;
+    const started = new Promise<void>((resolve) => (stateStarted = resolve));
+    const held = new Promise<void>((resolve) => (releaseState = resolve));
+    let hold = true;
+    // The agent and its project are read alongside the workspace. Leaving
+    // the page while the workspace read is held must start no further
+    // reads for it and must not show the agent.
+    let left = false;
+    const early: string[] = [];
+    const obsolete: string[] = [];
+    page.on("request", (request) => {
+      const path = new URL(request.url()).pathname;
+      if (
+        path === `/api/agents/${agent.id}` ||
+        path === `/api/projects/${project.id}`
+      )
+        (left ? obsolete : early).push(path);
+    });
+    await page.route("**/api/state*", async (route) => {
+      if (hold) {
+        hold = false;
+        stateStarted();
+        await held;
+      }
+      await route.continue();
+    });
+    await page.evaluate((id) => {
+      location.hash = `agent/${id}`;
+    }, agent.id);
+    await started;
+    await page.waitForTimeout(200);
+    left = true;
+    await page.evaluate(() => {
+      location.hash = "agents";
+    });
+    await page.waitForFunction(
+      () =>
+        location.hash === "#agents" &&
+        !document.querySelector(".agent-detail-grid"),
+    );
+    releaseState();
+    await page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/api/state",
+    );
+    await page.getByText(agent.name, { exact: true }).first().waitFor();
+    await page.waitForTimeout(100);
+    receipts.push({
+      case: "abandoned agent",
+      width,
+      colorScheme,
+      early: [...early].sort(),
+      obsolete,
+      shown: await page.locator(".agent-detail-grid").count(),
+    });
+    const report = await checkPage(page, policy);
+    await writeFile(
+      `${output}/${width}-${colorScheme}.json`,
+      JSON.stringify(report, null, 2),
+    );
+    assert.deepEqual(report.findings, []);
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
   await writeFile(`${output}/receipt.json`, JSON.stringify(receipts, null, 2));
   for (const receipt of receipts) {
     if (receipt.case === "read failure") assert.equal(receipt.reads, 1);
@@ -248,6 +243,29 @@ try {
       assert.deepEqual(receipt.obsolete, []);
       assert.equal(receipt.shown, 0);
     }
+  }
+  // Opening a page from its address starts its code without waiting for the
+  // workspace read.
+  for (const [hash, chunk] of [
+    ["reviews", "reviews"],
+    ["usage", "usage"],
+    [`agent/${agent.id}`, "detail-parts"],
+  ]) {
+    const page = await browser.newPage();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/api/state*", async (route) => {
+      await held;
+      await route.continue();
+    });
+    const code = page.waitForRequest(`**/chunks/${chunk}-*.js`);
+    await page.goto(`${app.origin}/#${hash}`);
+    await code;
+    release();
+    await page.locator("main h1").first().waitFor();
+    await page.close();
   }
   // Opening a run or a finding starts its read without waiting for the
   // workspace read, and still shows the page once both reads finish.
@@ -335,15 +353,19 @@ try {
     await preloadPage.mouse.move(box.x + 5, box.y - 200);
     await preloadPage.clock.runFor(300);
     const passedOver = runReads.length;
-    await preloadPage.clock.resume();
-    const preloaded = preloadPage.waitForRequest(
-      (request) => new URL(request.url()).pathname === `/api/runs/${run.id}`,
-    );
-    await row.hover();
-    await preloaded;
+    const preload = async () => {
+      const preloaded = preloadPage.waitForRequest(
+        (request) => new URL(request.url()).pathname === `/api/runs/${run.id}`,
+      );
+      await row.hover();
+      await preloadPage.clock.runFor(100);
+      await preloaded;
+    };
+    await preload();
     const rested = runReads.length;
     await row.click();
     await preloadPage.locator(".run-layout").waitFor();
+    await preloadPage.clock.runFor(100);
     await preloadPage.waitForLoadState("networkidle");
     receipts.push({
       case: "run preload",
@@ -358,6 +380,20 @@ try {
     assert.equal(passedOver, 0);
     assert.equal(rested, 1);
     assert.equal(runReads.length, 1);
+
+    // Keep the pointer off the row so a new pointerover after navigation
+    // cannot cancel the focus timer before it fires.
+    await preloadPage.mouse.move(1, 1);
+    await preloadPage.goBack();
+    await row.waitFor();
+    await preload();
+    assert.equal(runReads.length, 2);
+    await preloadPage.mouse.move(1, 1);
+    await row.press("Enter");
+    await preloadPage.locator(".run-layout").waitFor();
+    await preloadPage.clock.runFor(100);
+    await preloadPage.waitForLoadState("networkidle");
+    assert.equal(runReads.length, 2);
   } finally {
     await preloadPage.close();
   }

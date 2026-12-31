@@ -5,12 +5,13 @@
 // them someone believes they see every finding while some are hidden, so each
 // step compares the rows with what the chips on screen say.
 // Uses the production Next server and PostgreSQL. Only sign-in is synthetic.
+import { releaseShare, testMatrix, testParts } from "../scripts/test-cases.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import { chromium, type Page } from "playwright";
-import { clerkBuildFixture } from "./clerk-build-fixture.ts";
+import { clerkBuildFixture, refuseClerk } from "./clerk-build-fixture.ts";
 import { pickInFindingsMenu } from "./findings-page.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { performanceDatabase } from "./performance-database.ts";
@@ -27,6 +28,7 @@ type Seeded = {
 };
 type Queue = { projects: Record<string, string>; findings: Seeded[] };
 
+const parts = testParts("test/finding-list-filters-browser.ts");
 const database = await performanceDatabase();
 process.env.LUX_TEST_DATABASE_URL = database.url;
 const browser = await chromium.launch();
@@ -199,7 +201,7 @@ try {
       viewport: { width, height: 844 },
       reducedMotion: "reduce",
     });
-    await context.route(`${clerk.issuer}/**`, (route) => route.abort());
+    await context.route(`${clerk.issuer}/**`, refuseClerk);
     if (!entries)
       await context.addInitScript(() =>
         Object.defineProperty(window, "navigation", { value: undefined }),
@@ -223,7 +225,32 @@ try {
       const want = JSON.stringify([[...chips].sort(), allowed(queue, chips)]);
       const read = async () =>
         JSON.stringify([
-          (await page.locator(".finding-chips button").allInnerTexts())
+          (
+            await page
+              .locator(
+                '.finding-chips button, .lux-sidebar .sidebar-projects [aria-current="page"] .project-name',
+              )
+              .evaluateAll((labels: HTMLElement[]) =>
+                labels
+                  .filter((label) => {
+                    // The closed phone drawer still has a layout off screen.
+                    const box = label.getBoundingClientRect();
+                    return (
+                      label.checkVisibility({
+                        opacityProperty: true,
+                        visibilityProperty: true,
+                      }) &&
+                      box.width > 0 &&
+                      box.height > 0 &&
+                      box.right > 0 &&
+                      box.left < innerWidth &&
+                      box.bottom > 0 &&
+                      box.top < innerHeight
+                    );
+                  })
+                  .map((label) => label.innerText),
+              )
+          )
             .map((text) => text.trim())
             .filter((text) => text && !/^(Clear|Reset)/.test(text))
             .sort(),
@@ -266,7 +293,7 @@ try {
     const search = async () => {
       if (width === 390) return go(address("search=cart&snooze=all"));
       await first.keyboard.press("ControlOrMeta+k");
-      await first.getByPlaceholder("Search", { exact: true }).fill("cart");
+      await first.getByPlaceholder("Search Lux", { exact: true }).fill("cart");
       await first.getByText("Show all 8 matches").click();
     };
     const fresh = async (hash = "") => {
@@ -312,6 +339,24 @@ try {
     await shows("open the app", []);
     await openProject(shop);
     await shows("open a project", [shop]);
+    if (width === 1440 && entries) {
+      const projects = first.getByRole("button", {
+        name: "Projects",
+        exact: true,
+      });
+      await projects.click();
+      assert.equal(await projects.getAttribute("aria-expanded"), "false");
+      await shows("fold Projects", [shop]);
+      await projects.click();
+      assert.equal(await projects.getAttribute("aria-expanded"), "true");
+      await shows("expand Projects", [shop]);
+      await first.keyboard.press("[");
+      await first.locator('.lux-sidebar[data-state="collapsed"]').waitFor();
+      await shows("fold the sidebar", [shop]);
+      await first.keyboard.press("[");
+      await first.locator('.lux-sidebar[data-state="expanded"]').waitFor();
+      await shows("expand the sidebar", [shop]);
+    }
     await openProject(blog);
     await shows("open another project", [blog]);
     await search();
@@ -559,12 +604,10 @@ try {
     await first.goBack();
     await shows("Back from a damaged address", ["Low"]);
     // A project that can't exist: typed, opened and reloaded.
-    for (const id of [
-      "",
-      "bad",
-      "9".repeat(5000),
-      "%00%22%3C%2F%F0%9F%90%9B",
-    ]) {
+    for (const id of releaseShare(
+      ["", "bad", "9".repeat(5000), "%00%22%3C%2F%F0%9F%90%9B"],
+      workspace ? 1 : 0,
+    )) {
       const says = async () => {
         await first
           .getByText("This finding view link has invalid filters")
@@ -825,20 +868,31 @@ try {
     await context.close();
   };
   // One person after the other, since reading a finding changes their list.
-  const people: Visit[][] = [
-    [
-      ["personal", user, "", 1440, true],
-      ["personal", user, "", 390, true],
-      ["personal", user, "", 1440, false],
-    ],
-    [
-      ["company viewer", viewer, company, 1440, true],
-      ["company viewer", viewer, company, 390, true],
-      ["company viewer", viewer, company, 390, false],
-    ],
-  ];
+  // A release covers each person, width and kind of browser, but not each mix.
+  const people: Visit[][] =
+    testMatrix() === "release"
+      ? [
+          [["personal", user, "", 1440, true]],
+          [["company viewer", viewer, company, 390, false]],
+        ]
+      : [
+          [
+            ["personal", user, "", 1440, true],
+            ["personal", user, "", 390, true],
+            ["personal", user, "", 1440, false],
+          ],
+          [
+            ["company viewer", viewer, company, 1440, true],
+            ["company viewer", viewer, company, 390, true],
+            ["company viewer", viewer, company, 390, false],
+          ],
+        ];
+  const [own, shared] = people;
   await Promise.all(
-    people.map(async (visits) => {
+    [
+      ...(parts.has("personal") ? [own!] : []),
+      ...(parts.has("viewer") ? [shared!] : []),
+    ].map(async (visits) => {
       for (const visit of visits) await walk(visit);
     }),
   );

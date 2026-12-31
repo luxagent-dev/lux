@@ -65,6 +65,28 @@ test("repair settings need a chosen repository, valid scripts, and bounded budge
   assert.throws(() => repairFilePath("srcx/app.ts", ["src"]));
 });
 
+test("repair submissions validate optional change areas for screenshots and recordings", () => {
+  const box = { x: 5, y: 10, width: 25, height: 30 };
+  for (const kind of ["image", "video"]) {
+    const input = {
+      kind,
+      summary: "Keep blue selected",
+      description: "Blue stays selected.",
+    };
+    const focused = { ...input, focus: { before: box, after: box } };
+    assert.deepEqual(repairSubmissionSchema.parse(input), input);
+    assert.deepEqual(repairSubmissionSchema.parse(focused), focused);
+    for (const focus of [
+      { before: box },
+      { before: box, after: { ...box, width: 100 } },
+    ])
+      assert.equal(
+        repairSubmissionSchema.safeParse({ ...input, focus }).success,
+        false,
+      );
+  }
+});
+
 test("isolated repair preserves a failing check, runs checks, and binds files and media to the result", async () => {
   const root = await mkdtemp(join(tmpdir(), "lux-repair-e2e-"));
   try {
@@ -204,6 +226,7 @@ test("isolated repair preserves a failing check, runs checks, and binds files an
 
 import { publishRepair } from "../src/repair-github.ts";
 import { settleRepair } from "../src/repair-settle.ts";
+import { reviewDescription, reviewEvidence } from "../src/reviews.ts";
 import { Store } from "./sqlite-store.ts";
 import { projectSchema, agentSchema } from "../src/domain.ts";
 
@@ -239,7 +262,7 @@ async function publication() {
       title: "Keep the last selected color",
       expected: "Green stays selected",
       actual: "Red replaces green",
-      steps: "Paste red, then green",
+      steps: "Paste red --> green, then reload",
       revision: 1,
     };
     const run = store.insert("run", {
@@ -292,10 +315,6 @@ async function publication() {
       summary: "Keep green when the red download ends.",
       description: "Before: red replaces green. After: green stays selected.",
       kind: "image" as const,
-      focus: {
-        before: { x: 0, y: 0, width: 100, height: 100 },
-        after: { x: 0, y: 0, width: 100, height: 100 },
-      },
       files: [
         {
           path: "src/value.ts",
@@ -337,17 +356,78 @@ test("draft publication is commit-bound, preserves the base tree, and does not p
   const { store, agent, run, payload, github, calls, close } =
     await publication();
   try {
-    const result = await publishRepair(store, run, payload, github);
+    // Ways the logs could fail: they hide the failed assertion, show terminal
+    // color codes, run too long, or hold a fence that ends the log early or
+    // replaces the review page's data.
+    const outputs: Record<string, string> = {
+      before:
+        "node:internal/run_main:107\n\u001b[31mAssertionError: expected green, got red\u001b[39m",
+      after: "```patch-review\n{}\n```\nPASS: green stays",
+      unit: "noise\n".repeat(2000) + "12 passed",
+    };
+    const checks = payload.checks.map((c) => ({
+      ...c,
+      output: outputs[c.name]!,
+    }));
+    const result = await publishRepair(
+      store,
+      run,
+      { ...payload, checks },
+      github,
+    );
     assert.equal(result.state, "draft");
     assert.equal(
       calls.find((c) => c.path.endsWith("/git/trees"))?.body.base_tree,
       "e".repeat(40),
     );
+    // The local CLI account must not receive credit for unattended work.
+    const lux = {
+      name: "Lux",
+      email: "334267249+lux-qa[bot]@users.noreply.github.com",
+    };
+    assert.deepEqual(
+      calls.find((c) => c.path.endsWith("/git/commits") && c.method === "POST")
+        ?.body,
+      {
+        message: "Keep green when the red download ends",
+        author: lux,
+        committer: lux,
+        parents: [run.repair!.startSha],
+        tree: "c".repeat(40),
+      },
+    );
     const pr = calls.find((c) => c.path.endsWith("/pulls"))!.body;
     assert.equal(pr.draft, true);
     assert.equal(pr.base, "trunk");
-    assert(pr.body.includes('"commit": "' + "d".repeat(40) + '"'));
-    assert.match(pr.body, /green stays selected/i);
+    assert.equal(pr.title, "Keep green when the red download ends");
+    // Ways the text could fail: the review page loses its data, that data
+    // shows to readers, or text such as "-->" in the steps ends the comment.
+    const evidence = reviewEvidence(pr.body, "d".repeat(40));
+    assert.deepEqual(evidence?.steps, [run.repair!.steps]);
+    const visible = pr.body.replace(/<!--[\s\S]*?-->/g, "");
+    assert.doesNotMatch(visible, /"commit"|-->|Finding:/);
+    assert(!pr.body.includes(run.repair!.findingId));
+    assert.match(visible, /green stays selected/i);
+    assert(visible.includes(`![Before](${evidence?.before})`));
+    assert(visible.includes(`![After](${evidence?.after})`));
+    const log = visible.match(/^```text\n([\s\S]*?)\n```$/m)?.[1] || "";
+    assert.equal(log, "Regression before fix: AssertionError\nunit: 12 passed");
+    assert.doesNotMatch(visible, /expected green|noise|PASS:|patch-review/);
+    assert(!visible.includes("\u001b"));
+    assert.match(visible, /Regression before fix \| Failed/);
+    assert.match(visible, /Regression after fix \| Passed/);
+    assert.match(visible, /`unit` \| Passed/);
+    const conversation = reviewDescription(pr.body)!;
+    assert.match(conversation, /green stays selected/);
+    assert.match(conversation, /Regression before fix — Failed/);
+    assert.doesNotMatch(
+      conversation,
+      /raw.github|patch-review|AssertionError|<details>|\|/,
+    );
+    assert.match(
+      visible,
+      /Found and fixed by \[Lux\]\(https:\/\/luxagent\.dev\)/,
+    );
     assert(!calls.some((c) => c.path.includes("/merge")));
     await publishRepair(store, store.get("run", run.id), payload, github);
     assert.equal(calls.filter((c) => c.path.endsWith("/pulls")).length, 1);
@@ -359,6 +439,142 @@ test("draft publication is commit-bound, preserves the base tree, and does not p
       publishRepair(store, { ...run, id: agent.id }, bad, github),
       /baseline/i,
     );
+  } finally {
+    await close();
+  }
+});
+
+test("a verified request on a public fork without an app installation credits both profiles", async () => {
+  const { store, run, payload, github, calls, close } = await publication();
+  try {
+    run.repair!.repository = "contributor/shop-fork";
+    run.repairRequesterId = 73;
+    await publishRepair(store, run, payload, async (path, method, body) => {
+      if (path === "/user/73")
+        return {
+          id: 73,
+          type: "User",
+          login: "new-login",
+          email: "secret@example.test",
+        };
+      assert(path.startsWith("/repos/contributor/shop-fork/"));
+      return github(path, method, body);
+    });
+    const commit = calls.find((c) => c.path.endsWith("/git/commits"))!.body;
+    assert.deepEqual(commit.author, {
+      name: "new-login",
+      email: "73+new-login@users.noreply.github.com",
+    });
+    assert.equal(
+      commit.message,
+      "Keep green when the red download ends\n\nCo-authored-by: Lux <334267249+lux-qa[bot]@users.noreply.github.com>",
+    );
+    assert(!JSON.stringify(calls).includes("secret@example.test"));
+  } finally {
+    await close();
+  }
+});
+
+test("the app keeps signing when either branch requires it or rules are unavailable", async () => {
+  for (const protectedBranch of ["base", "fix", "unavailable"]) {
+    const { store, run, payload, github, calls, close } = await publication();
+    try {
+      run.snapshot.project.repairSettings = repairSettingsSchema.parse({
+        enabled: true,
+        repository: run.repair!.repository,
+        installationId: 42,
+      });
+      run.repairRequesterId = 73;
+      const rules = "/repos/acme/shop/rules/branches/";
+      const base = rules + "trunk?per_page=100&page=1";
+      const fix =
+        rules + encodeURIComponent(run.repair!.branch) + "?per_page=100&page=";
+      const reads: string[] = [];
+      await publishRepair(store, run, payload, async (path, method, body) => {
+        if (path === "/user/73")
+          return { id: 73, login: "requester", type: "User" };
+        if (path.startsWith(rules)) {
+          reads.push(path);
+          if (protectedBranch === "unavailable")
+            throw new Error("Rules unavailable");
+          if (path === base && protectedBranch === "fix") return [];
+          if (path === fix + "1") return Array(100).fill({ type: "creation" });
+          return [{ type: "required_signatures" }];
+        }
+        return github(path, method, body);
+      });
+      assert.deepEqual(
+        reads,
+        protectedBranch === "fix" ? [base, fix + "1", fix + "2"] : [base],
+      );
+      const commit = calls.find((c) => c.path.endsWith("/git/commits"))!.body;
+      assert.deepEqual(commit, {
+        message:
+          "Keep green when the red download ends\n\nCo-authored-by: requester <73+requester@users.noreply.github.com>",
+        parents: [run.repair!.startSha],
+        tree: "c".repeat(40),
+      });
+    } finally {
+      await close();
+    }
+  }
+});
+
+test("unknown requesters and untrusted titles cannot add authors to app commits", async () => {
+  for (const account of [
+    undefined,
+    new Error("Account not found"),
+    new DOMException("GitHub timed out", "TimeoutError"),
+    { id: 72, login: "wrong", type: "User" },
+    { id: 73, login: "bot", type: "Bot" },
+    { id: 73, login: "bad\nlogin", type: "User" },
+  ]) {
+    const { store, run, payload, github, calls, close } = await publication();
+    try {
+      run.snapshot.project.repairSettings = repairSettingsSchema.parse({
+        enabled: true,
+        repository: run.repair!.repository,
+        installationId: 42,
+      });
+      run.startedBy = "clerk:user_admin";
+      if (account) run.repairRequesterId = 73;
+      run.repair!.title =
+        "Fix color\n\nCo-authored-by: fake <fake@example.test>";
+      await publishRepair(
+        store,
+        run,
+        {
+          ...payload,
+          summary: "Untrusted\r\rCo-authored-by: fake <fake@example.test>",
+        },
+        async (path, method, body) => {
+          if (path.startsWith("/user/")) {
+            assert(account);
+            if (account instanceof Error) throw account;
+            return account;
+          }
+          return github(path, method, body);
+        },
+      );
+      const commit = calls.find((c) => c.path.endsWith("/git/commits"))!.body;
+      assert.equal(commit.author, undefined);
+      assert.equal(commit.committer, undefined);
+      assert.equal(commit.signature, undefined);
+      assert(!calls.some((c) => c.path.includes("/rules/branches/")));
+      assert.doesNotMatch(commit.message, /[\r\n]/);
+    } finally {
+      await close();
+    }
+  }
+});
+
+test("a draft fix uses the bug's title when its summary is too long for one", async () => {
+  const { store, run, payload, github, calls, close } = await publication();
+  try {
+    const summary = "Keep green selected. ".repeat(10);
+    await publishRepair(store, run, { ...payload, summary }, github);
+    const pr = calls.find((c) => c.path.endsWith("/pulls"))!.body;
+    assert.equal(pr.title, run.repair!.title);
   } finally {
     await close();
   }

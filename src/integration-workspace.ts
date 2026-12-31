@@ -9,6 +9,18 @@ export class ConnectionRestart extends UserError {
   }
 }
 
+// An OAuth return may select a project, never supply an arbitrary URL.
+export function fixSettingsProject(target?: string | null) {
+  if (!target?.startsWith("fixes-")) return;
+  return z.uuid().safeParse(target.slice(6)).data;
+}
+
+// A restart can return to a record without selecting a deployment agent.
+export const githubRestartPage = z.union([
+  z.object({ kind: z.enum(["agent", "finding"]), id: z.string().uuid() }),
+  z.object({ kind: z.literal("agents") }),
+]);
+
 // Each tab gets its own return address from the provider. The address only
 // selects a page. Completing a connection requires the matching cookie
 // and a current workspace grant.
@@ -16,8 +28,17 @@ export function connectionState(
   provider: "github" | "linear",
   owner: string,
   actor: string,
-  returnTo = "",
-  recordId?: string,
+  {
+    returnTo = "",
+    agentId,
+    findingId,
+    restart,
+  }: {
+    returnTo?: string;
+    agentId?: string;
+    findingId?: string;
+    restart?: z.infer<typeof githubRestartPage>;
+  },
 ) {
   return Buffer.from(
     seal(
@@ -25,9 +46,9 @@ export function connectionState(
         owner,
         actor,
         returnTo,
-        ...(provider === "github"
-          ? { agentId: recordId }
-          : { findingId: recordId }),
+        agentId,
+        findingId,
+        restart,
         nonce: randomBytes(32).toString("base64url"),
       }),
       provider + "-return",
@@ -39,18 +60,26 @@ export function connectionState(
 export function connectionReturn(
   provider: "github" | "linear",
   state: string | null,
+  workspace?: { actor: string; owner: string },
 ) {
   if (!state || state.length > 1024) return;
   try {
-    return z
+    const attempt = z
       .object({
         owner: z.string(),
         actor: z.string(),
         returnTo: z.string(),
         agentId: z.string().uuid().optional(),
         findingId: z.string().uuid().optional(),
+        restart: githubRestartPage.optional(),
       })
       .parse(JSON.parse(unseal(state, provider + "-return")));
+    if (
+      workspace &&
+      (workspace.actor !== attempt.actor || workspace.owner !== attempt.owner)
+    )
+      return;
+    return attempt;
   } catch {
     // Use the default page when the state has no return address.
   }
@@ -112,8 +141,15 @@ export function connectionDestination(
   slug: string,
   attempt?: ReturnType<typeof connectionReturn>,
 ) {
-  if (destination.searchParams.get("github") === "restart" && attempt?.agentId)
-    destination.hash = "agent/" + attempt.agentId;
+  if (destination.searchParams.get("github") === "restart") {
+    if (attempt?.agentId) destination.hash = "agent/" + attempt.agentId;
+    else if (attempt?.restart) {
+      const page = attempt.restart;
+      destination.searchParams.set("restartFrom", page.kind);
+      destination.hash =
+        page.kind === "agents" ? "agents" : page.kind + "/" + page.id;
+    }
+  }
   if (
     ["restart", "failed", "cancelled"].includes(
       destination.searchParams.get("linear") ?? "",

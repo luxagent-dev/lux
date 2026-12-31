@@ -14,6 +14,8 @@ import { agentReportProblem } from "../src/agent-report.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import {
   autonomousReportSchema,
+  huntReportSchema,
+  investigationReportSchema,
   parseAutonomousReport,
   saveAutonomousFindings,
 } from "../src/autonomous-findings.ts";
@@ -133,6 +135,48 @@ test("text over its length limit is shortened instead of losing the report", () 
       () => parseAutonomousReport(report({ [field]: value }), 2),
       (error: { issues?: { path: unknown[] }[] }) =>
         error.issues?.[0]?.path.join(".") === `findings.0.${field}`,
+    );
+});
+
+// Agents leave out duplicateOf when a bug is new. Failures: the missing answer
+// rejects the report and loses every bug in it; a wrong ID is accepted; a
+// missing fact is accepted too; the agent is no longer asked for the answer.
+test("a hunt that leaves out duplicateOf keeps its bugs", () => {
+  const { surface: _, ...facts } = bug;
+  const reports = {
+    app: { ...facts, surface: null, primaryEvidenceId: randomUUID() },
+    repository: {
+      ...facts,
+      rootCause: "The save request leaves the apartment out.",
+      code: [{ path: "src/address.ts", line: 4, text: "save(street)" }],
+    },
+  };
+  for (const source of ["app", "repository"] as const) {
+    const parse = (changes: object) =>
+      parseAutonomousReport(
+        JSON.stringify({
+          findings: [{ ...reports[source], ...changes }],
+          blockers: [],
+          coverage: { tested: ["Addresses"], notTested: [] },
+          blockersStoppedTesting: false,
+        }),
+        2,
+        source,
+      );
+    const [kept] = parse({}).findings;
+    assert.equal(kept!.title, bug.title);
+    assert(!("duplicateOf" in kept!) || !kept.duplicateOf);
+    const id = randomUUID();
+    const [repeat] = parse({ duplicateOf: id }).findings;
+    assert.equal("duplicateOf" in repeat! && repeat.duplicateOf, id);
+    assert.throws(() => parse({ duplicateOf: "PER-1" }), /duplicateOf/);
+    assert.throws(() => parse({ impact: undefined }), /impact/);
+  }
+  for (const schema of [huntReportSchema, investigationReportSchema])
+    assert(
+      schema.shape.findings.element
+        .safeParse({})
+        .error!.issues.some((issue) => issue.path[0] === "duplicateOf"),
     );
 });
 

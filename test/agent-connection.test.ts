@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, before, test } from "node:test";
 import { randomBytes, createHash, randomUUID } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
-import { Pool } from "pg";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
@@ -33,11 +31,22 @@ import { requestAccountDeletion } from "../src/account-openai.ts";
 import { customerGuide } from "../src/customer-guide.ts";
 import { UserError } from "../src/domain.ts";
 import { checkLastUsed } from "./last-used-fixture.ts";
+import { performanceDatabase } from "./performance-database.ts";
 
 process.env.APP_ORIGIN = "https://lux.example.test";
 process.env.LUX_ENCRYPTION_KEY = randomBytes(32).toString("base64");
 process.env.LUX_CSRF_SECRET = randomBytes(32).toString("hex");
 const resource = "https://lux.example.test/mcp";
+// The process keeps its first database connection, so the tests share one.
+let db: Awaited<ReturnType<typeof performanceDatabase>>;
+before(async () => {
+  db = await performanceDatabase();
+  process.env.DATABASE_URL = db.url;
+});
+after(async () => {
+  await database().end();
+  await db.close();
+});
 const verifier = randomBytes(32).toString("base64url");
 const client = registerClient({
   client_name: "Test agent",
@@ -136,6 +145,76 @@ test("OAuth discovery, public registration, callback binding, PKCE, resource and
   );
 });
 
+test("the guide and MCP list private repository options only when available", async (t) => {
+  const settings = {
+    GITHUB_APP_SLUG: "lux-test",
+    GITHUB_APP_ID: "123",
+    GITHUB_APP_CLIENT_ID: "client",
+    GITHUB_APP_CLIENT_SECRET: "test",
+    GITHUB_APP_PRIVATE_KEY: "test",
+    GITHUB_APP_WEBHOOK_SECRET: "test",
+    LUX_PRIVATE_REPOSITORIES: "",
+  };
+  for (const [name, value] of Object.entries(settings)) {
+    const before = process.env[name];
+    t.after(() => {
+      if (before === undefined) delete process.env[name];
+      else process.env[name] = before;
+    });
+    process.env[name] = value;
+  }
+  const access = {
+    owner: "clerk:guide-reader",
+    id: randomUUID(),
+    scopes: ["read", "write", "credentials"],
+  };
+  const sdk = new Client({ name: "Lux test client", version: "1" });
+  const transport = new StreamableHTTPClientTransport(new URL(resource), {
+    fetch: async (input, init) =>
+      customerMCP(new Request(input, init), access, hostedAPI),
+  });
+  t.after(() => sdk.close());
+  await sdk.connect(transport);
+  const check = async (enabled: boolean) => {
+    const response = await hostedAPI(
+      new Request("https://lux.example.test/api/v1"),
+      access.owner,
+      access,
+    );
+    const guide: typeof customerGuide = await response.json();
+    assert.match(guide.repositories, /public GitHub repository/);
+    assert.equal(guide.repositories.includes("/repositories/private"), enabled);
+    assert.equal(
+      guide.repositories.includes("privateRepository.lost"),
+      enabled,
+    );
+    assert.equal("POST /repositories/private" in guide.inputSchemas, enabled);
+    const { tools } = await sdk.listTools();
+    const names = new Set(tools.map((tool) => tool.name));
+    assert(names.has("lux_get_repositories_branches"));
+    for (const [path, name] of [
+      ["/repositories/private", "lux_post_repositories_private"],
+      [
+        "/repositories/private/branches",
+        "lux_get_repositories_private_branches",
+      ],
+      ["/findings/{id}/code", "lux_get_findings_by_id_code"],
+    ] as const) {
+      assert.equal(
+        guide.operations.some((op) => op[1] === path),
+        enabled,
+        path,
+      );
+      assert.equal(names.has(name), enabled, name);
+    }
+  };
+  await check(false);
+  process.env.LUX_PRIVATE_REPOSITORIES = "on";
+  await check(true);
+  delete process.env.GITHUB_APP_ID;
+  await check(false);
+});
+
 test("MCP SDK discovery and tool schemas cover the customer guide with no arbitrary API proxy", async () => {
   assert.equal(mcpOperations.length, customerGuide.operations.length);
   for (const operation of mcpOperations) {
@@ -156,6 +235,10 @@ test("MCP SDK discovery and tool schemas cover the customer guide with no arbitr
   });
   try {
     await sdk.connect(transport);
+    // An agent that only has this connection must learn where the docs are.
+    const docs = "https://docs.luxagent.dev/llms.txt";
+    assert(sdk.getInstructions()?.includes(docs));
+    assert(customerGuide.documentation.includes(docs));
     const listed = await sdk.listTools();
     assert(listed.tools.length > 5);
     assert(listed.tools.every((tool) => tool.annotations?.readOnlyHint));
@@ -190,30 +273,11 @@ test("MCP SDK discovery and tool schemas cover the customer guide with no arbitr
 
 test(
   "OAuth codes, refresh rotation, disconnect, account isolation, MCP writes and durable retries on PostgreSQL",
-  { skip: !process.env.LUX_TEST_DATABASE_URL },
+  { timeout: 120000 },
   async () => {
-    const url = process.env.LUX_TEST_DATABASE_URL!;
-    assert.match(new URL(url).pathname, /^\/lux_test_[a-z0-9_]+$/);
-    const admin = new Pool({ connectionString: url });
-    const schema = `oauth_${randomUUID().replaceAll("-", "")}`;
-    await admin.query(`CREATE SCHEMA ${schema}`);
-    const isolated = new URL(url);
-    isolated.searchParams.set("options", `-c search_path=${schema}`);
-    process.env.DATABASE_URL = isolated.toString();
     const pool = database();
     const alice = new PostgresStore("clerk:alice");
     const bob = new PostgresStore("clerk:bob");
-    for (const file of (
-      await readdir(new URL("../migrations/", import.meta.url))
-    )
-      .filter((name) => name.endsWith(".sql"))
-      .sort())
-      await pool.query(
-        await readFile(
-          new URL(`../migrations/${file}`, import.meta.url),
-          "utf8",
-        ),
-      );
     async function code(owner = alice, changes: Record<string, string> = {}) {
       const ticket = consentTicket(
         owner.owner,
@@ -272,446 +336,430 @@ test(
         }),
         owner,
       );
-    try {
-      const codeOnlyOwner = new PostgresStore("clerk:codeonly");
-      const codeOnly = registerClient({ redirect_uris: client.redirect_uris });
-      assert.deepEqual(codeOnly.grant_types, ["authorization_code"]);
-      const codeOnlyTokens = await exchange(
-        await code(codeOnlyOwner, { client_id: codeOnly.client_id }),
-        { client_id: codeOnly.client_id },
-      );
-      assert.equal(codeOnlyTokens.refresh_token, undefined);
-      const codeOnlyAccess = await authenticateOAuth(
-        request(codeOnlyTokens.access_token),
-      );
-      const codeOnlyList = await (
-        await browser(codeOnlyOwner.owner, "/connections")
-      ).json();
-      assert(
-        codeOnlyList.some(
-          (item: { id: string }) => item.id === codeOnlyAccess.id,
-        ),
-      );
-      await assert.rejects(
-        refresh("invalid", { client_id: codeOnly.client_id }),
-        /not registered for this grant type/,
-      );
-      assert.equal(
-        (
-          await browser(
-            codeOnlyOwner.owner,
-            `/connections/${codeOnlyAccess.id}`,
-            "DELETE",
-          )
-        ).status,
-        200,
-      );
-      await assert.rejects(
-        authenticateOAuth(request(codeOnlyTokens.access_token)),
-      );
-      const firstCode = await code();
-      await assert.rejects(
-        exchange(firstCode, { code_verifier: "a".repeat(43) }),
-        /PKCE/,
-      );
-      await assert.rejects(
-        exchange(firstCode, { redirect_uri: "https://evil.test" }),
-        /callback/,
-      );
-      await assert.rejects(
-        exchange(firstCode, { resource: "https://evil.test" }),
-        /resource/,
-      );
-      const tokens = await exchange(firstCode);
-      const access = await authenticateCustomer(request(tokens.access_token));
-      assert.equal(access.owner, alice.owner);
-      assert.equal(
-        (
-          await authenticateCustomer(
-            new Request(resource, {
-              headers: { authorization: `bearer ${tokens.access_token}` },
-            }),
-          )
-        ).owner,
-        alice.owner,
-      );
-      await assert.rejects(
-        authenticateOAuth(
+    const codeOnlyOwner = new PostgresStore("clerk:codeonly");
+    const codeOnly = registerClient({ redirect_uris: client.redirect_uris });
+    assert.deepEqual(codeOnly.grant_types, ["authorization_code"]);
+    const codeOnlyTokens = await exchange(
+      await code(codeOnlyOwner, { client_id: codeOnly.client_id }),
+      { client_id: codeOnly.client_id },
+    );
+    assert.equal(codeOnlyTokens.refresh_token, undefined);
+    const codeOnlyAccess = await authenticateOAuth(
+      request(codeOnlyTokens.access_token),
+    );
+    const codeOnlyList = await (
+      await browser(codeOnlyOwner.owner, "/connections")
+    ).json();
+    assert(
+      codeOnlyList.some(
+        (item: { id: string }) => item.id === codeOnlyAccess.id,
+      ),
+    );
+    await assert.rejects(
+      refresh("invalid", { client_id: codeOnly.client_id }),
+      /not registered for this grant type/,
+    );
+    assert.equal(
+      (
+        await browser(
+          codeOnlyOwner.owner,
+          `/connections/${codeOnlyAccess.id}`,
+          "DELETE",
+        )
+      ).status,
+      200,
+    );
+    await assert.rejects(
+      authenticateOAuth(request(codeOnlyTokens.access_token)),
+    );
+    const firstCode = await code();
+    await assert.rejects(
+      exchange(firstCode, { code_verifier: "a".repeat(43) }),
+      /PKCE/,
+    );
+    await assert.rejects(
+      exchange(firstCode, { redirect_uri: "https://evil.test" }),
+      /callback/,
+    );
+    await assert.rejects(
+      exchange(firstCode, { resource: "https://evil.test" }),
+      /resource/,
+    );
+    const tokens = await exchange(firstCode);
+    const access = await authenticateCustomer(request(tokens.access_token));
+    assert.equal(access.owner, alice.owner);
+    assert.equal(
+      (
+        await authenticateCustomer(
           new Request(resource, {
-            headers: { authorization: `Basic  ${tokens.access_token}` },
+            headers: { authorization: `bearer ${tokens.access_token}` },
           }),
-        ),
-      );
-      await assert.rejects(
-        authenticateOAuth(
-          request(
-            tokens.access_token,
-            "https://lux.example.test/api/v1/account",
-          ),
-        ),
-      );
-      await assert.rejects(exchange(firstCode), /reused/);
-      await assert.rejects(authenticateOAuth(request(tokens.access_token)));
-      const expiredCode = await code();
-      await pool.query(
-        "UPDATE lux_agent_connections SET code_expires_at=now()-interval '1 second' WHERE code_used=false",
-      );
-      await assert.rejects(exchange(expiredCode), /expired/);
-      const restResource = "https://lux.example.test/api/v1";
-      const rest = await exchange(
-        await code(alice, { resource: restResource, scope: "lux:read" }),
-        { resource: restResource },
-      );
-      assert.deepEqual(
-        (
-          await authenticateCustomer(
-            request(rest.access_token, `${restResource}/account`),
-          )
-        ).scopes,
-        ["read"],
-      );
-      await assert.rejects(authenticateOAuth(request(rest.access_token)));
-      const foreignClient = registerClient({
-        grant_types: ["authorization_code", "refresh_token"],
-        redirect_uris: ["https://another.example.test/callback"],
-      });
-      const boundCode = await code();
-      await assert.rejects(
-        exchange(boundCode, { client_id: foreignClient.client_id }),
-        /invalid/,
-      );
-      const boundTokens = await exchange(boundCode);
-      assert(boundTokens.refresh_token);
-      await assert.rejects(
-        refresh(boundTokens.refresh_token, {
-          client_id: foreignClient.client_id,
+        )
+      ).owner,
+      alice.owner,
+    );
+    await assert.rejects(
+      authenticateOAuth(
+        new Request(resource, {
+          headers: { authorization: `Basic  ${tokens.access_token}` },
         }),
-        /invalid/,
-      );
-      await assert.rejects(refresh(boundTokens.refresh_token + "a"), /invalid/);
-      await revokeOAuth({
+      ),
+    );
+    await assert.rejects(
+      authenticateOAuth(
+        request(tokens.access_token, "https://lux.example.test/api/v1/account"),
+      ),
+    );
+    await assert.rejects(exchange(firstCode), /reused/);
+    await assert.rejects(authenticateOAuth(request(tokens.access_token)));
+    const expiredCode = await code();
+    await pool.query(
+      "UPDATE lux_agent_connections SET code_expires_at=now()-interval '1 second' WHERE code_used=false",
+    );
+    await assert.rejects(exchange(expiredCode), /expired/);
+    const restResource = "https://lux.example.test/api/v1";
+    const rest = await exchange(
+      await code(alice, { resource: restResource, scope: "lux:read" }),
+      { resource: restResource },
+    );
+    assert.deepEqual(
+      (
+        await authenticateCustomer(
+          request(rest.access_token, `${restResource}/account`),
+        )
+      ).scopes,
+      ["read"],
+    );
+    await assert.rejects(authenticateOAuth(request(rest.access_token)));
+    const foreignClient = registerClient({
+      grant_types: ["authorization_code", "refresh_token"],
+      redirect_uris: ["https://another.example.test/callback"],
+    });
+    const boundCode = await code();
+    await assert.rejects(
+      exchange(boundCode, { client_id: foreignClient.client_id }),
+      /invalid/,
+    );
+    const boundTokens = await exchange(boundCode);
+    assert(boundTokens.refresh_token);
+    await assert.rejects(
+      refresh(boundTokens.refresh_token, {
         client_id: foreignClient.client_id,
-        token: boundTokens.refresh_token,
-      });
-      await authenticateOAuth(request(boundTokens.access_token));
-      const blockedParams = {
-        client_id: client.client_id,
-        grant_type: "refresh_token",
-        refresh_token: boundTokens.refresh_token,
-        resource,
-      };
-      await assert.rejects(
-        exchangeToken(blockedParams, async () => {
-          throw new UserError("Account disabled", 403);
-        }),
-        /disabled/,
-      );
-      await authenticateOAuth(request(boundTokens.access_token));
-      const second = await exchange(await code());
-      await assert.rejects(
-        refresh(second.refresh_token, { scope: "lux:admin" }),
-      );
-      const rotated = await refresh(second.refresh_token, {
-        scope: "lux:read",
-      });
-      assert.deepEqual(
-        (await authenticateOAuth(request(rotated.access_token))).scopes,
-        ["read"],
-      );
-      await assert.rejects(authenticateOAuth(request(second.access_token)));
-      await assert.rejects(refresh(second.refresh_token), /reused/);
-      await assert.rejects(authenticateOAuth(request(rotated.access_token)));
-      const simultaneous = await exchange(await code());
-      const outcomes = await Promise.allSettled([
-        refresh(simultaneous.refresh_token),
-        refresh(simultaneous.refresh_token),
-      ]);
-      assert.equal(
-        outcomes.filter((result) => result.status === "fulfilled").length,
-        1,
-      );
-      const third = await exchange(await code());
-      const active = await authenticateOAuth(request(third.access_token));
-      // An authorization from a laptop must never verify a fresh Mac setup.
-      const setupId = randomUUID();
-      const setup = { id: setupId, deviceName: "Mac mini" };
-      const setupPath = `/connection-requests/${setupId}`;
-      assert.equal(
-        (await browser(alice.owner, "/connection-requests", "POST", setup))
-          .status,
-        201,
-      );
-      assert.equal(
-        (await browser(alice.owner, "/connection-requests", "POST", setup))
-          .status,
-        201,
-      );
-      assert.equal(
-        (
-          await pool.query(
-            "SELECT count(*)::int AS n FROM lux_connection_requests WHERE owner=$1",
-            [alice.owner],
-          )
-        ).rows[0].n,
-        1,
-      );
-      assert.equal(
-        (await (await browser(alice.owner, setupPath)).json()).status,
-        "waiting",
-      );
-      await assert.rejects(browser(bob.owner, setupPath), /not found/i);
-      assert.equal(
-        (
-          await callCustomerTool(
-            "lux_get_connection_requests_by_id",
-            { id: setupId },
-            { ...active, id: randomUUID() },
-          )
-        ).isError,
-        true,
-      );
-      assert.equal(
-        (await (await browser(alice.owner, setupPath)).json()).status,
-        "waiting",
-      );
-      const proof = await callCustomerTool(
-        "lux_get_connection_requests_by_id",
-        { id: setupId },
-        active,
-      );
-      assert(!proof.isError, JSON.stringify(proof));
-      const proofData = JSON.parse(
-        (proof.content[0] as { text: string }).text,
-      ).result;
-      assert.equal(proofData.status, "ready");
-      assert.equal(proofData.connection.id, active.id);
-      assert.equal(proofData.deviceName, "Mac mini");
-      assert.equal(
-        (await (await browser(alice.owner, setupPath)).json()).status,
-        "ready",
-      );
-      const again = await callCustomerTool(
-        "lux_get_connection_requests_by_id",
-        { id: setupId },
-        active,
-      );
-      assert.equal(
-        JSON.parse((again.content[0] as { text: string }).text).result
-          .verifiedAt,
-        proofData.verifiedAt,
-      );
-      const competing = await exchange(await code());
-      const competingAccess = await authenticateOAuth(
-        request(competing.access_token),
-      );
-      assert.equal(
-        (
-          await callCustomerTool(
-            "lux_get_connection_requests_by_id",
-            { id: setupId },
-            competingAccess,
-          )
-        ).isError,
-        true,
-      );
-      const named = (
-        await (await browser(alice.owner, "/connections")).json()
-      ).find((item: { id: string }) => item.id === active.id);
-      assert.equal(named.device_name, "Mac mini");
-      assert(named.mcp_verified_at);
-      assert.equal(
-        (await pool.query("SELECT count(*)::int AS n FROM lux_jobs")).rows[0].n,
-        0,
-      );
-      const expiredSetupId = randomUUID();
-      await browser(alice.owner, "/connection-requests", "POST", {
-        id: expiredSetupId,
-        deviceName: "Laptop",
-      });
-      await pool.query(
-        "UPDATE lux_connection_requests SET expires_at=now()-interval '1 second' WHERE id=$1",
-        [expiredSetupId],
-      );
-      assert.equal(
-        (
-          await callCustomerTool(
-            "lux_get_connection_requests_by_id",
-            { id: expiredSetupId },
-            active,
-          )
-        ).isError,
-        true,
-      );
-      assert.equal(
-        (
-          await (
-            await browser(alice.owner, `/connection-requests/${expiredSetupId}`)
-          ).json()
-        ).status,
-        "expired",
-      );
-      const rows = (await pool.query("SELECT * FROM lux_agent_connections"))
-        .rows;
-      assert(!JSON.stringify(rows).includes(third.access_token));
-      assert(third.refresh_token);
-      assert(!JSON.stringify(rows).includes(third.refresh_token));
-      assert.equal(
-        await browser(bob.owner, `/connections/${active.id}`, "DELETE").catch(
-          () => null,
-        ),
-        null,
-      );
-      assert.deepEqual(
-        await (await browser(bob.owner, "/connections")).json(),
-        [],
-      );
-      assert.equal(
-        (await browser(alice.owner, `/connections/${active.id}`, "DELETE"))
-          .status,
-        200,
-      );
-      await assert.rejects(authenticateOAuth(request(third.access_token)));
-      assert.equal(
-        (await (await browser(alice.owner, setupPath)).json()).status,
-        "disconnected",
-      );
-      await assert.rejects(refresh(third.refresh_token));
-      const expiredConnection = await exchange(await code());
-      const expiredAccess = await authenticateOAuth(
-        request(expiredConnection.access_token),
-      );
-      await pool.query(
-        "UPDATE lux_agent_connections SET expires_at=now()-interval '1 second' WHERE id=$1",
-        [expiredAccess.id],
-      );
-      await assert.rejects(refresh(expiredConnection.refresh_token), /expired/);
-      const fourth = await exchange(await code());
-      await revokeOAuth({
-        client_id: client.client_id,
-        token: fourth.access_token,
-      });
-      await assert.rejects(refresh(fourth.refresh_token));
-      const polling = await exchange(await code());
-      await checkLastUsed(
-        pool,
-        "lux_agent_connections",
-        (await authenticateOAuth(request(polling.access_token))).id,
-        () => authenticateOAuth(request(polling.access_token)),
-      );
-      const fifth = await exchange(await code());
-      const writer = await authenticateOAuth(request(fifth.access_token));
-      const key = randomUUID();
-      const args = {
-        body: { origin: "https://target.example.test" },
-        idempotencyKey: key,
-      };
-      const results = await Promise.all([
-        callCustomerTool("lux_post_projects", args, writer),
-        callCustomerTool("lux_post_projects", args, writer),
-      ]);
-      assert(
-        results.every((result) => !result.isError),
-        JSON.stringify(results),
-      );
-      assert.deepEqual(
-        JSON.parse((results[0].content[0] as { text: string }).text),
-        JSON.parse((results[1].content[0] as { text: string }).text),
-      );
-      assert.equal((await alice.list("project")).length, 1);
-      assert.equal((await bob.list("project")).length, 0);
-      const conflict = await callCustomerTool(
-        "lux_post_projects",
-        { ...args, body: { origin: "https://other.example.test" } },
-        writer,
-      );
-      assert.equal(conflict.isError, true);
-      const project = (await alice.list("project"))[0]!;
-      const login = await callCustomerTool(
-        "lux_put_projects_by_id_login_credentials",
-        {
-          id: project.id,
-          body: {
-            username: "test@example.test",
-            password: "private-target-password",
-          },
+      }),
+      /invalid/,
+    );
+    await assert.rejects(refresh(boundTokens.refresh_token + "a"), /invalid/);
+    await revokeOAuth({
+      client_id: foreignClient.client_id,
+      token: boundTokens.refresh_token,
+    });
+    await authenticateOAuth(request(boundTokens.access_token));
+    const blockedParams = {
+      client_id: client.client_id,
+      grant_type: "refresh_token",
+      refresh_token: boundTokens.refresh_token,
+      resource,
+    };
+    await assert.rejects(
+      exchangeToken(blockedParams, async () => {
+        throw new UserError("Account disabled", 403);
+      }),
+      /disabled/,
+    );
+    await authenticateOAuth(request(boundTokens.access_token));
+    const second = await exchange(await code());
+    await assert.rejects(refresh(second.refresh_token, { scope: "lux:admin" }));
+    const rotated = await refresh(second.refresh_token, {
+      scope: "lux:read",
+    });
+    assert.deepEqual(
+      (await authenticateOAuth(request(rotated.access_token))).scopes,
+      ["read"],
+    );
+    await assert.rejects(authenticateOAuth(request(second.access_token)));
+    await assert.rejects(refresh(second.refresh_token), /reused/);
+    await assert.rejects(authenticateOAuth(request(rotated.access_token)));
+    const simultaneous = await exchange(await code());
+    const outcomes = await Promise.allSettled([
+      refresh(simultaneous.refresh_token),
+      refresh(simultaneous.refresh_token),
+    ]);
+    assert.equal(
+      outcomes.filter((result) => result.status === "fulfilled").length,
+      1,
+    );
+    const third = await exchange(await code());
+    const active = await authenticateOAuth(request(third.access_token));
+    // An authorization from a laptop must never verify a fresh Mac setup.
+    const setupId = randomUUID();
+    const setup = { id: setupId, deviceName: "Mac mini" };
+    const setupPath = `/connection-requests/${setupId}`;
+    assert.equal(
+      (await browser(alice.owner, "/connection-requests", "POST", setup))
+        .status,
+      201,
+    );
+    assert.equal(
+      (await browser(alice.owner, "/connection-requests", "POST", setup))
+        .status,
+      201,
+    );
+    assert.equal(
+      (
+        await pool.query(
+          "SELECT count(*)::int AS n FROM lux_connection_requests WHERE owner=$1",
+          [alice.owner],
+        )
+      ).rows[0].n,
+      1,
+    );
+    assert.equal(
+      (await (await browser(alice.owner, setupPath)).json()).status,
+      "waiting",
+    );
+    await assert.rejects(browser(bob.owner, setupPath), /not found/i);
+    assert.equal(
+      (
+        await callCustomerTool(
+          "lux_get_connection_requests_by_id",
+          { id: setupId },
+          { ...active, id: randomUUID() },
+        )
+      ).isError,
+      true,
+    );
+    assert.equal(
+      (await (await browser(alice.owner, setupPath)).json()).status,
+      "waiting",
+    );
+    const proof = await callCustomerTool(
+      "lux_get_connection_requests_by_id",
+      { id: setupId },
+      active,
+    );
+    assert(!proof.isError, JSON.stringify(proof));
+    const proofData = JSON.parse(
+      (proof.content[0] as { text: string }).text,
+    ).result;
+    assert.equal(proofData.status, "ready");
+    assert.equal(proofData.connection.id, active.id);
+    assert.equal(proofData.deviceName, "Mac mini");
+    assert.equal(
+      (await (await browser(alice.owner, setupPath)).json()).status,
+      "ready",
+    );
+    const again = await callCustomerTool(
+      "lux_get_connection_requests_by_id",
+      { id: setupId },
+      active,
+    );
+    assert.equal(
+      JSON.parse((again.content[0] as { text: string }).text).result.verifiedAt,
+      proofData.verifiedAt,
+    );
+    const competing = await exchange(await code());
+    const competingAccess = await authenticateOAuth(
+      request(competing.access_token),
+    );
+    assert.equal(
+      (
+        await callCustomerTool(
+          "lux_get_connection_requests_by_id",
+          { id: setupId },
+          competingAccess,
+        )
+      ).isError,
+      true,
+    );
+    const named = (
+      await (await browser(alice.owner, "/connections")).json()
+    ).find((item: { id: string }) => item.id === active.id);
+    assert.equal(named.device_name, "Mac mini");
+    assert(named.mcp_verified_at);
+    assert.equal(
+      (await pool.query("SELECT count(*)::int AS n FROM lux_jobs")).rows[0].n,
+      0,
+    );
+    const expiredSetupId = randomUUID();
+    await browser(alice.owner, "/connection-requests", "POST", {
+      id: expiredSetupId,
+      deviceName: "Laptop",
+    });
+    await pool.query(
+      "UPDATE lux_connection_requests SET expires_at=now()-interval '1 second' WHERE id=$1",
+      [expiredSetupId],
+    );
+    assert.equal(
+      (
+        await callCustomerTool(
+          "lux_get_connection_requests_by_id",
+          { id: expiredSetupId },
+          active,
+        )
+      ).isError,
+      true,
+    );
+    assert.equal(
+      (
+        await (
+          await browser(alice.owner, `/connection-requests/${expiredSetupId}`)
+        ).json()
+      ).status,
+      "expired",
+    );
+    const rows = (await pool.query("SELECT * FROM lux_agent_connections")).rows;
+    assert(!JSON.stringify(rows).includes(third.access_token));
+    assert(third.refresh_token);
+    assert(!JSON.stringify(rows).includes(third.refresh_token));
+    assert.equal(
+      await browser(bob.owner, `/connections/${active.id}`, "DELETE").catch(
+        () => null,
+      ),
+      null,
+    );
+    assert.deepEqual(
+      await (await browser(bob.owner, "/connections")).json(),
+      [],
+    );
+    assert.equal(
+      (await browser(alice.owner, `/connections/${active.id}`, "DELETE"))
+        .status,
+      200,
+    );
+    await assert.rejects(authenticateOAuth(request(third.access_token)));
+    assert.equal(
+      (await (await browser(alice.owner, setupPath)).json()).status,
+      "disconnected",
+    );
+    await assert.rejects(refresh(third.refresh_token));
+    const expiredConnection = await exchange(await code());
+    const expiredAccess = await authenticateOAuth(
+      request(expiredConnection.access_token),
+    );
+    await pool.query(
+      "UPDATE lux_agent_connections SET expires_at=now()-interval '1 second' WHERE id=$1",
+      [expiredAccess.id],
+    );
+    await assert.rejects(refresh(expiredConnection.refresh_token), /expired/);
+    const fourth = await exchange(await code());
+    await revokeOAuth({
+      client_id: client.client_id,
+      token: fourth.access_token,
+    });
+    await assert.rejects(refresh(fourth.refresh_token));
+    const polling = await exchange(await code());
+    await checkLastUsed(
+      pool,
+      "lux_agent_connections",
+      (await authenticateOAuth(request(polling.access_token))).id,
+      () => authenticateOAuth(request(polling.access_token)),
+    );
+    const fifth = await exchange(await code());
+    const writer = await authenticateOAuth(request(fifth.access_token));
+    const key = randomUUID();
+    const args = {
+      body: { origin: "https://target.example.test" },
+      idempotencyKey: key,
+    };
+    const results = await Promise.all([
+      callCustomerTool("lux_post_projects", args, writer),
+      callCustomerTool("lux_post_projects", args, writer),
+    ]);
+    assert(
+      results.every((result) => !result.isError),
+      JSON.stringify(results),
+    );
+    assert.deepEqual(
+      JSON.parse((results[0].content[0] as { text: string }).text),
+      JSON.parse((results[1].content[0] as { text: string }).text),
+    );
+    assert.equal((await alice.list("project")).length, 1);
+    assert.equal((await bob.list("project")).length, 0);
+    const conflict = await callCustomerTool(
+      "lux_post_projects",
+      { ...args, body: { origin: "https://other.example.test" } },
+      writer,
+    );
+    assert.equal(conflict.isError, true);
+    const project = (await alice.list("project"))[0]!;
+    const login = await callCustomerTool(
+      "lux_put_projects_by_id_login_credentials",
+      {
+        id: project.id,
+        body: {
+          username: "test@example.test",
+          password: "private-target-password",
         },
-        writer,
-      );
-      assert(!login.isError, JSON.stringify(login));
-      assert(!JSON.stringify(login).includes("private-target-password"));
-      const status = await callCustomerTool(
-        "lux_get_projects_by_id_login_credentials",
-        { id: project.id },
-        writer,
-      );
-      assert(!status.isError, JSON.stringify(status));
-      assert(!JSON.stringify(status).includes("private-target-password"));
-      const otherAccess = { ...writer, owner: bob.owner };
-      assert.equal(
-        (
-          await callCustomerTool(
-            "lux_get_projects_by_id",
-            { id: project.id },
-            otherAccess,
-          )
-        ).isError,
-        true,
-      );
-      const rawToken = await createToken(alice, {
-        name: "Manual",
-        scopes: ["read"],
-        expiresInDays: 1,
-      });
-      assert.equal(
-        (await authenticateCustomer(request(rawToken.token))).owner,
-        alice.owner,
-      );
-      // Agents list connections; disconnecting one needs the owner's approval.
-      const listed = await hostedAPI(
-        new Request("https://lux.example.test/api/v1/connections"),
-        alice.owner,
-        writer,
-      );
-      assert.equal(listed.status, 200);
-      const disconnect = await hostedAPI(
-        new Request(
-          `https://lux.example.test/api/v1/connections/${writer.id}`,
-          {
-            method: "DELETE",
-          },
-        ),
-        alice.owner,
-        writer,
-      );
-      assert.equal(disconnect.status, 403);
-      assert.match((await disconnect.json()).approval.url, /\/approve\//);
-      assert(await authenticateOAuth(request(fifth.access_token)));
-      await pool.query(
-        "UPDATE lux_agent_connections SET access_expires_at=now()-interval '1 second' WHERE id=$1",
-        [writer.id],
-      );
-      await assert.rejects(authenticateOAuth(request(fifth.access_token)));
-      const refreshed = await refresh(fifth.refresh_token);
-      assert.equal(
-        (await authenticateOAuth(request(refreshed.access_token))).owner,
-        alice.owner,
-      );
-      const lateConsent = consentTicket(
-        alice.owner,
-        authorizationRequest(parameters()),
-      );
-      await requestAccountDeletion(alice);
-      await assert.rejects(
-        approveConnection(alice, lateConsent),
-        /Account is deleted/,
-      );
-      await assert.rejects(authenticateOAuth(request(refreshed.access_token)));
-      await assert.rejects(refresh(refreshed.refresh_token));
-      await assert.rejects(authenticateCustomer(request(rawToken.token)));
-    } finally {
-      await pool.end();
-      await admin.query(`DROP SCHEMA ${schema} CASCADE`);
-      await admin.end();
-    }
+      },
+      writer,
+    );
+    assert(!login.isError, JSON.stringify(login));
+    assert(!JSON.stringify(login).includes("private-target-password"));
+    const status = await callCustomerTool(
+      "lux_get_projects_by_id_login_credentials",
+      { id: project.id },
+      writer,
+    );
+    assert(!status.isError, JSON.stringify(status));
+    assert(!JSON.stringify(status).includes("private-target-password"));
+    const otherAccess = { ...writer, owner: bob.owner };
+    assert.equal(
+      (
+        await callCustomerTool(
+          "lux_get_projects_by_id",
+          { id: project.id },
+          otherAccess,
+        )
+      ).isError,
+      true,
+    );
+    const rawToken = await createToken(alice, {
+      name: "Manual",
+      scopes: ["read"],
+      expiresInDays: 1,
+    });
+    assert.equal(
+      (await authenticateCustomer(request(rawToken.token))).owner,
+      alice.owner,
+    );
+    // Agents list connections; disconnecting one needs the owner's approval.
+    const listed = await hostedAPI(
+      new Request("https://lux.example.test/api/v1/connections"),
+      alice.owner,
+      writer,
+    );
+    assert.equal(listed.status, 200);
+    const disconnect = await hostedAPI(
+      new Request(`https://lux.example.test/api/v1/connections/${writer.id}`, {
+        method: "DELETE",
+      }),
+      alice.owner,
+      writer,
+    );
+    assert.equal(disconnect.status, 403);
+    assert.match((await disconnect.json()).approval.url, /\/approve\//);
+    assert(await authenticateOAuth(request(fifth.access_token)));
+    await pool.query(
+      "UPDATE lux_agent_connections SET access_expires_at=now()-interval '1 second' WHERE id=$1",
+      [writer.id],
+    );
+    await assert.rejects(authenticateOAuth(request(fifth.access_token)));
+    const refreshed = await refresh(fifth.refresh_token);
+    assert.equal(
+      (await authenticateOAuth(request(refreshed.access_token))).owner,
+      alice.owner,
+    );
+    const lateConsent = consentTicket(
+      alice.owner,
+      authorizationRequest(parameters()),
+    );
+    await requestAccountDeletion(alice);
+    await assert.rejects(
+      approveConnection(alice, lateConsent),
+      /Account is deleted/,
+    );
+    await assert.rejects(authenticateOAuth(request(refreshed.access_token)));
+    await assert.rejects(refresh(refreshed.refresh_token));
+    await assert.rejects(authenticateCustomer(request(rawToken.token)));
   },
 );

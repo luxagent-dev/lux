@@ -1,4 +1,5 @@
-import { isOperator } from "./account-allowances.ts";
+import { platformLimitUse, platformLimitWarnings } from "./operator-limits.ts";
+import { requireOperator } from "./operator-access.ts";
 import { ACTIVE, ensure, UserError } from "./domain.ts";
 import { operationalHealth } from "./operation-backlog.ts";
 import {
@@ -28,11 +29,14 @@ const RECENT_MS = 15 * 60000;
 type Section<T> = { data: T } | { error: string };
 interface Check {
   at: string;
+  // When it last checked anything. A waiting full result only repeats that.
+  checkedAt: string;
   tier: "quick" | "full";
   passed: boolean;
   failed: string[];
   reason?: string;
   durationMs?: number;
+  recovery?: "retry started" | "retry failed" | "retry succeeded";
 }
 
 const number = (value: unknown) =>
@@ -69,7 +73,8 @@ async function traffic(start: number, end: number, bucket: number, n: number) {
     | extend auto = ${AUTOMATED}
     | summarize people = countif(not(auto) and s < 400), automated = countif(auto and s < 500),
         clientErrors = countif(not(auto) and s >= 400 and s < 500), serverErrors = countif(s >= 500),
-        p50 = percentileif(['report.durationMs'], 50, not(auto)), p95 = percentileif(['report.durationMs'], 95, not(auto))
+        p50 = percentileif(['report.durationMs'], 50, not(auto)), automatedFailures = countif(auto and s >= 500), automatedClientErrors = countif(auto and s >= 400 and s < 500),
+        p99 = percentileif(['report.durationMs'], 99, not(auto)), p95 = percentileif(['report.durationMs'], 95, not(auto))
         by bin(_time, ${bucket}s)`;
   const { rows } = await queryAxiom(apl, start, end, n + 2);
   const buckets = Array.from({ length: n }, () => ({
@@ -78,6 +83,9 @@ async function traffic(start: number, end: number, bucket: number, n: number) {
     clientErrors: 0,
     serverErrors: 0,
     p50: null as number | null,
+    automatedFailures: 0,
+    automatedClientErrors: 0,
+    p99: null as number | null,
     p95: null as number | null,
   }));
   for (const row of rows) {
@@ -88,9 +96,44 @@ async function traffic(start: number, end: number, bucket: number, n: number) {
     target.clientErrors = number(row.clientErrors);
     target.serverErrors = number(row.serverErrors);
     target.p50 = optional(row.p50);
+    target.automatedFailures = number(row.automatedFailures);
+    target.automatedClientErrors = number(row.automatedClientErrors);
+    target.p99 = optional(row.p99);
     target.p95 = optional(row.p95);
   }
   return buckets;
+}
+
+// Keep query strings and dynamic request paths out of the overview.
+async function serverFailures(
+  start: number,
+  end: number,
+  bucket: number,
+  n: number,
+) {
+  const { dataset, projectId } = configuration();
+  const apl = `[${JSON.stringify(dataset)}]
+    | where coalesce(tostring(column_ifexists("vercel.projectId", "")), tostring(column_ifexists("projectId", ""))) == ${JSON.stringify(projectId)}
+    | where toint(['request.statusCode']) >= 500 and tostring(['vercel.source']) != "lambda-log"
+    | summarize occurrences=count() by status=toint(['request.statusCode']), route=tostring(column_ifexists("request.route", "")), bin(_time, ${bucket}s)
+    | order by occurrences desc | take 1000`;
+  const { rows } = await queryAxiom(apl, start, end, 1000);
+  const groups = Array.from(
+    { length: n },
+    (): { status: number; route: string; count: number }[] => [],
+  );
+  for (const row of rows) {
+    const list = groups[slot(row._time, start, bucket)];
+    if (list && list.length < 3 && number(row.status) >= 500)
+      list.push({
+        status: number(row.status),
+        route: String(row.route ?? "")
+          .split("?")[0]!
+          .slice(0, 120),
+        count: number(row.occurrences),
+      });
+  }
+  return groups;
 }
 
 async function problems(start: number, end: number, n: number) {
@@ -165,7 +208,7 @@ async function checks(start: number, end: number, bucket: number, n: number) {
     // rejects a where clause that ORs a _time comparison, so name it first.
     queryAxiom(
       `${dataset} | where tier in ("quick", "full") | extend recent = _time > ago(${Math.ceil(FULL_STALE_MS / 60000)}m) | where passed == false or recent
-        | project _time, tier, passed, failed, reason, durationMs | order by _time desc | take 80`,
+        | project _time, tier, passed, failed, reason, durationMs, recovery=column_ifexists("recovery","") | order by _time desc | take 80`,
       Math.min(start, end - FULL_STALE_MS),
       end,
       80,
@@ -184,8 +227,17 @@ async function checks(start: number, end: number, bucket: number, n: number) {
   }
   const results: Check[] = recent.rows.map((row) => ({
     at: String(row._time),
+    checkedAt:
+      /^Waiting: .*last full check at (\S+Z)\.$/.exec(
+        String(row.reason || ""),
+      )?.[1] ?? String(row._time),
     tier: row.tier === "full" ? "full" : "quick",
     passed: row.passed === true,
+    ...(row.recovery === "retry started" ||
+    row.recovery === "retry failed" ||
+    row.recovery === "retry succeeded"
+      ? { recovery: row.recovery }
+      : {}),
     failed: String(row.failed || "")
       .split(",")
       .map((step) => step.trim())
@@ -199,6 +251,8 @@ async function checks(start: number, end: number, bucket: number, n: number) {
   }));
   return {
     lanes,
+    recovery:
+      results.find((c) => c.recovery && Date.parse(c.at) >= start) ?? null,
     latest: {
       quick: results.find((item) => item.tier === "quick") || null,
       full: results.find((item) => item.tier === "full") || null,
@@ -232,6 +286,11 @@ async function databaseUsage(end: number) {
   return {
     checkedAt: String(row._time),
     passed: row.passed === true,
+    ...(row.recovery === "retry started" ||
+    row.recovery === "retry failed" ||
+    row.recovery === "retry succeeded"
+      ? { recovery: row.recovery }
+      : {}),
     reason: text("reason")?.slice(0, 2000) ?? null,
     hoursPerDay: hours("hoursPerDay"),
     budgetHoursPerDay: hours("budgetHoursPerDay"),
@@ -247,15 +306,18 @@ async function work(
   start: number,
   bucket: number,
   n: number,
+  now: number,
 ) {
-  const [health, runs, current, problems] = await Promise.all([
+  // Saved times are UTC text in one format, so they compare in time order.
+  const since = new Date(start).toISOString();
+  const [health, runs, current, problems, succeeded, jobs] = await Promise.all([
     operationalHealth(store),
     store.query(
       `SELECT floor((extract(epoch FROM (data->>'createdAt')::timestamptz)*1000-$2)/($1*1000))::int slot,
         count(*)::int started,count(*) FILTER(WHERE data->>'state'='failed' OR ${RUN_PROBLEM_SQL})::int failed
-      FROM lux_records WHERE kind='run' AND (data->>'createdAt')::timestamptz >= to_timestamp($2/1000.0)
+      FROM lux_records WHERE kind='run' AND data->>'createdAt'>=$3 AND data->>'createdAt'<$4
       GROUP BY 1`,
-      [bucket, start],
+      [bucket, start, since, new Date(now).toISOString()],
     ),
     // Paused runs and unfinished blocked runs do no work until someone
     // resumes or answers them. A blocked run with completedAt has ended.
@@ -269,10 +331,29 @@ async function work(
     store.query(
       `SELECT COALESCE(data->>'stopReason','The agent did not start') AS reason,
         count(*)::int AS runs,count(DISTINCT owner)::int AS accounts
-      FROM lux_records WHERE kind='run' AND (data->>'createdAt')::timestamptz >= to_timestamp($1/1000.0)
+      FROM lux_records WHERE kind='run' AND data->>'createdAt'>=$1
         AND ${RUN_PROBLEM_SQL}
       GROUP BY 1 ORDER BY runs DESC,reason`,
-      [start],
+      [since],
+    ),
+    // In any period: a quiet window says nothing about whether runs work.
+    store.query(
+      `SELECT max(data->>'completedAt') AS at
+      FROM lux_records WHERE kind='run' AND data->>'state'='completed'`,
+    ),
+    // Operator-visible identifiers only. Customer targets stay with the account.
+    store.query(
+      `WITH jobs AS (
+      SELECT id, data->>'agentId' AS agent, data->>'state' AS state,
+        CASE WHEN data->>'state'='queued' THEN COALESCE(data#>>'{continuation,createdAt}',data->>'createdAt') ELSE data->>'createdAt' END AS since,
+        COALESCE(data->>'source','unspecified') AS source
+      FROM lux_records WHERE kind='run' AND data->>'state'=ANY($1)
+        AND data->>'state' NOT IN ('paused','blocked')
+    ), ranked AS (
+      SELECT *,row_number() OVER (PARTITION BY state,source ORDER BY since,id) AS rank,
+        count(*) OVER (PARTITION BY state,source)::int AS amount FROM jobs
+    ) SELECT id,agent,state,since,source,amount FROM ranked WHERE rank<=10 ORDER BY since,id`,
+      [ACTIVE],
     ),
   ]);
   const started = Array.from({ length: n }, () => ({ started: 0, failed: 0 }));
@@ -295,8 +376,18 @@ async function work(
         oldestAgeSeconds,
       })),
     runs: {
+      jobs: jobs.rows as {
+        id: string;
+        agent: string | null;
+        state: string;
+        since: string;
+        source: string;
+        amount: number;
+        repository?: string;
+      }[],
       active: current.rows[0]?.active || 0,
       waiting: current.rows[0]?.waiting || 0,
+      lastSucceededAt: (succeeded.rows[0]?.at ?? null) as string | null,
       buckets: started,
       problems: problems.rows as {
         reason: string;
@@ -313,16 +404,29 @@ async function buildOverview(store: PostgresStore, window: OverviewWindow) {
   // Buckets end at the current bucket, so the newest one is still filling.
   const bucketMs = bucket * 1000;
   const n = Math.round((minutes * 60) / bucket);
-  const end = (Math.floor(Date.now() / bucketMs) + 1) * bucketMs;
-  const start = end - n * bucketMs;
   const now = Date.now();
+  const end = (Math.floor(now / bucketMs) + 1) * bucketMs;
+  const start = end - n * bucketMs;
   const axiom = !!process.env.AXIOM_QUERY_TOKEN;
   const unavailable = {
     error: "Set AXIOM_QUERY_TOKEN in the deployment to load this.",
   };
-  const [requests, issues, synthetic, usage, background] = await Promise.all([
+  // Compare the same elapsed portion of both aligned windows.
+  const previousStart = start - n * bucketMs;
+  const previousEnd = now - n * bucketMs;
+  const [
+    requests,
+    issues,
+    synthetic,
+    usage,
+    background,
+    limits,
+    failures,
+    previous,
+    previousRuns,
+  ] = await Promise.all([
     axiom
-      ? section(() => traffic(start, end, bucket, n))
+      ? section(() => traffic(start, now, bucket, n))
       : Promise.resolve(unavailable),
     axiom
       ? section(() => problems(start, end, 8))
@@ -331,7 +435,27 @@ async function buildOverview(store: PostgresStore, window: OverviewWindow) {
       ? section(() => checks(start, end, bucket, n))
       : Promise.resolve(unavailable),
     axiom ? section(() => databaseUsage(end)) : Promise.resolve(unavailable),
-    section(() => work(store, start, bucket, n)),
+    section(() => work(store, start, bucket, n, now)),
+    section(() => platformLimitUse(store)),
+    axiom
+      ? section(() => serverFailures(start, now, bucket, n))
+      : Promise.resolve(unavailable),
+    axiom
+      ? section(() => traffic(previousStart, previousEnd, bucket, n))
+      : Promise.resolve(unavailable),
+    section(async () =>
+      Number(
+        (
+          await store.query(
+            `SELECT count(*)::int AS total FROM lux_records WHERE kind='run' AND data->>'createdAt'>=$1 AND data->>'createdAt'<$2`,
+            [
+              new Date(previousStart).toISOString(),
+              new Date(previousEnd).toISOString(),
+            ],
+          )
+        ).rows[0]?.total,
+      ),
+    ),
   ]);
   return {
     window,
@@ -340,12 +464,29 @@ async function buildOverview(store: PostgresStore, window: OverviewWindow) {
     bucketSeconds: bucket,
     generatedAt: new Date(now).toISOString(),
     refreshSeconds: OVERVIEW_WINDOWS[window].ttl,
-    status: assess(now, start, bucket, requests, synthetic, usage, background),
+    status: assess(
+      now,
+      start,
+      bucket,
+      requests,
+      synthetic,
+      usage,
+      background,
+      limits,
+    ),
+    failures,
+    comparison: {
+      start: new Date(previousStart).toISOString(),
+      end: new Date(previousEnd).toISOString(),
+      traffic: previous,
+      runs: previousRuns,
+    },
     traffic: requests,
     problems: issues,
     synthetics: synthetic,
     databaseUsage: usage,
     work: background,
+    limits,
     consoleUrl: logConsoleUrl(),
   };
 }
@@ -359,9 +500,15 @@ function assess(
   synthetic: Section<Awaited<ReturnType<typeof checks>>>,
   usage: Section<Awaited<ReturnType<typeof databaseUsage>>>,
   background: Section<Awaited<ReturnType<typeof work>>>,
+  limits: Section<Awaited<ReturnType<typeof platformLimitUse>>>,
 ) {
   const problems: string[] = [];
   const warnings: string[] = [];
+  if ("data" in limits) {
+    const { reached, close } = platformLimitWarnings(limits.data);
+    problems.push(...reached);
+    warnings.push(...close);
+  }
   if ("data" in synthetic) {
     const { quick, full } = synthetic.data.latest;
     if (!quick || now - Date.parse(quick.at) > QUICK_STALE_MS)
@@ -371,8 +518,9 @@ function assess(
         problems.push(
           `Synthetic check failing: ${check.failed.join(", ") || "time limit"}.`,
         );
-    if (full && now - Date.parse(full.at) > FULL_STALE_MS)
-      warnings.push("The 30-minute check is late.");
+    // An old result that passed is not read, so none at all is also late.
+    if (!full || now - Date.parse(full.at) > FULL_STALE_MS)
+      warnings.push("The API, MCP and sign-in check stopped reporting.");
   }
   if ("data" in requests) {
     const recentFrom = Math.floor((now - RECENT_MS - start) / (bucket * 1000));
@@ -416,7 +564,7 @@ function assess(
         ? "Background work is behind."
         : "Background reconciliation has not finished recently.",
     );
-  const missing = [requests, synthetic, usage, background].some(
+  const missing = [requests, synthetic, usage, background, limits].some(
     (item) => "error" in item,
   );
   const level = problems.length
@@ -431,7 +579,10 @@ function assess(
     headline:
       problems[0] ||
       warnings[0] ||
-      (missing ? "Some data is unavailable." : "Everything is working."),
+      // Says only what is checked. No check starts a run.
+      (missing
+        ? "Some data is unavailable."
+        : "Site, API, MCP and sign-in checks pass."),
     details: [...problems, ...warnings].slice(1),
   } as const;
 }
@@ -446,7 +597,7 @@ export async function readOperatorOverview(
   raw: unknown,
   access?: { owner: string; scopes: string[] },
 ) {
-  ensure(isOperator(store.owner), "Operator access is required.", 403);
+  await requireOperator(store, "read");
   ensure(
     !access ||
       (access.owner === store.owner && access.scopes.includes("observe")),

@@ -3,6 +3,7 @@ import type { Run, Evidence, Resource, Finding } from "./domain.ts";
 import { runCost } from "./costs.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { terminalRun } from "./run-transitions.ts";
+import { evidenceExpired } from "./evidence-retention.ts";
 
 type Timestamp = string | Date | null;
 export interface DiagnosticWorker {
@@ -255,10 +256,40 @@ export function buildRunDiagnostics(input: Inputs) {
   };
 }
 export type RunDiagnostics = ReturnType<typeof buildRunDiagnostics>;
+// The evidence that buildRunDiagnostics can name: the first of each kind it
+// looks for, and every entry of a step that failed at some point, because the
+// step's last entry decides.
+async function reportedEvidence(
+  store: PostgresStore,
+  runId: string,
+): Promise<Evidence[]> {
+  const { rows } = await store.query(
+    `WITH saved AS MATERIALIZED (
+       SELECT id,sequence,data->>'kind' IS DISTINCT FROM 'trace' AS observed,
+         data->>'phase'='verify' AS verify,data->'trace'->>'type'='session' AS session,
+         data->'trace'->>'status'='failed' AS failed,data->'trace'->>'spanId' AS span
+       FROM lux_records WHERE owner=$1 AND kind='evidence' AND data->>'runId'=$2
+     )
+     SELECT data FROM lux_records WHERE owner=$1 AND kind='evidence'
+     AND id=ANY(ARRAY(SELECT id FROM saved
+       WHERE sequence=(SELECT min(sequence) FROM saved WHERE observed)
+         OR sequence=(SELECT min(sequence) FROM saved WHERE verify)
+         OR sequence=(SELECT min(sequence) FROM saved WHERE session)
+         OR span IN (SELECT span FROM saved WHERE failed)))
+     ORDER BY sequence`,
+    [store.owner, runId],
+  );
+  return rows.length && (await evidenceExpired(store, runId))
+    ? []
+    : rows.map((row) => row.data);
+}
 export async function readRunDiagnostics(
   store: PostgresStore,
   run: Run,
-  records?: Pick<Inputs, "evidence" | "resources" | "findings" | "cost">,
+  // A caller that also shows these passes its own read, so both share one.
+  records?: Promise<
+    Pick<Inputs, "evidence" | "resources" | "findings" | "cost">
+  >,
 ) {
   const [worker, sessions, saved] = await Promise.all([
     store.query(
@@ -269,19 +300,18 @@ export async function readRunDiagnostics(
       "SELECT session_id,closed,phase FROM lux_sessions WHERE owner=$1 AND run_id=$2 ORDER BY session_id",
       [store.owner, run.id],
     ),
-    records
-      ? Promise.resolve(records)
-      : Promise.all([
-          store.forRun("evidence", run.id, false),
-          store.forRun("resource", run.id),
-          store.forRun("finding", run.id),
-          runCost(store, run),
-        ]).then(([evidence, resources, findings, cost]) => ({
-          evidence,
-          resources,
-          findings,
-          cost,
-        })),
+    records ??
+      Promise.all([
+        reportedEvidence(store, run.id),
+        store.forRun("resource", run.id),
+        store.forRun("finding", run.id),
+        runCost(store, run),
+      ]).then(([evidence, resources, findings, cost]) => ({
+        evidence,
+        resources,
+        findings,
+        cost,
+      })),
   ]);
   return buildRunDiagnostics({
     run,

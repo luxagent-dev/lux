@@ -19,13 +19,15 @@ import type {
   ManagedTurn,
   ManagedUsage,
 } from "./managed-session.ts";
-import { ensure, UserError, redact } from "./domain.ts";
+import { ensure, PRIVATE_MODEL_MESSAGE, UserError, redact } from "./domain.ts";
 import { digest } from "./secrets.ts";
 import { providerFetch } from "./provider-request.ts";
 import { currentModel, modelPrice, type ModelId } from "./models.ts";
+import { UnsupportedExecutionPolicy } from "./native-execution.ts";
 import { managedSandbox } from "./managed-sandbox.ts";
 import type { GoogleJournal, GoogleRecord } from "./google-journal.ts";
 import { GOOGLE_RECORD_PREFIX } from "./google-journal.ts";
+import { allSettled, eachTogether } from "./settled.ts";
 export { memoryGoogleJournal } from "./google-journal.ts";
 
 const googleSessionId = (attempt: string) =>
@@ -68,7 +70,18 @@ const interactionSchema = z.looseObject({
 });
 type Interaction = z.infer<typeof interactionSchema>;
 const failureBody = z.object({
-  error: z.object({ status: z.string().regex(/^[A-Z_]{3,64}$/) }),
+  error: z.object({
+    status: z.string().regex(/^[A-Z_]{3,64}$/),
+    details: z
+      .array(
+        z.object({
+          "@type": z.string().optional(),
+          reason: z.string().optional(),
+          retryDelay: z.string().optional(),
+        }),
+      )
+      .optional(),
+  }),
 });
 const environmentSchema = z.object({ id: z.string() });
 const outputFilesSchema = z.object({
@@ -166,13 +179,35 @@ export class GoogleAgentsAPI extends AgentsAPI {
       const detail = failureBody.safeParse(
         await response.json().catch(() => undefined),
       );
+      const failure = detail.data?.error;
+      // Resource exhaustion can also mean a hard quota. Keep only the
+      // machine-readable retry signal, never the provider response text.
+      const details = failure?.details ?? [];
+      const limited =
+        response.status === 429 &&
+        failure?.status === "RESOURCE_EXHAUSTED" &&
+        !details.some((d) => d.reason && d.reason !== "RATE_LIMIT_EXCEEDED") &&
+        (details.some(
+          (d) =>
+            d.reason === "RATE_LIMIT_EXCEEDED" ||
+            (d["@type"] === "type.googleapis.com/google.rpc.RetryInfo" &&
+              /^\d+(?:\.\d+)?s$/.test(d.retryDelay ?? "")),
+        ) ||
+          // Request identifiers carry no quota or billing decision.
+          (/^\d+$/.test(response.headers.get("retry-after") ?? "") &&
+            details.every(
+              (d) =>
+                d["@type"] === "type.googleapis.com/google.rpc.RequestInfo" &&
+                d.reason === undefined &&
+                d.retryDelay === undefined,
+            )));
       throw APIError.generate(
         response.status,
         {
           error: {
             message: `Google request failed (${[response.status, detail.data?.error.status].filter(Boolean).join(", ")}).`,
             type: "provider_error",
-            code: "google_provider_error",
+            code: limited ? "google_rate_limited" : "google_provider_error",
           },
         },
         undefined,
@@ -737,6 +772,8 @@ export class GoogleAgentsAPI extends AgentsAPI {
     await this.journal.save(r);
     return { id, metadata: r.metadata };
   }
+  // All of a vault's tokens are in one record, which each save replaces.
+  override savesTokensTogether = false;
   override async vaultCredential(
     id: string,
     input: Parameters<AgentsAPI["vaultCredential"]>[1],
@@ -781,8 +818,9 @@ export class GoogleAgentsAPI extends AgentsAPI {
   }
   override async vaultDelete(id: string) {
     const r = await this.vault(id);
-    for (const c of r.credentials)
-      await this.remove("/credentials/" + encodeURIComponent(c.id));
+    await eachTogether(r.credentials, (c) =>
+      this.remove("/credentials/" + encodeURIComponent(c.id)),
+    );
     r.closed = true;
     await this.journal.save(r);
     return { deleted: true };
@@ -840,6 +878,8 @@ export class GoogleAgentsAPI extends AgentsAPI {
   override async createVanilla(
     ...args: Parameters<AgentsAPI["createVanilla"]>
   ) {
+    if (args[6]?.code)
+      throw new UnsupportedExecutionPolicy(PRIVATE_MODEL_MESSAGE);
     const request = this.vanillaRequest(...args),
       runtime = managedSandbox(request, true),
       env: Record<string, unknown> = {};
@@ -847,9 +887,10 @@ export class GoogleAgentsAPI extends AgentsAPI {
       for (const c of (await this.vault(id)).credentials)
         if (c.variable) env[c.variable] = { credential: c.id };
     }
-    const tools: unknown[] = [{ type: "code_execution" }];
-    for (const [i, tool] of request.agent.tools.entries())
-      if (tool.type === "mcp" && tool.transport?.type === "http") {
+    // The connections don't depend on each other. Keep their order.
+    const connections = await allSettled(
+      request.agent.tools.map(async (tool, i) => {
+        if (tool.type !== "mcp" || tool.transport?.type !== "http") return [];
         let credential: string | undefined;
         if (tool.transport.authorization) {
           credential = "lux-" + randomUUID();
@@ -860,14 +901,21 @@ export class GoogleAgentsAPI extends AgentsAPI {
             token: tool.transport.authorization.replace(/^Bearer /, ""),
           });
         }
-        tools.push({
-          type: "mcp_server",
-          name: "luxmcp" + i,
-          url: tool.transport.server_url,
-          allowed_tools: [{ mode: "auto", tools: tool.allowed_tools }],
-          ...(credential ? { credential } : {}),
-        });
-      }
+        return [
+          {
+            type: "mcp_server",
+            name: "luxmcp" + i,
+            url: tool.transport.server_url,
+            allowed_tools: [{ mode: "auto", tools: tool.allowed_tools }],
+            ...(credential ? { credential } : {}),
+          },
+        ];
+      }),
+    );
+    const tools: unknown[] = [
+      { type: "code_execution" },
+      ...connections.flat(),
+    ];
     const r = await this.prepare(
       runtime.instructions,
       tools,
@@ -900,14 +948,23 @@ export class GoogleAgentsAPI extends AgentsAPI {
       // The logical session exists before model work. Publish its identity so the
       // same run-bound browser authorization works during managed-agent setup.
       await this.sessionPrepared?.(this.normalize(r));
-      await activateManagedBrowser(r.browser, request.environment.env || {});
+      const browser = r.browser;
       const credential = "lux-" + randomUUID();
-      await this.resources?.remember("credential", credential);
-      await this.request("/credentials", "POST", {
-        id: credential,
-        type: "bearer_token",
-        token: r.browser.token,
-      });
+      const saveCredential = async () => {
+        await this.resources?.remember("credential", credential);
+        await this.request("/credentials", "POST", {
+          id: credential,
+          type: "bearer_token",
+          token: browser.token,
+        });
+      };
+      // The files and the credential don't need the browser to be ready.
+      await allSettled([
+        activateManagedBrowser(browser, request.environment.env || {}),
+        saveCredential(),
+        this.upload(r.environment!, "lux-config.json", runtime.config),
+        this.upload(r.environment!, "lux-bootstrap.cjs", runtime.bootstrap),
+      ]);
       r.tools.push({
         type: "mcp_server",
         name: "luxbrowser",
@@ -926,13 +983,6 @@ export class GoogleAgentsAPI extends AgentsAPI {
           },
         ],
       });
-      const config = JSON.parse(runtime.config);
-      await this.upload(
-        r.environment!,
-        "lux-config.json",
-        JSON.stringify(config),
-      );
-      await this.upload(r.environment!, "lux-bootstrap.cjs", runtime.bootstrap);
       const latest = await this.session(r.id);
       ensure(latest.phase === "preparing", "Google setup was cancelled.", 409);
       r.revision = latest.revision;
@@ -1079,10 +1129,10 @@ export class GoogleAgentsAPI extends AgentsAPI {
     r.phase = "closing";
     r.queued = [];
     await this.journal.save(r);
-    for (const t of r.turns) {
+    await eachTogether(r.turns, async (t) => {
       await this.remove("/interactions/" + encodeURIComponent(t.id));
       await this.resources?.closed(t.id);
-    }
+    });
     if (r.environment) {
       await this.remove("/environments/" + encodeURIComponent(r.environment));
       await this.resources?.closed(r.environment);
@@ -1095,32 +1145,33 @@ export class GoogleAgentsAPI extends AgentsAPI {
     await this.journal.save(r);
   }
   override async cleanupAttempt() {
-    for (const resource of (await this.resources?.pending()) || []) {
-      if (resource.kind === "interaction") {
-        try {
-          const current = this.valid(
-            await this.request(
-              "/interactions/" + encodeURIComponent(resource.id),
-            ),
-          );
-          if (this.active(current))
-            await this.request(
-              "/interactions/" + encodeURIComponent(resource.id) + "/cancel",
-              "POST",
-              {},
-            );
-        } catch (error) {
-          if (!(error instanceof APIError) || error.status !== 404) throw error;
-        }
-        await this.remove("/interactions/" + encodeURIComponent(resource.id));
-      } else if (resource.kind === "environment")
-        await this.remove("/environments/" + encodeURIComponent(resource.id));
-      else if (resource.kind === "browser")
-        await stopManagedBrowser(resource.id);
-      else if (resource.kind === "credential")
-        await this.remove("/credentials/" + encodeURIComponent(resource.id));
-      else throw new Error("Unknown Google resource kind.");
-      await this.resources?.closed(resource.id);
-    }
+    const pending = (await this.resources?.pending()) || [];
+    const isInteraction = (resource: { kind: string }) =>
+      resource.kind === "interaction";
+    // An interaction can still use its sandbox and credentials, so stop it first.
+    await eachTogether(pending.filter(isInteraction), async ({ id }) => {
+      const path = "/interactions/" + encodeURIComponent(id);
+      try {
+        const current = this.valid(await this.request(path));
+        if (this.active(current))
+          await this.request(path + "/cancel", "POST", {});
+      } catch (error) {
+        if (!(error instanceof APIError) || error.status !== 404) throw error;
+      }
+      await this.remove(path);
+      await this.resources?.closed(id);
+    });
+    await eachTogether(
+      pending.filter((resource) => !isInteraction(resource)),
+      async ({ kind, id }) => {
+        if (kind === "environment")
+          await this.remove("/environments/" + encodeURIComponent(id));
+        else if (kind === "browser") await stopManagedBrowser(id);
+        else if (kind === "credential")
+          await this.remove("/credentials/" + encodeURIComponent(id));
+        else throw new Error("Unknown Google resource kind.");
+        await this.resources?.closed(id);
+      },
+    );
   }
 }

@@ -35,6 +35,7 @@ export const runDataTables = [
     "lux_commands",
     "lux_provider_resources",
     "lux_evidence_sweeps",
+    "lux_private_code",
     "lux_preview_checks",
     "lux_support_access",
     "lux_support_reads",

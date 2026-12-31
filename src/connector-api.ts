@@ -3,11 +3,13 @@ import * as z from "zod";
 import { database, PostgresStore } from "./postgres.ts";
 import { jsonBody } from "./request-body.ts";
 import { ensure } from "./domain.ts";
+import type { Run } from "./domain.ts";
 import { digest, unseal } from "./secrets.ts";
 import { connectorInput, connectorHeartbeatInput } from "./connector-inputs.ts";
 import {
   connectorHealthy,
   connectorTargetOrigins,
+  connectorTokenCreators,
   listConnectors,
   requireAgentExecution,
 } from "./connectors.ts";
@@ -24,13 +26,21 @@ export async function workspaceConnectorAPI(
   path: string,
 ) {
   if (!path.startsWith("/api/workspace/connectors")) return;
-  ensure(
-    currentWorkspaceRequest()?.company,
-    "Select a company workspace.",
-    409,
-  );
-  if (request.method === "GET" && path === "/api/workspace/connectors")
-    return send(await listConnectors(store));
+  const context = currentWorkspaceRequest();
+  ensure(context?.company, "Select a company workspace.", 409);
+  if (request.method === "GET" && path === "/api/workspace/connectors") {
+    if (context.role !== "admin") return send(await listConnectors(store));
+    const [connectors, creators] = await Promise.all([
+      listConnectors(store),
+      connectorTokenCreators(store),
+    ]);
+    return send(
+      connectors.map((connector) => ({
+        ...connector,
+        tokenCreatedBy: creators.get(connector.id) ?? null,
+      })),
+    );
+  }
   return store.transaction(async () => {
     if (path === "/api/workspace/connectors" && request.method === "POST") {
       const input = connectorInput.parse(await jsonBody(request));
@@ -275,8 +285,19 @@ export async function connectorAPI(request: Request) {
       }
     }
     const assignments = [];
+    const runs = new Map(
+      active.length
+        ? (
+            await store.query(
+              "SELECT id::text AS id,data FROM lux_records WHERE owner=$1 AND kind='run' AND id=ANY($2::uuid[])",
+              [row.owner, active.map((job) => job.run_id)],
+            )
+          ).rows.map(({ id, data }) => [id as string, data as Run])
+        : [],
+    );
     for (const job of active) {
-      const run = await store.get("run", job.run_id);
+      const run = runs.get(job.run_id);
+      ensure(run, "run not found.", 404);
       const remove =
         !!connector.revoked_at ||
         job.connector_remove ||

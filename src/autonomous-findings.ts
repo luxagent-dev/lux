@@ -4,12 +4,13 @@ import { codeReader, quotedCodeSchema } from "./code-evidence.ts";
 import { codeUrl } from "./repository-address.ts";
 import { findingResolutions } from "./fix-check.ts";
 import { softwareSurfaces } from "./software-plan.ts";
+import { eachTogether } from "./settled.ts";
 import * as z from "zod";
 import { ensure, fingerprint, inScope, UserError } from "./domain.ts";
-import type { Evidence, Run, Finding } from "./domain.ts";
+import type { CodeExcerpt, Evidence, Run, Finding } from "./domain.ts";
 import type { BugSuggestion } from "./bug-suggestions.ts";
 export type { BugSuggestion } from "./bug-suggestions.ts";
-import type { Storage } from "./storage.ts";
+import type { StagedEvidence, Storage } from "./storage.ts";
 
 const text = z.string().trim().min(1).max(4000);
 export const autonomousReportSchema = z
@@ -75,10 +76,17 @@ export const huntReportSchema = knownBugsReportSchema.extend({
       "True only if the blockers kept you from testing most of the task, such as a failed sign-in. False if you tested most of it, or there are no blockers.",
     ),
 });
-// Sessions that started before the question was added do not answer it.
-const receivedHuntReportSchema = huntReportSchema.partial({
-  blockersStoppedTesting: true,
-});
+// Sessions that started before the question was added do not answer it. Agents
+// leave out duplicateOf when a bug is new, which must not lose the report.
+const receivedHuntReportSchema = huntReportSchema
+  .partial({ blockersStoppedTesting: true })
+  .extend({
+    findings: z
+      .array(
+        huntReportSchema.shape.findings.element.partial({ duplicateOf: true }),
+      )
+      .max(50),
+  });
 
 // A repository run has no running app to observe. Its findings quote the code,
 // and Lux reads the quoted lines itself before it saves them.
@@ -91,6 +99,16 @@ export const investigationReportSchema = huntReportSchema.extend({
           rootCause: text,
           code: z.array(quotedCodeSchema).min(1).max(4),
         }),
+    )
+    .max(50),
+});
+
+const receivedInvestigationReportSchema = investigationReportSchema.extend({
+  findings: z
+    .array(
+      investigationReportSchema.shape.findings.element.partial({
+        duplicateOf: true,
+      }),
     )
     .max(50),
 });
@@ -129,7 +147,7 @@ type Report =
   | z.infer<typeof evidenceReportSchema>
   | z.infer<typeof knownBugsReportSchema>
   | z.infer<typeof receivedHuntReportSchema>
-  | z.infer<typeof investigationReportSchema>;
+  | z.infer<typeof receivedInvestigationReportSchema>;
 type ReportFinding = Report["findings"][number];
 function worthwhileAssessment(
   finding: ReportFinding,
@@ -171,7 +189,7 @@ export function parseAutonomousReport(
   const json: unknown = JSON.parse(agentReportJSON(answer));
   if (source === "preview") return parseShortened(previewReportSchema, json);
   if (source === "repository")
-    return parseShortened(investigationReportSchema, json);
+    return parseShortened(receivedInvestigationReportSchema, json);
   // Only a hunt has coverage. Checking its own contract names the wrong field.
   if (typeof json === "object" && json && "coverage" in json)
     return parseShortened(receivedHuntReportSchema, json);
@@ -229,13 +247,20 @@ export async function saveAutonomousFindings(
   run: Run,
   answer: string,
   secrets: string[],
+  // For a private repository: how to read its files, and where its quoted lines
+  // go instead of into the finding.
+  privateCode?: {
+    read: (path: string) => string | undefined;
+    save: (finding: BugSuggestion, excerpts: CodeExcerpt[]) => Promise<void>;
+  },
 ): Promise<BugSuggestion[]> {
   ensure(
     answer.length <= 100000,
     "The agent report exceeds the storage limit.",
   );
   const report = parseRunReport(run, redactReport(answer, secrets));
-  const readCode = run.investigation && codeReader(run.investigation);
+  const readCode =
+    run.investigation && codeReader(run.investigation, privateCode?.read);
   const origins = new Set([
     run.snapshot.project.origin,
     ...(run.snapshot.agent.additionalOrigins ?? []),
@@ -248,7 +273,9 @@ export async function saveAutonomousFindings(
   // identities its evidence came from, even when the agent didn't cite them.
   let runEvidence: Evidence[] | undefined;
   const withReproductionMedia = async (ids: string[], sources = ids) => {
-    runEvidence ??= await store.forRun("evidence", run.id, false);
+    runEvidence ??= await store.forRun("evidence", run.id, false, {
+      trace: false,
+    });
     const contexts = new Set(
       runEvidence
         .filter((e) => sources.includes(e.id) && e.kind === "browser")
@@ -298,7 +325,9 @@ export async function saveAutonomousFindings(
   // Pictures explain a bug; the cited evidence proves it. A wrong picture ID is
   // left out instead of losing the report.
   const stepPictures = async (ids: string[]) => {
-    runEvidence ??= await store.forRun("evidence", run.id, false);
+    runEvidence ??= await store.forRun("evidence", run.id, false, {
+      trace: false,
+    });
     const pictures = new Set(
       runEvidence
         .filter((e) => e.observation.hasScreenshot || e.observation.screenshot)
@@ -310,13 +339,31 @@ export async function saveAutonomousFindings(
   // Wrong evidence must not cost the other findings, so that finding is left
   // out with a reason. An agent that names an unrelated target is still refused.
   const refused: { index: number; error: UserError }[] = [];
+  // Checking a quote downloads its file, so the findings' files download
+  // together. The findings are still judged one by one, in order.
+  const reported: (typeof report.findings)[number][] = report.findings;
+  const quotedCode = new Map<
+    (typeof reported)[number],
+    CodeExcerpt[] | UserError
+  >();
+  if (readCode)
+    await eachTogether(reported, async (input) => {
+      if (!("code" in input) || !worthwhileAssessment(input)) return;
+      try {
+        quotedCode.set(input, await readCode(input.code));
+      } catch (error) {
+        if (!(error instanceof UserError)) throw error;
+        quotedCode.set(input, error);
+      }
+    });
   for (const [index, input] of report.findings.entries()) {
     if (!worthwhileAssessment(input)) continue;
     if ("code" in input) {
       try {
         ensure(readCode, "This run has no repository to check the code in.");
-        const { code, ...fields } = input;
-        const sourceCode = await readCode(code);
+        const { code: _code, ...fields } = input;
+        const sourceCode = quotedCode.get(input)!;
+        if (sourceCode instanceof UserError) throw sourceCode;
         findings.push({
           ...fields,
           sourceCode,
@@ -445,7 +492,31 @@ export async function saveAutonomousFindings(
   }
   if (refused[0] && !findings.length)
     throw refusedFinding(refused[0].index, refused[0].error);
-  return store.transaction(async () => {
+  const fingerprintOf = (finding: (typeof findings)[number]) =>
+    fingerprint(finding, run.snapshot.project.id, run.snapshot.agent.role);
+  const matches =
+    (input: (typeof findings)[number], value = fingerprintOf(input)) =>
+    (finding: import("./domain.ts").Finding) =>
+      finding.fingerprint === value &&
+      finding.title === input.title &&
+      finding.actual === input.actual &&
+      finding.steps === input.steps;
+  const reportEvidence = (
+    finding: (typeof findings)[number],
+  ): Omit<Evidence, "id" | "createdAt" | "updatedAt"> => ({
+    runId: run.id,
+    phase: "explore",
+    kind: "agent_report",
+    contextId: run.sessionId || run.id,
+    action: {
+      action: run.investigation ? "Agent report" : "Agent reproduction",
+      steps: finding.steps,
+    },
+    observation: { url: finding.surface, body: finding.evidence },
+  });
+  const save = async (
+    uploads = new Map<object, StagedEvidence | undefined>(),
+  ) => {
     const saved: BugSuggestion[] = [];
     const occurrences = await store.forRun("finding", run.id);
     for (const item of refused)
@@ -454,22 +525,15 @@ export async function saveAutonomousFindings(
         `Finding ${item.index + 1} was not saved: ${item.error.message} Its text is in the run result.`,
       );
     let remaining = run.snapshot.agent.maxFindings;
-    for (const { duplicateOf, ...input } of findings) {
+    for (const reported of findings) {
+      const { duplicateOf, ...input } = reported;
       const repeated = await repeatedBug(store, run, duplicateOf);
       if (repeated?.notABugReason) continue;
       // The limit counts new bugs, so a known one cannot push them out.
       if (!repeated && remaining-- <= 0) continue;
-      const fingerprintValue = fingerprint(
-        input,
-        run.snapshot.project.id,
-        run.snapshot.agent.role,
-      );
-      const matches = (finding: import("./domain.ts").Finding) =>
-        finding.fingerprint === fingerprintValue &&
-        finding.title === input.title &&
-        finding.actual === input.actual &&
-        finding.steps === input.steps;
-      if (occurrences.some(matches)) continue;
+      const fingerprintValue = fingerprintOf(reported);
+      const same = matches(reported, fingerprintValue);
+      if (occurrences.some(same)) continue;
       const prior =
         repeated ||
         (
@@ -478,7 +542,7 @@ export async function saveAutonomousFindings(
             query: input.title,
             fingerprint: fingerprintValue,
           })
-        ).find(matches);
+        ).find(same);
       const observedAt = new Date().toISOString();
       const history = prior
         ? await store.findingHistory(run.snapshot.project.id, [prior.id])
@@ -498,18 +562,12 @@ export async function saveAutonomousFindings(
         await store.update("finding", regressionOf, {
           resolution: "still_failing",
         });
-      const { evidence: body, ...finding } = input;
-      const evidence = await store.insert("evidence", {
-        runId: run.id,
-        phase: "explore",
-        kind: "agent_report",
-        contextId: run.sessionId || run.id,
-        action: {
-          action: run.investigation ? "Agent report" : "Agent reproduction",
-          steps: finding.steps,
-        },
-        observation: { url: finding.surface, body },
-      });
+      const { evidence: _evidence, ...finding } = input;
+      const evidence = await store.insert(
+        "evidence",
+        reportEvidence(reported),
+        uploads.get(reported),
+      );
       const suggestion: Omit<BugSuggestion, "id" | "createdAt" | "updatedAt"> =
         {
           ...finding,
@@ -540,6 +598,13 @@ export async function saveAutonomousFindings(
             ? `Found by reading the code at commit ${run.investigation.commit.slice(0, 7)}. Lux did not run it.`
             : "Reproduced by the testing agent.",
           observedAt,
+          ...(privateCode && finding.sourceCode
+            ? {
+                sourceCode: finding.sourceCode.map(
+                  ({ text: _text, ...place }) => place,
+                ),
+              }
+            : {}),
           evidenceIds: [
             ...(await withReproductionMedia(
               input.evidenceIds || [],
@@ -553,9 +618,23 @@ export async function saveAutonomousFindings(
         "finding",
         suggestion,
       )) as BugSuggestion;
+      if (privateCode && finding.sourceCode)
+        await privateCode.save(occurrence, finding.sourceCode);
       occurrences.push(occurrence);
       saved.push(occurrence);
     }
     return saved;
-  });
+  };
+  if (!store.withUploads || !findings.length)
+    return store.transaction(() => save());
+  // A repeated report has nothing to upload.
+  const occurrences = await store.forRun("finding", run.id);
+  const unsaved = findings.filter(
+    (finding) => !occurrences.some(matches(finding)),
+  );
+  return store.withUploads(unsaved.map(reportEvidence), (uploads) =>
+    store.transaction(() =>
+      save(new Map(unsaved.map((finding, index) => [finding, uploads[index]]))),
+    ),
+  );
 }
