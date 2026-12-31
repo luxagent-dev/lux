@@ -1,3 +1,4 @@
+import { Readout } from "./uiarc/animated-counter/animated-counter";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { sharedLogPath } from "../src/page-address.ts";
 import { onPageReturn } from "./attention.ts";
@@ -292,9 +293,12 @@ export function RunLogs({
   const summary = data ? (
     <span className="run-logs-count" role="status">
       {/* Read from the loaded answer, so the count always matches the list. */}
-      {data.matched === data.total
-        ? records(data.total)
-        : `${count(data.matched)} of ${records(data.total)}`}
+      {data.matched !== data.total && (
+        <>
+          <Readout value={data.matched} text={count(data.matched)} /> of{" "}
+        </>
+      )}
+      <Readout value={data.total} text={records(data.total)} />
     </span>
   ) : null;
 
@@ -398,9 +402,18 @@ export function RunLogs({
               Show more
             </Button>
             <span className="sub" role="status">
-              {more === "failed"
-                ? "Could not load more. Try again."
-                : `Showing ${count(data.logs.length)} of ${count(data.matched)}`}
+              {more === "failed" ? (
+                "Could not load more. Try again."
+              ) : (
+                <>
+                  Showing{" "}
+                  <Readout
+                    value={data.logs.length}
+                    text={count(data.logs.length)}
+                  />{" "}
+                  of <Readout value={data.matched} text={count(data.matched)} />
+                </>
+              )}
             </span>
           </div>
         ) : null}

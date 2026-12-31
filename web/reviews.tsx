@@ -2,6 +2,7 @@ import { FixReview } from "./fix-review.tsx";
 import { allFixes, FixQueue, FixToolbar, matchesFix } from "./fix-queue.tsx";
 import { LinkButton as ExternalLink } from "./arc/button.tsx";
 import { SeverityMark } from "./severity-mark.tsx";
+import { Readout } from "./uiarc/animated-counter/animated-counter";
 import { PullReference } from "./pull-reference.tsx";
 import { Avatar } from "./personal-menu.tsx";
 import { Progress } from "./uiarc/progress/progress";
@@ -1422,7 +1423,8 @@ function ReviewSession({
               <div>
                 <h3>Review queue</h3>
                 <p>
-                  {Math.max(0, index + 1)} of {bugs.length}
+                  <Readout value={Math.max(0, index + 1)} /> of{" "}
+                  <Readout value={bugs.length} />
                 </p>
               </div>
               <ControlTooltip label="Close queue" portal>

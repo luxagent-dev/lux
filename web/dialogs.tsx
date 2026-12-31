@@ -7,7 +7,7 @@ import { ModelPicker } from "./model-picker";
 import ArcButton from "./uiarc/button/button";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { motionTokensV2 } from "./uiarc/lib/motion-tokens";
-import { RollingTextDigits } from "./uiarc/animated-counter/animated-counter";
+import { Readout } from "./uiarc/animated-counter/animated-counter";
 import { CheckIcon as DoneMark } from "./icons";
 import { SettingRoot } from "./ui";
 import { ReadError, useRead } from "./read-error.tsx";
@@ -989,8 +989,16 @@ export function WorkspaceDialog({
             <div>
               <strong>Monthly usage</strong>
               <p>
-                {centsText(account.usedCents)} spent ·{" "}
-                {centsText(account.reservedCents)} held for active runs
+                <Readout
+                  value={account.usedCents}
+                  text={centsText(account.usedCents)}
+                />{" "}
+                spent ·{" "}
+                <Readout
+                  value={account.reservedCents}
+                  text={centsText(account.reservedCents)}
+                />{" "}
+                held for active runs
               </p>
             </div>
             <a href="#workspace/usage">View usage</a>
@@ -1205,11 +1213,7 @@ export function WorkspaceDialog({
               ) : (
                 <>
                   <span role="status">
-                    <RollingTextDigits
-                      text={String(count)}
-                      direction={1}
-                      reduced={!!reduced}
-                    />{" "}
+                    <Readout value={count} />{" "}
                     <span className="wide-unsaved">unsaved </span>
                     {count === 1 ? "change" : "changes"}
                   </span>
@@ -1474,7 +1478,11 @@ export function BillingDialog({
         {status ? (
           <>
             <p id="credit-balance">
-              Balance: ${(status.availableUsdMicros / 1000000).toFixed(2)}
+              Balance: $
+              <Readout
+                value={status.availableUsdMicros}
+                text={(status.availableUsdMicros / 1000000).toFixed(2)}
+              />
             </p>
             {status.enabled ? (
               <Input

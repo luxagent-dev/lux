@@ -1,3 +1,4 @@
+import { Readout } from "./uiarc/animated-counter/animated-counter";
 import Switch from "./uiarc/switch/switch";
 import Tooltip from "./uiarc/tooltip/tooltip";
 import {
@@ -1077,6 +1078,7 @@ export function SpendMeter({
 }) {
   const id = useId();
   const { percent, level } = spendMeterFill(spent, limit);
+  const [amount, separator, maximum] = value.split(/ (of|\/) /);
   return (
     <div
       className={className ? `spend-meter ${className}` : "spend-meter"}
@@ -1090,7 +1092,16 @@ export function SpendMeter({
     >
       <div className="spend-meter-text">
         <span id={id}>{label}</span>
-        <span>{value}</span>
+        <span>
+          {amount && maximum ? (
+            <>
+              <Readout value={spent} text={amount} /> {separator}{" "}
+              <Readout value={limit} text={maximum} />
+            </>
+          ) : (
+            value
+          )}
+        </span>
       </div>
       <div className="spend-meter-track">
         <div

@@ -1,3 +1,4 @@
+import { Readout } from "./uiarc/animated-counter/animated-counter";
 import * as React from "react";
 import { ReviewMarkdown } from "./review-markdown.tsx";
 import { createPortal } from "react-dom";
@@ -937,7 +938,8 @@ export function ComparisonViewer({
               </Button>
             </ControlTooltip>
             <span className="playback-time">
-              {`${timeLabel(time)} / ${timeLabel(duration)}`}
+              <Readout value={Math.floor(time)} text={timeLabel(time)} /> /{" "}
+              {timeLabel(duration)}
             </span>
             {/* design-system: native input: Kumo has no range slider. */}
             <input

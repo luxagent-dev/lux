@@ -1,4 +1,5 @@
 "use client";
+import { Readout } from "./uiarc/animated-counter/animated-counter";
 import { FindingActivity } from "./finding-activity";
 import { createPortal } from "react-dom";
 import { Popover } from "./arc/popover.tsx";
@@ -3833,7 +3834,7 @@ function WorkspaceSidebar({
                       aria-hidden="true"
                       title={`${count} ${noun}`}
                     >
-                      {count}
+                      <Readout value={count} />
                     </span>
                   ) : null}
                 </Sidebar.MenuButton>
@@ -4563,7 +4564,9 @@ function AgentGroupHeader({
         >
           {collapsed ? <NextIcon /> : <DownIcon />}
           <span>{agentGroupTitles[group]}</span>
-          <span className="agent-group-count">{count}</span>
+          <span className="agent-group-count">
+            <Readout value={count} />
+          </span>
         </Button>
       </h3>
     </div>
@@ -6324,7 +6327,13 @@ function RunList({
                         "—"
                       )}
                     </span>
-                    <span className="run-duration">{elapsedRun(run, now)}</span>
+                    <span className="run-duration">
+                      {run.completedAt ? (
+                        elapsedRun(run, now)
+                      ) : (
+                        <Readout value={now} text={elapsedRun(run, now)} />
+                      )}
+                    </span>
                     <time dateTime={run.createdAt}>
                       {timeOfDay(run.createdAt)}
                     </time>
@@ -8242,7 +8251,7 @@ function RunView(
                   <>
                     Findings{" "}
                     <span aria-hidden="true" className="run-count">
-                      {foundCount + uncheckedCount}
+                      <Readout value={foundCount + uncheckedCount} />
                     </span>
                   </>
                 ),
@@ -8405,7 +8414,11 @@ function RunCostCard({ cost }: { cost: CostReport }) {
             : cost.markupPercent
               ? `Model use, including ${cost.markupPercent}% markup`
               : "OpenAI, paid by you"}
-          : {exactDollars(cost.model.estimatedMicros)}
+          :{" "}
+          <Readout
+            value={cost.model.estimatedMicros}
+            text={exactDollars(cost.model.estimatedMicros)}
+          />
         </p>
         <p>
           {cost.externalWorker ? (
@@ -8413,7 +8426,11 @@ function RunCostCard({ cost }: { cost: CostReport }) {
           ) : (
             <>
               Worker, paid by {cost.worker.payer === "customer" ? "you" : "Lux"}
-              : {exactDollars(cost.worker.estimatedMicros)}
+              :{" "}
+              <Readout
+                value={cost.worker.estimatedMicros}
+                text={exactDollars(cost.worker.estimatedMicros)}
+              />
             </>
           )}
         </p>
@@ -8421,13 +8438,28 @@ function RunCostCard({ cost }: { cost: CostReport }) {
           <p>
             Hosted sandbox, paid by{" "}
             {cost.sandbox.payer === "lux" ? "Lux" : "you"}:{" "}
-            {exactDollars(cost.sandbox.estimatedMicros)}
+            <Readout
+              value={cost.sandbox.estimatedMicros}
+              text={exactDollars(cost.sandbox.estimatedMicros)}
+            />
           </p>
         ) : null}
         <p>
-          {cost.tokens.input.toLocaleString()} input tokens,{" "}
-          {cost.tokens.cachedInput.toLocaleString()} cached input tokens,{" "}
-          {cost.tokens.output.toLocaleString()} output tokens
+          <Readout
+            value={cost.tokens.input}
+            text={cost.tokens.input.toLocaleString()}
+          />{" "}
+          input tokens,{" "}
+          <Readout
+            value={cost.tokens.cachedInput}
+            text={cost.tokens.cachedInput.toLocaleString()}
+          />{" "}
+          cached input tokens,{" "}
+          <Readout
+            value={cost.tokens.output}
+            text={cost.tokens.output.toLocaleString()}
+          />{" "}
+          output tokens
         </p>
         {cost.budgetMicros !== null ? (
           <p>Projected cost limit: {dollars(cost.budgetMicros)}</p>
@@ -8686,8 +8718,8 @@ function RunOverview({
         </p>
         <p>Replays the saved test without model calls.</p>
         <p>
-          {run.fixIndex || 0} / {run.fixCheck.steps.length} saved actions
-          completed.
+          <Readout value={run.fixIndex || 0} /> /{" "}
+          <Readout value={run.fixCheck.steps.length} /> saved actions completed.
         </p>
         <h3>Assertion result</h3>
         <Facts
@@ -9534,7 +9566,8 @@ function RunEvidenceView({
         />
       </div>
       <p className="evidence-count">
-        {records.length} {records.length === 1 ? "record" : "records"}
+        <Readout value={records.length} />{" "}
+        {records.length === 1 ? "record" : "records"}
       </p>
       {records.length ? (
         <div className="evidence-table">
