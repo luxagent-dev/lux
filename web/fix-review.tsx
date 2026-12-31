@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Counts, DiffLine } from "../app/homepage/diff-line.tsx";
+import { Counts, DiffLine } from "./diff-line.tsx";
 import type { ReviewChanges } from "../src/review-changes.ts";
 import { reviewPatch } from "../src/review-patch.ts";
 import type { Review, ReviewFeed } from "../src/reviews.ts";

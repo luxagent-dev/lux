@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { identityKind } from "../../src/identity.ts";
 import { adminOwner } from "./access.ts";
-import { typefaces } from "../homepage/typefaces.ts";
+import { typefaces } from "../homepage/fonts/typefaces.ts";
 import AdminNav from "../../web/admin-nav.tsx";
 import "@cloudflare/kumo/styles/standalone";
 import "../../web/workspace.css";

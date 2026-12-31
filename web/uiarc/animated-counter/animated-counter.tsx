@@ -13,7 +13,7 @@ import {
   type Transition,
   type Variants,
 } from "motion/react";
-import { useReducedMotion as useMotionPreference } from "../../../app/homepage/motion";
+import { useReducedMotion as useMotionPreference } from "../../motion";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./animated-counter.module.css";
 

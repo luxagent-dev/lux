@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { diffs } from "./content/fixes.ts";
 import type { Fixed } from "./content/types.ts";
-import { Counts, DiffLine, type Row } from "./diff-line.tsx";
+import { Counts, DIFF_LOOK, DiffLine, type Row } from "./diff-line.tsx";
 import { Icon } from "./icons.tsx";
 
 /* The diffs of the draft fixes. They are heavy, so they arrive after the rest of the console. */
@@ -53,7 +53,12 @@ export function DiffLines({
   return (
     <pre className={`font-mono leading-[1.6] ${className}`}>
       {numbered(lines).map((r, i) => (
-        <DiffLine key={i} row={r} line={line} plain={plain} />
+        <DiffLine
+          key={i}
+          row={r}
+          line={`${line} ${DIFF_LOOK[r.sign]}`}
+          plain={plain}
+        />
       ))}
     </pre>
   );

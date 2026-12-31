@@ -1,5 +1,5 @@
 import { useRef, type ReactNode } from "react";
-import { useGlide } from "../app/homepage/motion.tsx";
+import { useGlide } from "./motion.ts";
 import { Readout } from "./uiarc/animated-counter/animated-counter";
 import { Button } from "./arc/button.tsx";
 
