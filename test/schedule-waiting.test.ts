@@ -138,11 +138,9 @@ test(
       await store.update("agent", pending.id, { cronExpression: undefined });
 
       // Two daily agents share a time and the workspace has one slot.
-      // The dispatcher changes who goes first each minute.
-      let first = await create("first", daily);
-      let second = await create("second", daily);
+      const first = await create("first", daily);
+      const second = await create("second", daily);
       await dispatch();
-      if ((await runs(second)).length) [first, second] = [second, first];
       assert.equal((await runs(first)).length, 1);
       assert.equal((await runs(second)).length, 0);
       let waiting = await reload(second);

@@ -34,7 +34,7 @@ const policy = connectorTargetPolicy(
   process.env.LUX_CONNECTOR_TARGET_ORIGINS,
   () =>
     log.warn(
-      "The connector host did not send its approved targets. This run is held to the targets it started with. Update the luxagent package on the connector host.",
+      "The connector host did not send its approved targets. This run is held to the targets it started with. Update the Lux repository on the connector host.",
     ),
 );
 const checkRun = (run: Run) => policy.checkRun(run);

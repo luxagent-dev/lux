@@ -200,13 +200,13 @@ export const customerGuide = {
       "POST",
       "/workspace/connectors",
       "admin",
-      "Create a workspace connector with name, origins (exact HTTP/HTTPS origins), immutable Podman image sha256 ID, and capacity 1–5. Save the returned token once. On the customer host, install the luxagent npm package and run lux connector --help. Pull the worker image (ghcr.io/luxagent-dev/lux-worker) with Podman first; lux connector init accepts its name or ID and installs the Chromium security profile. The connector uses outbound HTTPS and existing run-scoped worker RPC; it never receives model billing keys or database access.",
+      "On a machine in your private network, clone https://github.com/luxagent-dev/lux and follow DEPLOYMENT.md#private-connectors to build the worker with Podman. Create the connector with a name, exact HTTP or HTTPS origins, the full sha256 image ID and a capacity of 1–5 workers. Save the token now. Set LUX_CONNECTOR_TOKEN on the host and use bun run lux connector --help for setup and rotation. The connector uses outbound HTTPS and run-scoped RPC. It never receives model billing keys or database access.",
     ],
     [
       "PUT",
       "/workspace/connectors/{id}",
       "admin",
-      "Update approved origins, pinned worker image, name, or capacity after all worker cleanup finishes. Pull and inspect the image on the customer host before updating its configuration. Image mismatch prevents new starts.",
+      "Update approved origins, pinned worker image, name, or capacity after all worker cleanup finishes. Build or pull the image on the connector host and inspect its ID before updating the configuration. Image mismatch prevents new starts.",
     ],
     [
       "POST",
@@ -218,7 +218,7 @@ export const customerGuide = {
       "DELETE",
       "/workspace/connectors/{id}",
       "admin",
-      "Revoke new starts and worker RPC immediately, request worker removal, and retain incomplete cleanup for review. Keep the connector online to confirm removal. Target resources may need manual cleanup after revocation. After a lost first claim, stop the other connector process and run lux connector recover --config <original private config> --run-id <UUID> --attempt-id <UUID> on the original host. Recovery inspects/removes that attempt and confirms absence without claiming new work.",
+      "Revoke new starts and worker RPC immediately, request worker removal, and retain incomplete cleanup for review. Keep the connector online to confirm removal. Target resources may need manual cleanup after revocation. After a lost first claim, stop the other connector process and use bun run lux connector recover --config <original private config> --run-id <UUID> --attempt-id <UUID> on the original host. Recovery inspects/removes that attempt and confirms absence without claiming new work.",
     ],
     [
       "GET",

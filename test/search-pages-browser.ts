@@ -34,6 +34,7 @@ import {
   textPages,
   walk,
 } from "./site-pages.ts";
+import { checkPhoneHeader } from "./homepage-layout.ts";
 import { checkPage } from "./typeface-audit.ts";
 
 const output = outputFor("search-pages");
@@ -953,8 +954,8 @@ async function backAndForward(
       return !!found;
     }, link);
   const toSection = async () => {
-    // Next installs its history handlers after its first render. An earlier
-    // click can lose the fragment, covered in site-details-browser.ts.
+    // Exercise Next's history handlers here. site-details-browser.ts also
+    // presses a section link before the first render.
     await page.waitForFunction(() => Object.hasOwn(history, "pushState"));
     await page.evaluate(() =>
       document.querySelector<HTMLElement>('main a[href="#console"]')!.click(),
@@ -1304,10 +1305,23 @@ async function signedIn(name: string, options: BrowserContextOptions) {
     assert.match(
       bar,
       name === "phone"
-        ? /^Lux \d+ \d+; Dashboard \d+ \d+$/
+        ? /^Lux \d+ \d+$/
         : /^Lux \d+ \d+; Docs \d+ \d+; Blog \d+ \d+;  \d+ \d+; Dashboard \d+ \d+$/,
       "Another link flashed.",
     );
+  if (name === "phone") {
+    const bar = page.getByRole("banner");
+    await bar.getByRole("button", { name: "Menu" }).tap();
+    const dashboard = bar.getByRole("link", { name: "Dashboard" });
+    await dashboard.waitFor();
+    assert.equal(await dashboard.count(), 1);
+    assert.equal(
+      await bar.getByRole("link", { name: /Sign in|Get started/ }).count(),
+      0,
+    );
+    await page.keyboard.press("Escape");
+    await dashboard.waitFor({ state: "hidden" });
+  }
   // The first text is in a stand-in for the font, up to a pixel wider.
   const places = seen.map((bar) => bar.match(/\d+/g)!.map(Number));
   for (const place of places)
@@ -1763,6 +1777,39 @@ async function oneAddress() {
   checks.push("Both addresses serve the homepage and only / is advertised");
 }
 
+async function phoneHeaders() {
+  const { context, page } = await open("blog", phone);
+  const title = page.locator("main h1").first();
+  // The bar must not add a second gap above the existing page content.
+  for (const [path, top] of [
+    ["blog", 104],
+    ["blog/topic/product", 134],
+    ["blog/bugs-lux-found", 134],
+    ["support", 128],
+    ["guides", 128],
+    ["guides/test-mcp-server", 128],
+    ["no/such/page", 128],
+    ["sign-in", 112],
+    ["sign-up", 112],
+    ["alert-emails", 112],
+  ] as const) {
+    if (path !== "blog") await page.goto(`${app.origin}/${path}`);
+    await title.waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    const before = (await title.boundingBox())!;
+    assert.equal(before.y, top, `/${path} title`);
+    await checkPhoneHeader(
+      page,
+      path === "sign-in" || path === "sign-up"
+        ? "/sign-up?redirect_url=%2F"
+        : "/sign-up",
+    );
+    assert.deepEqual(await title.boundingBox(), before, `/${path} moved`);
+  }
+  await context.close();
+  checks.push("The phone menu opens and closes without moving the title");
+}
+
 // Someone who enlarges the text of their browser still reaches the menu, which has "Sign in".
 async function largeText() {
   const { context, page, errors } = await open("", phone);
@@ -1791,14 +1838,16 @@ async function largeText() {
             : [];
         }),
       );
-      assert.equal(shown.length, path ? 3 : 2, what);
+      assert.equal(shown.length, 2, what);
       for (const { name, inside } of shown)
         assert.ok(inside, `${name} runs off ${what}.`);
-      assert.equal(
-        await bar.locator(".wordmark").isVisible(),
-        !path || standard === 16,
-        what,
-      );
+      assert.equal(await bar.locator(".wordmark").isVisible(), true, what);
+      if (path === "blog")
+        assert.ok(
+          (await page.locator("h1").boundingBox())!.y >
+            (await bar.boundingBox())!.height,
+          what,
+        );
       if (path && path !== "sign-in")
         assert.equal(await sideways(page), 0, what);
       await menu.click();
@@ -1838,6 +1887,7 @@ try {
       legalTheme,
       legalLinks,
       skipLink,
+      phoneHeaders,
       blog,
       ...(engine === "chrome" ? [largeText, slowReview] : []),
       logLine,
