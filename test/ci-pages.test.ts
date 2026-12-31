@@ -39,6 +39,9 @@ test("only affected page checks run", async () => {
   ]);
   for (const path of [
     "test/repository-finding-browser.ts",
+    "test/docs-pictures.ts",
+    "app/demo/demo-seed.ts",
+    "docs/public/pictures/finding-dark.webp",
     "test/connect-repository-browser.ts",
     "test/credits-first-browser.ts",
     "test/repository-investigation.test.ts",
@@ -122,7 +125,7 @@ test("GitHub and backup check deleted CSS and propagate page failures", (t) => {
   assert.equal(run.run, "bun run --parallel --no-exit-on-error $CHECKS");
   assert.deepEqual(
     steps
-      .slice(3, -2)
+      .slice(3, -3)
       .map((step: { uses?: string; run?: string; if?: string }) => {
         assert.equal(step.if, "steps.pages.outputs.checks != ''");
         return step.uses ?? step.run;
@@ -132,7 +135,7 @@ test("GitHub and backup check deleted CSS and propagate page failures", (t) => {
   assert.equal(steps[3].with.mode, "pages");
   // A failed page check must not hide the docs, and the docs have no condition
   // on the pages that were chosen.
-  const docs = steps.at(-2);
+  const docs = steps.at(-3);
   assert.equal(
     docs.if,
     "${{ !cancelled() && steps.pages.outcome == 'success' }}",
@@ -168,6 +171,7 @@ test("GitHub and backup check deleted CSS and propagate page failures", (t) => {
     "test/trace-preview.tsx",
     "test/review-browser.ts",
     "test/repository-finding-browser.ts",
+    "test/docs-pictures.ts",
     "test/connect-repository-browser.ts",
     "test/credits-first-browser.ts",
     "test/repository-investigation.test.ts",
