@@ -250,5 +250,78 @@ test(
         await store.update("agent", last, { nextRunAt: undefined });
       }
     }
+
+    await t.test(
+      "waiting schedules keep their turn alongside ready workspaces",
+      async (t) => {
+        await store.query(
+          "DELETE FROM lux_records WHERE kind='agent' AND owner=ANY($1)",
+          [[...owners]],
+        );
+        const due = Math.floor(Date.now() / 60000) * 60000 - 600000;
+        let now = due;
+        t.mock.method(Date, "now", () => now);
+        const time = new Date(due);
+        const schedule = {
+          cronExpression: `${time.getUTCMinutes()} ${time.getUTCHours()} * * *`,
+          nextRunAt: due,
+        };
+        await store.query(
+          `WITH projects AS (
+               INSERT INTO lux_records(owner,kind,id,data)
+               SELECT 'clerk:'||gen_random_uuid(),'project',gen_random_uuid(),
+                 '{"origin":"https://github.com/acme/shop"}' FROM generate_series(1,40)
+               RETURNING owner,id
+             )
+             INSERT INTO lux_records(owner,kind,id,data)
+             SELECT owner,'agent',gen_random_uuid(),$1::jsonb||jsonb_build_object('projectId',id)
+             FROM projects`,
+          [schedule],
+        );
+        await store.query(
+          `INSERT INTO lux_jobs(owner,run_id,token_hash,token_box,attempt_id,expires_at)
+             VALUES ($1,gen_random_uuid(),'offline','offline',gen_random_uuid(),now()+interval '1 hour')`,
+          [store.owner],
+        );
+
+        const waiting = [];
+        for (let i = 0; i < 4; i++) {
+          const agent = await create(i + 30, due);
+          await store.update("agent", agent.id, {
+            ...schedule,
+            intervalMinutes: 0,
+          });
+          waiting.push(agent.id);
+        }
+        // Retire ready rows as each batch selects them. Run admission for
+        // the waiting workspace so the test checks the saved times.
+        const ready = new Set<string>();
+        for (let tick = 0; tick < 3; tick++) {
+          now = due + tick * 60000 + 5000;
+          const rows = await dueSchedules(tick);
+          await withAutomationDispatch(() =>
+            runScheduleBatch(rows, now + 9000, async (row) => {
+              if (row.standby) assert.ok(row.defer);
+              if (row.owner === store.owner)
+                return enqueueScheduled(store, row.id, row.defer);
+              if (!row.defer) ready.add(row.id);
+            }),
+          );
+          await store.query(
+            "DELETE FROM lux_records WHERE kind='agent' AND id=ANY($1)",
+            [[...ready]],
+          );
+        }
+        assert.equal(ready.size, 40);
+        const agents = await Promise.all(
+          waiting.map((id) => store.get("agent", id)),
+        );
+        assert.equal(agents.filter((a) => a.skippedScheduledRuns).length, 0);
+        assert.deepEqual(
+          agents.map((a) => a.scheduleWaitingSince),
+          Array(4).fill(due),
+        );
+      },
+    );
   },
 );
