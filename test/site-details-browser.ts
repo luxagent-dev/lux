@@ -133,7 +133,7 @@ function traceSectionLinks() {
   };
 }
 
-// Next can write the original address over a section chosen during startup.
+// A section chosen during startup must keep its address, including on Back.
 async function earlySectionLink() {
   const page = await browser.newPage(desktop);
   const errors: string[] = [];
@@ -173,23 +173,21 @@ async function earlySectionLink() {
       "#console",
     );
     await page.waitForFunction(() => Object.hasOwn(history, "pushState"));
-    await page.waitForTimeout(250);
-    assert.equal(page.url(), `${app.origin}/`);
+    assert.equal(page.url(), `${app.origin}/#console`);
     await page.evaluate(() =>
       document
         .querySelector<HTMLAnchorElement>('footer a[href="/support"]')!
         .click(),
     );
     await page.waitForURL(`${app.origin}/support`);
+    await page
+      .getByRole("region", { name: "Product" })
+      .waitFor({ state: "detached" });
     await page.goBack();
     await page.getByRole("region", { name: "Product" }).waitFor();
     assert.deepEqual(errors, []);
-    assert.notEqual(
-      page.url(),
-      `${app.origin}/#console`,
-      "The early section link is fixed. Remove the exception.",
-    );
-    assert.equal(page.url(), `${app.origin}/`);
+    assert.equal(page.url(), `${app.origin}/#console`);
+    checks.push("An early section link keeps its address on Back");
   } finally {
     await page.close();
   }

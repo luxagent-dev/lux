@@ -44,6 +44,13 @@ export function useKeptPlace(path: string) {
     const address = path === "/signed-out" ? "/" : path;
     const here = () => location.pathname === address;
     const page = history.state;
+    // Next can replace an early link's address on its first render. The
+    // browser still marks the section it followed. Keep that same entry.
+    if (!started && here()) {
+      const id = document.querySelector(":target")?.id;
+      if (id && location.hash !== `#${id}`)
+        history.replaceState(page, "", `#${id}`);
+    }
     // The browser can only scroll to the end of the shorter page until
     // Next has drawn this one.
     const top = moving.get(page?.place) ?? page?.top;
