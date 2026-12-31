@@ -2151,34 +2151,46 @@ async function handleHostedAPI(
   if (repairProject && method === "GET")
     return send(await repairStatus(store, repairProject));
   if (repairProject && method === "PUT") {
-    const project = await store.get("project", repairProject);
     const expected = request.headers.get("if-match");
-    ensure(
-      !expected || expected === repairRevision(project),
-      "Project settings changed. Reload before saving.",
-      412,
-    );
+    const readProject = async () => {
+      const project = await store.get("project", repairProject);
+      ensure(
+        !expected || expected === repairRevision(project),
+        "Project settings changed. Reload before saving.",
+        412,
+      );
+      return project;
+    };
+    const project = await readProject();
     const settings = repairSettingsSchema.parse(await jsonBody(request));
-    ensure(
-      !settings.enabled || !project.privateRepository,
-      PRIVATE_FIX_MESSAGE,
-      409,
-    );
+    const checkRepository = (current: typeof project) =>
+      ensure(
+        !settings.enabled || !current.privateRepository,
+        PRIVATE_FIX_MESSAGE,
+        409,
+      );
+    checkRepository(project);
     if (settings.enabled)
       await validateRepairRepository(
         await repairGithub(store, settings),
         settings.repository,
       );
-    await store.update("project", project.id, {
-      repairSettings: settings,
-      repairEnabledAt:
-        settings.enabled && !settings.manualOnly
-          ? project.repairSettings?.enabled &&
-            !project.repairSettings.manualOnly &&
-            project.repairEnabledAt
-            ? project.repairEnabledAt
-            : new Date().toISOString()
-          : undefined,
+    // Validate GitHub outside the account lock, then check the revision
+    // and use the latest project in the transaction that saves the choice.
+    await store.transaction(async () => {
+      const current = await readProject();
+      checkRepository(current);
+      await store.update("project", current.id, {
+        repairSettings: settings,
+        repairEnabledAt:
+          settings.enabled && !settings.manualOnly
+            ? current.repairSettings?.enabled &&
+              !current.repairSettings.manualOnly &&
+              current.repairEnabledAt
+              ? current.repairEnabledAt
+              : new Date().toISOString()
+            : undefined,
+      });
     });
     return send(await repairStatus(store, repairProject));
   }

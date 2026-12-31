@@ -52,6 +52,7 @@ test(
       commit = "d".repeat(40);
     const githubCalls: any[] = [];
     let comments: any[] = [];
+    let duringValidation: (() => Promise<void>) | undefined;
     globalThis.fetch = async (input, init) => {
       const req = new Request(input, init);
       if (req.url.startsWith("https://api.openai.com/"))
@@ -63,6 +64,11 @@ test(
           body: init?.body ? JSON.parse(String(init.body)) : null,
         });
         const path = new URL(req.url).pathname;
+        if (path === "/repos/acme/shop" && duringValidation) {
+          const concurrentSave = duringValidation;
+          duringValidation = undefined;
+          await concurrentSave();
+        }
         let data: any = {};
         if (path === "/user/installations")
           data = {
@@ -157,12 +163,16 @@ test(
         method = "GET",
         body?: any,
         who = access,
+        revision?: string,
       ) => {
         try {
           return await hostedAPI(
             new Request("https://lux.example.test/api/v1" + path, {
               method,
-              headers: { "content-type": "application/json" },
+              headers: {
+                "content-type": "application/json",
+                ...(revision && { "if-match": revision }),
+              },
               ...(body ? { body: JSON.stringify(body) } : {}),
             }),
             who.owner,
@@ -201,6 +211,32 @@ test(
           })
         ).status,
         200,
+      );
+      // A newer choice can land while GitHub validates the first save.
+      const settingsPath = `/projects/${project.id}/repairs`;
+      const current = await (await request(settingsPath)).json();
+      assert(current.revision);
+      duringValidation = async () => {
+        const newer = await request(
+          settingsPath,
+          "PUT",
+          { ...current.settings, maxMinutes: 7 },
+          access,
+          current.revision,
+        );
+        assert.equal(newer.status, 200);
+      };
+      const older = await request(
+        settingsPath,
+        "PUT",
+        { ...current.settings, maxMinutes: 8 },
+        access,
+        current.revision,
+      );
+      assert.equal(older.status, 412);
+      assert.equal(
+        (await store.get("project", project.id)).repairSettings?.maxMinutes,
+        7,
       );
       const enabledAt = (await store.get("project", project.id))
         .repairEnabledAt;
