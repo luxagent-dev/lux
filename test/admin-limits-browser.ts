@@ -292,6 +292,10 @@ try {
     page.getByRole("row").filter({
       has: page.getByRole("cell", { name: new RegExp(`^${name}`) }),
     });
+  const acmeActions = row("Acme Trading").getByRole("button", {
+    name: "Actions for Acme Trading",
+    exact: true,
+  });
   // The customer chose a lower limit before.
   await pool.query(
     `INSERT INTO lux_limits(owner,concurrent_runs,monthly_cents) VALUES($1,2,10000)
@@ -358,7 +362,7 @@ try {
   const own = (await call(ana, "GET", "/account")).body;
   assert.match(JSON.stringify(own), /"monthlyCents":25000/);
   await page.getByLabel("Find an account").fill("");
-  await row("Acme Trading").getByRole("button").click();
+  await acmeActions.click();
   await page.getByRole("menuitem", { name: "Change limits" }).click();
   await page.getByLabel("Most they can spend each month (USD)").fill("800");
   await save(page, "Change limits", "Contract signed");
@@ -392,7 +396,7 @@ try {
     });
   organization(other);
   const signIn = async () => {
-    await row("Acme Trading").getByRole("button").click();
+    await acmeActions.click();
     await page.getByRole("menuitem", { name: "Company sign-in" }).click();
   };
   await signIn();
@@ -446,7 +450,7 @@ try {
     email: "accounts@example.test",
   });
   const billing = async () => {
-    await row("Acme Trading").getByRole("button").click();
+    await acmeActions.click();
     await page.getByRole("menuitem", { name: "Billing customer" }).click();
   };
   const customer = page.getByLabel("Stripe customer ID");
