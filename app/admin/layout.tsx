@@ -21,7 +21,7 @@ export default async function Layout({ children }: { children: ReactNode }) {
         <a href="/">Back to workspace</a>
       </header>
       <div className="admin-layout">
-        <AdminNav people={identityKind() === "local"} />
+        <AdminNav selfHosted={identityKind() === "local"} />
         {children}
       </div>
     </div>

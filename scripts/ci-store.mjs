@@ -1,3 +1,5 @@
+/// <reference lib="esnext.disposable" />
+
 // Lux CI artifacts live on the self-hosted CI machine, not in GitHub's
 // artifact storage. GitHub caps that storage by monthly usage, and once the cap
 // is hit every upload fails until the month ends, which stops pull request
@@ -9,21 +11,22 @@
 // entries are group-writable so any of them can replace or prune them.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
+import { constants, createReadStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import {
-  chmod,
   copyFile,
   glob,
+  lstat,
   mkdir,
+  open,
   readFile,
   readdir,
   rename,
-  rm,
+  rmdir,
   stat,
-  writeFile,
+  unlink,
 } from "node:fs/promises";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const META = ".lux-store.json";
@@ -59,18 +62,115 @@ function checkName(name) {
   assert(name !== "." && name !== "..");
   return name;
 }
-async function makeDirectory(path) {
-  await mkdir(path, { recursive: true, mode: 0o2770 });
-  await chmod(path, 0o2770).catch(() => {});
+// Open one component at a time. Keep the handle alive for every child
+// operation, including the final rename and cleanup. Linux runners expose
+// open descriptors through procfs. macOS uses volume and file IDs.
+const { O_DIRECTORY, O_NOFOLLOW, O_NONBLOCK } = constants;
+async function directory(path, create = false) {
+  let created = false;
+  if (create) {
+    try {
+      await mkdir(path, { mode: 0o2770 });
+      created = true;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
+  }
+  const handle = await open(path, O_DIRECTORY | O_NOFOLLOW);
+  try {
+    if (created) await handle.chmod(0o2770);
+    const info = await handle.stat({ bigint: true });
+    return {
+      path:
+        process.platform === "darwin"
+          ? `/.vol/${info.dev}/${info.ino}`
+          : `/proc/self/fd/${handle.fd}`,
+      info,
+      share: () => handle.chmod(0o2770),
+      [Symbol.asyncDispose]: () => handle.close(),
+    };
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
 }
-// Creates each folder level with group access, regardless of the umask.
-async function makeTree(base, path) {
-  let current = base;
-  for (const segment of path
-    .split(sep)
-    .filter((part) => part && part !== ".")) {
-    current = join(current, segment);
-    await makeDirectory(current);
+function missing(error) {
+  if (error.code !== "ENOENT") throw error;
+  return null;
+}
+function sameFile(a, b) {
+  return a.dev === b.dev && a.ino === b.ino;
+}
+async function erase(path, expected) {
+  const info = await lstat(path, { bigint: true }).catch(missing);
+  if (!info || (expected && !sameFile(expected, info))) return;
+  if (!info.isDirectory()) {
+    await unlink(path);
+    return;
+  }
+  // A restrictive umask can leave an empty folder inaccessible if the
+  // writer stops between mkdir and chmod. Only rmdir can clean that up
+  // from another account, and it cannot remove a nonempty folder.
+  await using folder = await directory(path).catch((error) => {
+    if (error.code !== "EACCES") throw error;
+    return null;
+  });
+  if (!folder) {
+    if (sameFile(info, await lstat(path, { bigint: true }))) await rmdir(path);
+    return;
+  }
+  if (!sameFile(info, folder.info)) return;
+  for (const child of await readdir(folder.path))
+    await erase(join(folder.path, child));
+  await rmdir(path);
+}
+
+// Retire the whole entry before unlinking its manifest. If cleanup stops,
+// the next prune can recognize the leftovers without guessing what belongs
+// to the store in a run folder.
+async function discard(tmp, path, expected) {
+  const trash = join(tmp.path, `${randomBytes(12).toString("hex")}-old`);
+  const info = await lstat(path, { bigint: true }).catch(missing);
+  if (!info || (expected && !sameFile(expected, info))) return;
+  if (!info.isDirectory()) return erase(path, info);
+  await rename(path, trash);
+  // A replacement may have won the race between lstat and rename.
+  if (!sameFile(info, await lstat(trash, { bigint: true }))) {
+    await rename(trash, path);
+    return;
+  }
+  await erase(trash, info);
+}
+
+// A new file inherits the store group. Set its permissions on the open file
+// so a later name change cannot redirect chmod.
+async function stage(parent, parts, contents) {
+  const [name, ...rest] = parts;
+  assert(name && name !== "." && name !== "..");
+  const path = join(parent, name);
+  if (rest.length) {
+    await using child = await directory(path, true);
+    return await stage(child.path, rest, contents);
+  }
+  const file = await open(path, "wx", 0o660);
+  try {
+    await file.chmod(0o660);
+    if (Buffer.isBuffer(contents)) return await file.writeFile(contents);
+    const stream = file.createWriteStream();
+    await pipeline(createReadStream(contents), stream);
+    return stream.bytesWritten;
+  } finally {
+    await file.close();
+  }
+}
+
+async function storedMeta(folder) {
+  const file = await open(join(folder.path, META), O_NOFOLLOW | O_NONBLOCK);
+  try {
+    assert((await file.stat()).isFile());
+    return JSON.parse(await file.readFile("utf8"));
+  } finally {
+    await file.close();
   }
 }
 async function readMeta(directory) {
@@ -169,13 +269,15 @@ function matchesGlob(name, pattern) {
 }
 
 export async function remove(run, name) {
-  const directory = join(
-    await root(),
-    "runs",
-    String(runId(run)),
-    checkName(name),
-  );
-  await rm(directory, { recursive: true, force: true });
+  const id = String(runId(run));
+  checkName(name);
+  await using base = await directory(await root());
+  await using runs = await directory(join(base.path, "runs")).catch(missing);
+  if (!runs) return;
+  await using folder = await directory(join(runs.path, id)).catch(missing);
+  if (!folder) return;
+  await using tmp = await directory(join(base.path, "tmp"), true);
+  await discard(tmp, join(folder.path, name));
 }
 
 async function walk(path) {
@@ -281,79 +383,80 @@ export async function put(
     if (ifNoFilesFound === "warn") console.log(`::warning::${message}`);
     return null;
   }
+  const id = runId(run);
   const base = await root();
-  const runDirectory = join(base, "runs", String(run));
-  const target = join(runDirectory, name);
-  const existing = await readMeta(target);
-  if (
-    existing &&
-    !expired(existing) &&
-    existing.attempt === attempt &&
-    !overwrite
-  )
-    throw Error(
-      `The CI artifact ${name} already exists in run ${run} attempt ${attempt}.`,
-    );
-  await makeDirectory(join(base, "tmp"));
-  await makeDirectory(runDirectory);
-  const staging = join(base, "tmp", randomBytes(12).toString("hex"));
-  await makeDirectory(staging);
+  await using store = await directory(base);
+  await using tmp = await directory(join(store.path, "tmp"), true);
+  await using runs = await directory(join(store.path, "runs"), true);
+  await using folder = await directory(join(runs.path, String(id)), true);
+  const target = join(folder.path, name);
+  await using previous = await directory(target).catch(missing);
+  if (previous) {
+    const existing = await storedMeta(previous);
+    if (!expired(existing) && existing.attempt === attempt && !overwrite)
+      throw Error(
+        `The CI artifact ${name} already exists in run ${id} attempt ${attempt}.`,
+      );
+  }
+  const staging = join(tmp.path, randomBytes(12).toString("hex"));
+  await mkdir(staging, { mode: 0o2770 });
+  await using pending = await directory(staging);
   try {
+    // Another account must be able to prune even the first partial file.
+    await pending.share();
     const files = [];
     let size = 0;
     for (const file of upload.files) {
       const stored = relative(upload.root, file);
-      const destination = join(staging, stored);
-      await makeTree(staging, dirname(stored));
-      // copyFile also copies the source's group, which would replace the
-      // store's shared group. A new file takes the folder's group instead.
-      await pipeline(
-        createReadStream(file),
-        createWriteStream(destination, { mode: 0o660 }),
-      );
-      await chmod(destination, 0o660);
-      size += (await stat(destination)).size;
+      size += await stage(pending.path, stored.split(sep), file);
       files.push(stored);
     }
     const now = new Date();
     const meta = {
       version: 1,
       name,
-      runId: run,
+      runId: id,
       attempt,
       createdAt: now.toISOString(),
       expiresAt: new Date(now.getTime() + days * DAY).toISOString(),
       size,
       files,
     };
-    await writeFile(join(staging, META), JSON.stringify(meta, null, 2) + "\n", {
-      mode: 0o660,
-    });
-    await chmod(join(staging, META), 0o660);
-    if (existing) {
-      const trash = join(base, "tmp", `${basename(staging)}-old`);
+    await stage(
+      pending.path,
+      [META],
+      Buffer.from(JSON.stringify(meta, null, 2) + "\n"),
+    );
+    assert(sameFile(pending.info, await lstat(staging, { bigint: true })));
+    const trash = `${staging}-old`;
+    if (previous) {
+      assert(sameFile(previous.info, await lstat(target, { bigint: true })));
       await rename(target, trash);
+    }
+    try {
       await rename(staging, target);
-      await rm(trash, { recursive: true, force: true });
-    } else await rename(staging, target);
+    } catch (error) {
+      if (previous) await rename(trash, target);
+      throw error;
+    }
+    if (previous) await erase(trash, previous.info);
     console.log(
       `Saved CI artifact ${name}: ${files.length} files, ${size} bytes.`,
     );
-    await prune({ keep: target }).catch((error) =>
+    await prune({ keep: join(base, "runs", String(id), name) }).catch((error) =>
       console.log(
         `::warning::The CI artifact store was not pruned: ${error.message}`,
       ),
     );
     return publicEntry(meta);
   } catch (error) {
-    await rm(staging, { recursive: true, force: true });
+    await erase(staging, pending.info);
     throw error;
   }
 }
 
-// Removes expired artifacts, abandoned partial writes, and the oldest
-// artifacts beyond the size limit. Another account's protected entry is left
-// for the next prune.
+// Only prune staging folders and complete store entries. A concurrent
+// replacement must not inherit the age or size of the entry it replaced.
 export async function prune({
   keep,
   maxBytes = Number(process.env.LUX_CI_STORE_MAX_BYTES || MAX_BYTES),
@@ -361,35 +464,52 @@ export async function prune({
   const base = await root(),
     now = Date.now(),
     live = [];
-  const quietly = (path) =>
-    rm(path, { recursive: true, force: true }).catch(() => {});
-  for (const item of await readdir(join(base, "tmp")).catch(() => [])) {
-    const path = join(base, "tmp", item);
-    const info = await stat(path).catch(() => null);
-    if (info && now - info.mtimeMs > ABANDONED_MS) await quietly(path);
+  await using store = await directory(base);
+  await using tmp = await directory(join(store.path, "tmp"), true);
+  for (const item of await readdir(tmp.path)) {
+    if (!/^[a-f0-9]{24}(-old)?$/.test(item)) continue;
+    const path = join(tmp.path, item);
+    const info = await lstat(path, { bigint: true }).catch(() => null);
+    if (info?.isDirectory() && now - Number(info.mtimeMs) > ABANDONED_MS)
+      await erase(path, info).catch(() => {});
   }
-  for (const run of await readdir(join(base, "runs")).catch(() => [])) {
-    const runDirectory = join(base, "runs", run);
-    const names = await readdir(runDirectory).catch(() => []);
-    for (const name of names) {
-      const directory = join(runDirectory, name);
-      const meta = await readMeta(directory).catch(() => null);
-      if (!meta) {
-        const info = await stat(directory).catch(() => null);
-        if (info && now - info.mtimeMs > ABANDONED_MS) await quietly(directory);
-      } else if (expired(meta, now)) await quietly(directory);
-      else live.push({ directory, meta });
+  await using runs = await directory(join(store.path, "runs")).catch(missing);
+  if (!runs) return;
+  for (const run of await readdir(runs.path)) {
+    if (!/^[1-9][0-9]*$/.test(run)) continue;
+    const path = join(runs.path, run);
+    await using folder = await directory(path).catch(() => null);
+    if (!folder) continue;
+    for (const name of await readdir(folder.path).catch(() => [])) {
+      const target = join(folder.path, name);
+      await using artifact = await directory(target).catch(() => null);
+      if (!artifact) continue;
+      const meta = await storedMeta(artifact).catch(() => null);
+      if (
+        meta?.name !== name ||
+        String(meta.runId) !== run ||
+        typeof meta.createdAt !== "string" ||
+        !Number.isSafeInteger(meta.size)
+      )
+        continue;
+      if (expired(meta, now))
+        await discard(tmp, target, artifact.info).catch(() => {});
+      else live.push({ run, name, meta, info: artifact.info });
     }
-    if (!(await readdir(runDirectory).catch(() => [null])).length)
-      await rm(runDirectory, { recursive: true, force: true }).catch(() => {});
+    if (now - Number(folder.info.mtimeMs) > ABANDONED_MS)
+      await rmdir(path).catch(() => {});
   }
   let total = live.reduce((sum, item) => sum + item.meta.size, 0);
   for (const item of live.sort((a, b) =>
     a.meta.createdAt.localeCompare(b.meta.createdAt),
   )) {
     if (total <= maxBytes) break;
-    if (item.directory === keep) continue;
-    await quietly(item.directory);
+    if (join(base, "runs", item.run, item.name) === keep) continue;
+    await using folder = await directory(join(runs.path, item.run)).catch(
+      () => null,
+    );
+    if (!folder) continue;
+    await discard(tmp, join(folder.path, item.name), item.info).catch(() => {});
     total -= item.meta.size;
   }
 }

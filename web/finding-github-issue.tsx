@@ -9,6 +9,9 @@ import { ServiceLogo } from "./icons.tsx";
 import {
   githubIssueDraft,
   githubIssueRepository,
+  githubIssueRepositoryMessage,
+  issueAllowedIn,
+  privateIssueMessage,
   type GithubIssueReport,
 } from "../src/github-issue-draft.ts";
 
@@ -57,13 +60,23 @@ export function FindingGithubIssueDialog({
     };
   }, [id, request, attempt]);
   const parsed = githubIssueRepository(repository);
+  const refused =
+    state.phase === "ready" &&
+    !!parsed &&
+    !issueAllowedIn(state.report, parsed);
   const draft =
-    state.phase === "ready" && parsed
+    state.phase === "ready" && parsed && !refused
       ? githubIssueDraft(state.report, parsed)
       : undefined;
   const needsCopy =
     state.phase === "ready" &&
-    !(draft || githubIssueDraft(state.report, "owner/repository")).bodyIncluded;
+    !(
+      draft ||
+      githubIssueDraft(
+        { ...state.report, privateRepository: undefined },
+        "owner/repository",
+      )
+    ).bodyIncluded;
   return (
     <Dialog.Root
       open
@@ -118,9 +131,11 @@ export function FindingGithubIssueDialog({
               autoFocus
               required
               maxLength={300}
-              aria-invalid={(touched && !parsed) || undefined}
+              aria-invalid={refused || (touched && !parsed) || undefined}
               aria-describedby={
-                touched && !parsed ? "github-issue-repository-error" : undefined
+                refused || (touched && !parsed)
+                  ? "github-issue-repository-error"
+                  : undefined
               }
               onBlur={() => setTouched(true)}
               onValueChange={(value) => {
@@ -128,13 +143,13 @@ export function FindingGithubIssueDialog({
                 setTouched(false);
               }}
             />
-            {touched && !parsed ? (
+            {refused || (touched && !parsed) ? (
               <p
                 id="github-issue-repository-error"
                 role="alert"
                 className="form-error"
               >
-                Use owner/repository or a GitHub repository URL.
+                {refused ? privateIssueMessage : githubIssueRepositoryMessage}
               </p>
             ) : null}
             {needsCopy ? (

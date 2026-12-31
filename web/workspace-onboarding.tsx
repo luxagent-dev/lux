@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { ReadError, RetryButton, useRead } from "./read-error.tsx";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
@@ -97,12 +98,14 @@ export function CreateWorkspace({
   const [error, setError] = useState("");
   const [workspace, setWorkspace] = useState<WorkspaceDetails>();
   const [created, setCreated] = useState<CreatedInvitation[]>([]);
-  useEffect(() => {
-    if (step !== "invite") return;
-    void request<WorkspaceDetails>("/api/workspace")
-      .then(setWorkspace)
-      .catch((cause) => setError(cause.message));
-  }, [request, step]);
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      const details = await request<WorkspaceDetails>("/api/workspace");
+      if (!signal.aborted) setWorkspace(details);
+    },
+    [request],
+  );
+  const readError = useRead(step === "invite" ? load : undefined);
   const open = () => navigate("findings");
   if (step === "invite")
     return (
@@ -112,7 +115,7 @@ export function CreateWorkspace({
         ) : workspace ? (
           <h1>Invite people to {workspace.name}</h1>
         ) : null}
-        {error ? <Banner variant="error">{error}</Banner> : null}
+        {readError && <ReadError {...readError} />}
         {created.length ? (
           <>
             <InvitationLinks
@@ -151,7 +154,7 @@ export function CreateWorkspace({
               }
             />
           )
-        ) : !error ? (
+        ) : !readError ? (
           <p role="status">Loading…</p>
         ) : null}
       </OnboardingFrame>
@@ -301,17 +304,15 @@ export function JoinWorkspace({
             <>
               <h1>Could not load the invitation</h1>
               <div className="onboarding-actions stack">
-                <Button
+                <RetryButton
                   className="primary-action"
-                  aria-disabled={failure === "checking"}
-                  onClick={() => {
-                    if (failure === "checking") return;
+                  checking="Checking…"
+                  pending={failure === "checking"}
+                  retry={() => {
                     setFailure("checking");
                     setAttempt((value) => value + 1);
                   }}
-                >
-                  {failure === "checking" ? "Checking…" : "Try again"}
-                </Button>
+                />
                 <Button variant="ghost" onClick={notNow}>
                   Go to Lux
                 </Button>

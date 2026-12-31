@@ -33,7 +33,7 @@ jobs:
         env:
           FEEDBACK_RUNNER: ${{ vars.LUX_FEEDBACK_RUNNER || 'ubuntu-24.04' }}
           GH_TOKEN: ${{ github.token }}
-  test:
+  validation:
     needs: route
     if: ${{ !cancelled() }}
     runs-on: ${{ github.server_url != 'https://github.com' && 'ubuntu-24.04' || github.event_name == 'push' && (vars.LUX_QUEUE_RUNNER || 'lux-mini-control') || needs.route.outputs.runner || vars.LUX_FEEDBACK_RUNNER || 'ubuntu-24.04' }}
@@ -99,3 +99,59 @@ jobs:
           name: queue-main-${{ github.sha }}
           path: queue-main-receipt.json
           retention-days: 30
+  pages:
+    if: github.event_name == 'pull_request' && github.base_ref == 'dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          filter: blob:none
+      - uses: ./.github/actions/dependencies
+      - id: pages
+        # dev can advance between the event and GitHub creating the merge.
+        run: node scripts/ci-pages.mjs --base "$(git rev-parse HEAD^1)" --plan
+      - uses: ./.github/actions/browser-tools
+        if: steps.pages.outputs.checks != ''
+        with:
+          mode: pages
+      - if: steps.pages.outputs.checks != ''
+        run: bun scripts/build-web.mjs
+      - if: steps.pages.outputs.checks != ''
+        run: bun run --parallel --no-exit-on-error $CHECKS
+        env:
+          CHECKS: ${{ steps.pages.outputs.checks }}
+      - name: Build and check the docs
+        if: ${{ !cancelled() && steps.pages.outcome == 'success' }}
+        run: node scripts/ci-docs.mjs --base "$(git rev-parse HEAD^1)"
+      - uses: actions/upload-artifact@v4
+        if: failure() && contains(steps.pages.outputs.checks, 'ci:review')
+        with:
+          name: review-report
+          path: artifacts/reviews/lintapple.json
+          retention-days: 3
+  test:
+    if: always()
+    needs: [validation, pages]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 1
+    steps:
+      - name: Require all applicable checks
+        env:
+          VALIDATION: ${{ needs.validation.result }}
+          PAGES: ${{ needs.pages.result }}
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
+          REF: ${{ github.ref }}
+        run: |
+          test "$VALIDATION" = success || exit 1
+          case "$EVENT:$BASE:$REF" in
+            pull_request:dev:*) test "$PAGES" = success ;;
+            pull_request:main:*|push::refs/heads/main) test "$PAGES" = skipped ;;
+            *) exit 1 ;;
+          esac

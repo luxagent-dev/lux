@@ -1,3 +1,4 @@
+import { workspaceApi } from "./workspace-api.ts";
 import { useEffect, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Link } from "@cloudflare/kumo/components/link";
@@ -101,7 +102,7 @@ export function EvidenceBody({ loaded }: { loaded: Evidence }) {
       </Collapsible.Root>
       {loaded.observation.hasScreenshot ? (
         <Link
-          href={`/api/evidence/${loaded.id}/screenshot`}
+          href={workspaceApi(`/api/evidence/${loaded.id}/screenshot`)}
           target="_blank"
           rel="noopener"
         >

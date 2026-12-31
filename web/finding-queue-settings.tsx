@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { ReadError, useRead } from "./read-error.tsx";
+import { useCallback, useState, type FormEvent } from "react";
 import { Button } from "./arc/button.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "./arc/field.tsx";
@@ -56,23 +57,19 @@ export function FindingQueueSettingsDialog({
   const isAdmin =
     !readOnly && (workspace.role === "admin" || workspace.role === "owner");
   const query = `?workspaceOwner=${encodeURIComponent(owner)}`;
-  const refresh = async () => {
-    const [nextTeam, nextWorkflow] = await Promise.all([
-      request<Team>(`/api/findings/team${query}`),
-      request<{ states: State[] }>(`/api/findings/workflow${query}`),
-    ]);
-    setTeam(nextTeam);
-    setStates(nextWorkflow.states);
-  };
-  useEffect(() => {
-    void refresh().catch((cause) =>
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "Could not load queue settings.",
-      ),
-    );
-  }, [request, owner]);
+  const refresh = useCallback(
+    async (signal?: AbortSignal) => {
+      const [nextTeam, nextWorkflow] = await Promise.all([
+        request<Team>(`/api/findings/team${query}`),
+        request<{ states: State[] }>(`/api/findings/workflow${query}`),
+      ]);
+      if (signal?.aborted) return;
+      setTeam(nextTeam);
+      setStates(nextWorkflow.states);
+    },
+    [request, query],
+  );
+  const readError = useRead(refresh, "Could not load queue settings.");
   const perform = async (action: () => Promise<unknown>) => {
     setBusy(true);
     setError("");
@@ -163,7 +160,9 @@ export function FindingQueueSettingsDialog({
             {error}
           </p>
         ) : null}
-        {tab === "team" ? (
+        {readError ? (
+          <ReadError {...readError} />
+        ) : tab === "team" ? (
           <section className="queue-settings-section">
             <h3>People with queue access</h3>
             {team.members.map((member) => (

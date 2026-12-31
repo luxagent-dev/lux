@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { ReadError, useRead } from "./read-error.tsx";
+import { useCallback, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Select } from "@cloudflare/kumo/components/select";
@@ -38,17 +39,7 @@ export function ServiceAccountsDialog({
       ),
     [request],
   );
-  const start = useCallback(() => {
-    setError("");
-    void load().catch((cause) =>
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "Could not load service accounts.",
-      ),
-    );
-  }, [load]);
-  useEffect(start, [start]);
+  const readError = useRead(load);
   const act = async (work: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
@@ -72,13 +63,8 @@ export function ServiceAccountsDialog({
         title="Service accounts"
         close={close}
       >
-        {error ? (
-          <>
-            <Banner variant="error">{error}</Banner>
-            <Button variant="secondary" onClick={start}>
-              Try again
-            </Button>
-          </>
+        {readError ? (
+          <ReadError {...readError} />
         ) : (
           <p role="status">Loading service accounts…</p>
         )}

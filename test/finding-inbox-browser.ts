@@ -233,7 +233,7 @@ try {
   );
   assert.equal(
     await page
-      .getByRole("button", { name: "Create agent", exact: true })
+      .getByRole("button", { name: "New investigation", exact: true })
       .count(),
     0,
   );
@@ -309,11 +309,16 @@ try {
   await page.waitForFunction(
     () => document.querySelectorAll(".finding-list-row").length === 2,
   );
+  const secondRead = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(`/api/findings/${findings[1]!.id}/read`) &&
+      response.ok(),
+  );
   await page
     .locator(`[data-finding-id="${findings[1]!.id}"]`)
     .getByRole("link", { name: titles[1], exact: true })
     .click();
-  await page.waitForResponse((r) => r.url().endsWith("/read") && r.ok());
+  await secondRead;
   await page.locator(".queue-detail-card").waitFor();
   await page.goBack();
   // It stays, read, in the list it was opened from.

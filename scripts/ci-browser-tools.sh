@@ -10,6 +10,11 @@ check_browser() {
     return
   fi
   cat "$log" >&2
+  # Hosted runners already launch both browsers. Keep Playwright's missing
+  # library names in the log and leave local and mini repair unchanged.
+  if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+    exit 1
+  fi
   if ! grep -Eq 'Host system is missing dependencies|error while loading shared libraries|Missing libraries:' "$log"; then
     exit 1
   fi
@@ -35,10 +40,10 @@ tools=()
 if [[ "${1:-full}" != container ]]; then
   tools+=(certutil:libnss3-tools)
 fi
-if [[ "${1:-full}" == full ]]; then
+if [[ "${1:-full}" == full || "${1:-full}" == checks ]]; then
   tools+=(ffmpeg:ffmpeg)
 fi
-if [[ "${1:-full}" != browser ]]; then
+if [[ "${1:-full}" != browser && "${1:-full}" != pages ]]; then
   tools+=(podman:podman pasta:passt slirp4netns:slirp4netns)
 fi
 for tool in "${tools[@]-}"; do
@@ -47,12 +52,30 @@ for tool in "${tools[@]-}"; do
     missing+=("${tool#*:}")
   fi
 done
-apt=(sudo apt-get -o Acquire::Retries=0 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15)
-if [[ -n "${LUX_APT_CACHE:-}" ]]; then
-  mkdir -p "$LUX_APT_CACHE/partial"
-  apt+=(-o "Dir::Cache::archives=$LUX_APT_CACHE" -o APT::Keep-Downloaded-Packages=true)
-fi
-if [[ ${#missing[@]} -gt 0 ]]; then
+if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+  # The app falls back to Arial. Liberation stands in for it, and ships on x64
+  # but not arm64. Checks that measure text need the Playwright font set. APT
+  # pulls in xfonts-utils and encodings.
+  fonts=()
+  case "${1:-full}" in
+    services) fonts=(fonts-liberation) ;;
+    pages | checks) fonts=(fonts-{freefont-ttf,ipafont-gothic,liberation,noto-color-emoji,tlwg-loma-otf,unifont,wqy-zenhei} xfonts-{cyrillic,scalable}) ;;
+  esac
+  for font in "${fonts[@]-}"; do
+    [[ -n "$font" ]] || continue
+    if [[ "$(dpkg-query -W -f='${Status}' "$font" 2>/dev/null)" != "install ok installed" ]]; then
+      missing+=("$font")
+    fi
+  done
+  if [[ ${#missing[@]} -gt 0 ]]; then
+    bash .github/actions/browser-tools/packages.sh "${missing[@]}"
+  fi
+elif [[ ${#missing[@]} -gt 0 ]]; then
+  apt=(sudo apt-get -o Acquire::Retries=0 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15)
+  if [[ -n "${LUX_APT_CACHE:-}" ]]; then
+    mkdir -p "$LUX_APT_CACHE/partial"
+    apt+=(-o "Dir::Cache::archives=$LUX_APT_CACHE" -o APT::Keep-Downloaded-Packages=true)
+  fi
   "${apt[@]}" update
   "${apt[@]}" install --no-install-recommends -y "${missing[@]}"
 fi

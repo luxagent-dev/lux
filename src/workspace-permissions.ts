@@ -1,11 +1,15 @@
 import { requiredScope } from "./customer-access.ts";
 
+export function normalizeApiPath(path: string) {
+  return path.endsWith("//") ? path : path.replace(/\/$/, "");
+}
+
 // Listing workspaces and reading or accepting an invitation act for the
 // signed-in person, whichever workspace they have open. Everything else acts
 // in the open workspace and is checked against the person's role there.
 export function actsForPerson(path: string) {
-  return /^\/api(?:\/v1)?\/(?:workspaces$|workspace\/invitations\/(?:accept|preview)$)/.test(
-    path,
+  return /^\/api(?:\/v1)?\/(?:workspaces$|findings\/team\/invites\/accept$|workspace\/invitations\/(?:accept|preview)$)/.test(
+    normalizeApiPath(path),
   );
 }
 export function workspacePermission(
@@ -13,9 +17,7 @@ export function workspacePermission(
   rawPath: string,
   role?: string,
 ): string {
-  const path = rawPath
-    .replace(/^\/api(?:\/v1)?(?=\/|$)/, "")
-    .replace(/\/$/, "");
+  const path = normalizeApiPath(rawPath).replace(/^\/api(?:\/v1)?(?=\/|$)/, "");
   if (
     path.startsWith("/workspace/billing") ||
     path.startsWith("/workspace/usage") ||

@@ -1,6 +1,7 @@
+import { ReadError, useRead } from "./read-error.tsx";
 import { WorkspaceDirectorySettings } from "./workspace-directory.tsx";
 import { WorkspaceSsoSettings } from "./workspace-sso.tsx";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Banner } from "@cloudflare/kumo/components/banner";
@@ -19,16 +20,12 @@ export function WorkspaceRename({
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const load = useCallback(() => {
-    setError("");
-    void request<WorkspaceDetails>("/api/workspace")
-      .then((workspace) => {
-        setSaved(workspace.name);
-        setName(workspace.name);
-      })
-      .catch((cause) => setError(cause.message));
+  const load = useCallback(async () => {
+    const workspace = await request<WorkspaceDetails>("/api/workspace");
+    setSaved(workspace.name);
+    setName(workspace.name);
   }, [request]);
-  useEffect(load, [load]);
+  const readError = useRead(load);
   return (
     <form
       className="workspace-rename"
@@ -48,11 +45,7 @@ export function WorkspaceRename({
       }}
     >
       {error ? <Banner variant="error">{error}</Banner> : null}
-      {error && !saved && (
-        <Button type="button" variant="secondary" onClick={load}>
-          Try again
-        </Button>
-      )}
+      {readError && <ReadError {...readError} />}
       <div className="field-row">
         <Input
           label="Workspace name"
@@ -77,25 +70,15 @@ export function WorkspaceRename({
 export function WorkspaceSecurity({ request }: { request: RequestFn }) {
   const [details, setDetails] = useState<WorkspaceDetails>();
   const [revoked, setRevoked] = useState(false);
-  const [error, setError] = useState("");
   const load = useCallback(async () => {
     setDetails(await request<WorkspaceDetails>("/api/workspace"));
   }, [request]);
-  const start = useCallback(() => {
-    setError("");
-    void load().catch((cause) => setError(cause.message));
-  }, [load]);
-  useEffect(start, [start]);
+  const readError = useRead(load);
   if (revoked)
     return <p role="status">Sign out and sign in again to continue.</p>;
   if (!details)
-    return error ? (
-      <>
-        <Banner variant="error">{error}</Banner>
-        <Button variant="secondary" onClick={start}>
-          Try again
-        </Button>
-      </>
+    return readError ? (
+      <ReadError {...readError} />
     ) : (
       <p role="status">Loading…</p>
     );

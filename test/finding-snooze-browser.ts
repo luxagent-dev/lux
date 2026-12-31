@@ -1,6 +1,7 @@
 // Failures: an invalid deadline, snoozing a closed/duplicate finding, cross-account
 // changes, lost queue/evidence state, early/duplicate reminders, alerts escaping a
 // snooze, stale deadlines after resnoozing, and a lost draft after a failed save.
+import { releaseCases } from "../scripts/test-cases.mjs";
 import {
   pickInFindingMenu,
   pickInFindingsMenu,
@@ -207,125 +208,133 @@ try {
   checks.push(
     "REST: deadline bounds, authorization, idempotent reminders, preserved evidence/workflow, active/snoozed filtering, alert suppression/defer, closed finding rejection.",
   );
-  for (const width of [1440, 390])
-    for (const theme of ["dark", "light"] as const) {
-      const page = await browser.newPage({
-        viewport: { width, height: 960 },
-        colorScheme: theme,
-        reducedMotion: "reduce",
-        hasTouch: false,
-      });
-      await page.addInitScript(
-        (mode) =>
-          window.addEventListener("DOMContentLoaded", () => {
-            document.documentElement.dataset.mode = mode;
-            document.documentElement.style.colorScheme = mode;
-          }),
-        theme,
-      );
-      const errors: string[] = [];
-      page.on("pageerror", (e) => errors.push(e.message));
-      const audit = async (state: string) => {
-        const report = await checkPage(page, policy);
-        const controls = await reviewBoxlessControlContrast(
-            page,
-            report.findings,
-          ),
-          measured = new Set(controls.map((p) => p.selector));
-        const contrastProof = [
-          ...controls,
-          ...(await reviewUnmeasuredContrast(
-            page,
-            report.findings.filter((f) => !measured.has(f.selector)),
-          )),
-        ];
-        for (const item of contrastProof) measured.add(item.selector);
-        await writeFile(
-          `${output}/${width}-${theme}-${state}.json`,
-          JSON.stringify({ ...report, contrastProof }, null, 2),
-        );
-        assert.deepEqual(
-          report.findings.filter((f) => !measured.has(f.selector)),
-          [],
-          state,
-        );
-        await page.screenshot({
-          path: `${output}/${width}-${theme}-${state}.png`,
-          fullPage: true,
-        });
-      };
-      const openManage = async () => {
-        await pickInRowMenu(
+  for (const [width, theme] of releaseCases([1440, 390], [
+    "dark",
+    "light",
+  ] as const)) {
+    const page = await browser.newPage({
+      viewport: { width, height: 960 },
+      colorScheme: theme,
+      reducedMotion: "reduce",
+      hasTouch: false,
+    });
+    await page.addInitScript(
+      (mode) =>
+        window.addEventListener("DOMContentLoaded", () => {
+          document.documentElement.dataset.mode = mode;
+          document.documentElement.style.colorScheme = mode;
+        }),
+      theme,
+    );
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    const audit = async (state: string) => {
+      const report = await checkPage(page, policy);
+      const controls = await reviewBoxlessControlContrast(
           page,
-          page.locator(`[data-finding-id="${finding.id}"]`),
-          "Manage…",
-        );
-      };
-      await page.goto(app.origin + "/#findings");
-      await openManage();
-      await page.getByLabel("Snooze", { exact: true }).click();
-      await page
-        .getByRole("option", { name: "Tomorrow at 9:00", exact: true })
-        .click();
-      await audit("choose-deadline");
-      app.failNext(`/${finding.id}/queue`);
-      await page
-        .getByRole("button", { name: "Save changes", exact: true })
-        .click();
-      await page.getByText(/0 updated.*1 could not/).waitFor();
-      await audit("save-error");
-      await page
-        .getByRole("button", { name: "Retry failed", exact: true })
-        .click();
-      await page.getByRole("dialog").waitFor({ state: "hidden" });
-      // The old list stays on screen until the debounced search returns.
-      await Promise.all([
-        page.waitForResponse((r) => r.url().endsWith("/api/findings/search")),
-        pickInFindingsMenu(page, "Snoozed"),
-      ]);
-      await page.locator(".inbox-loading").waitFor({ state: "hidden" });
-      await page.locator(`[data-finding-id="${finding.id}"]`).waitFor();
-      await audit("snoozed");
-      await page.reload();
-      await openManage();
-      await page.getByLabel("Snooze", { exact: true }).click();
-      await page
-        .getByRole("option", { name: "Not snoozed", exact: true })
-        .click();
-      await page
-        .getByRole("button", { name: "Save changes", exact: true })
-        .click();
-      await page.getByRole("dialog").waitFor({ state: "hidden" });
-      await page.getByText("No snoozed findings.", { exact: true }).waitFor();
-      await audit("empty");
-      await pickInFindingsMenu(page, "Open");
-      await page.locator(`[data-finding-id="${finding.id}"]`).waitFor();
-      await page.goto(app.origin + `/#finding/${finding.id}`);
-      await pickInFindingMenu(page, "Snooze finding");
-      await page.getByLabel("Snooze", { exact: true }).click();
-      await page
-        .getByRole("option", { name: "Choose date and time", exact: true })
-        .click();
-      await page
-        .getByLabel("Snooze until", { exact: true })
-        .fill("2030-01-01T09:00");
-      await page
-        .getByRole("button", { name: "Save snooze", exact: true })
-        .click();
-      await page.getByRole("dialog").getByRole("alert").waitFor();
-      await page.keyboard.press("Escape");
-      assert.equal(
-        await page
-          .getByRole("button", { name: "More actions", exact: true })
-          .evaluate((e) => e === document.activeElement),
-        true,
+          report.findings,
+        ),
+        measured = new Set(controls.map((p) => p.selector));
+      const contrastProof = [
+        ...controls,
+        ...(await reviewUnmeasuredContrast(
+          page,
+          report.findings.filter((f) => !measured.has(f.selector)),
+        )),
+      ];
+      for (const item of contrastProof) measured.add(item.selector);
+      await writeFile(
+        `${output}/${width}-${theme}-${state}.json`,
+        JSON.stringify({ ...report, contrastProof }, null, 2),
       );
-      assert.deepEqual(errors, []);
-      checks.push(
-        `${width}px ${theme}: choose deadline, save failure/retry, reload, unsnooze, empty list, report action, invalid date and keyboard recovery.`,
+      assert.deepEqual(
+        report.findings.filter((f) => !measured.has(f.selector)),
+        [],
+        state,
       );
-      await page.close();
-    }
+      await page.screenshot({
+        path: `${output}/${width}-${theme}-${state}.png`,
+        fullPage: true,
+      });
+    };
+    const openManage = async () => {
+      await pickInRowMenu(
+        page,
+        page.locator(`[data-finding-id="${finding.id}"]`),
+        "Manage…",
+      );
+    };
+    await page.goto(app.origin + "/#findings");
+    await openManage();
+    await page.getByLabel("Snooze", { exact: true }).click();
+    await page
+      .getByRole("option", { name: "Tomorrow at 9:00", exact: true })
+      .click();
+    await audit("choose-deadline");
+    app.failNext(`/${finding.id}/queue`);
+    await page
+      .getByRole("button", { name: "Save changes", exact: true })
+      .click();
+    await page.getByText(/0 updated.*1 could not/).waitFor();
+    await audit("save-error");
+    await page
+      .getByRole("button", { name: "Retry failed", exact: true })
+      .click();
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    // The old list stays on screen until the debounced search returns.
+    await Promise.all([
+      page.waitForResponse((r) => r.url().endsWith("/api/findings/search")),
+      pickInFindingsMenu(page, "Snoozed"),
+    ]);
+    await page.locator(".inbox-loading").waitFor({ state: "hidden" });
+    await page.locator(`[data-finding-id="${finding.id}"]`).waitFor();
+    await audit("snoozed");
+    await page.reload();
+    await openManage();
+    await page.getByLabel("Snooze", { exact: true }).click();
+    await page
+      .getByRole("option", { name: "Not snoozed", exact: true })
+      .click();
+    await page
+      .getByRole("button", { name: "Save changes", exact: true })
+      .click();
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    await page.getByText("No snoozed findings.", { exact: true }).waitFor();
+    await audit("empty");
+    await pickInFindingsMenu(page, "Open");
+    await page.locator(`[data-finding-id="${finding.id}"]`).waitFor();
+    await page.goto(app.origin + `/#finding/${finding.id}`);
+    await pickInFindingMenu(page, "Snooze finding");
+    await page.getByLabel("Snooze", { exact: true }).click();
+    await page
+      .getByRole("option", { name: "Choose date and time", exact: true })
+      .click();
+    await page
+      .getByLabel("Snooze until", { exact: true })
+      .fill("2030-01-01T09:00");
+    const saveButton = page.getByRole("button", {
+      name: "Save snooze",
+      exact: true,
+    });
+    await saveButton.focus();
+    await page.keyboard.press("Enter");
+    await page.getByRole("dialog").getByRole("alert").waitFor();
+    assert(
+      await saveButton.evaluate((button) => button === document.activeElement),
+    );
+    await page.keyboard.press("Escape");
+    assert.equal(
+      await page
+        .getByRole("button", { name: "More actions", exact: true })
+        .evaluate((e) => e === document.activeElement),
+      true,
+    );
+    assert.deepEqual(errors, []);
+    checks.push(
+      `${width}px ${theme}: choose deadline, save failure/retry, reload, unsnooze, empty list, report action, invalid date and keyboard recovery.`,
+    );
+    await page.close();
+  }
   const soon = new Date(Date.now() + 1200).toISOString();
   await update(soon);
   await new Promise((resolve) => setTimeout(resolve, 1300));

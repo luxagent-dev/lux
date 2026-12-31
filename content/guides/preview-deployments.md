@@ -1,5 +1,6 @@
 ---
 title: Test every pull request on its preview
+summary: Set up Lux to test each preview and post the results on GitHub.
 description: Lux can test each GitHub pull request on its preview deployment and keep one comment with the results. What starts a check, what stops one, and what it can cost.
 perPull: 5
 defaultPerDay: 1
@@ -76,3 +77,5 @@ You need previews that report to GitHub as deployments. Vercel does this for you
 ```text
 Set up Lux to test this repository's preview deployments. Use an agent with a cost limit of $2, and allow 5 checks a day. Show me the settings before you save them.
 ```
+
+[See how Lux found a broken filter missing from the diff](/guides/beyond-code-review).

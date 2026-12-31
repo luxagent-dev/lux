@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { ReadError, useRead } from "./read-error.tsx";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
@@ -43,6 +44,11 @@ export function JiraConnection({
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const load = useCallback(async () => {
+    setStatus(await request<Status>("/api/integrations/jira"));
+  }, [request]);
+  const readError = useRead(load, "Could not load Jira.");
+  const unavailable = !!readError;
   useEffect(() => {
     onSummary(
       status?.connected
@@ -52,20 +58,12 @@ export function JiraConnection({
           }
         : status
           ? { state: "off", detail: "Not connected" }
-          : error
+          : unavailable
             ? { state: "unavailable" }
             : { state: "loading" },
     );
-  }, [status, error, onSummary]);
-  useEffect(() => {
-    void request<Status>("/api/integrations/jira")
-      .then(setStatus)
-      .catch((cause) =>
-        setError(
-          cause instanceof Error ? cause.message : "Could not load Jira.",
-        ),
-      );
-  }, [request]);
+  }, [status, unavailable, onSummary]);
+
   const act = async (action: () => Promise<Status>) => {
     setBusy(true);
     setError("");
@@ -191,6 +189,7 @@ export function JiraConnection({
           </Button>
         </div>
       )}
+      {readError && <ReadError {...readError} />}
       {error ? (
         <p className="form-error" role="alert">
           {error}
@@ -276,6 +275,7 @@ export function JiraFindingDialog({
               </Button>
               <Button
                 className="primary-action"
+                aria-busy={busy}
                 disabled={busy}
                 onClick={() => void create()}
               >

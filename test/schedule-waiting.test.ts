@@ -11,6 +11,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
+import { invalidateProviderKey } from "../src/provider-key-storage.ts";
 import { saveOpenAIKey } from "../src/account-openai.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import type { Agent } from "../src/domain.ts";
@@ -67,7 +68,6 @@ test(
     try {
       await migrate(pool);
       const store = new PostgresStore(`clerk:${randomUUID()}`);
-      await saveOpenAIKey(store, { apiKey: "sk-offline-test-key" });
       await store.query(
         "INSERT INTO lux_limits(owner,concurrent_runs,monthly_cents) VALUES($1,1,100000)",
         [store.owner],
@@ -106,6 +106,36 @@ test(
       const daily = {
         cronExpression: `${earlier.getUTCMinutes()} ${earlier.getUTCHours()} * * *`,
       };
+
+      // The schedule is valid even if its billing account is not ready.
+      const pending = await create("pending", daily);
+      await dispatch();
+      const skipped = await reload(pending);
+      assert.equal((await runs(pending)).length, 0);
+      assert.equal(skipped.skippedScheduledRuns, 1);
+      assert.equal(
+        skipped.lastScheduleSkipReason,
+        "Scheduled runs need your own AI key.",
+      );
+      assert.ok(skipped.nextRunAt && skipped.nextRunAt > Date.now());
+      await saveOpenAIKey(store, { apiKey: "sk-offline-test-key" });
+      await invalidateProviderKey(store, "openai");
+      await store.update("agent", pending.id, { nextRunAt: Date.now() - 1 });
+      await dispatch();
+      assert.equal(
+        (await reload(pending)).lastScheduleSkipReason,
+        "Your AI key was refused.",
+      );
+      assert.equal((await runs(pending)).length, 0);
+      await saveOpenAIKey(store, { apiKey: "sk-offline-test-key" });
+      await store.update("agent", pending.id, { nextRunAt: Date.now() - 1 });
+      await dispatch();
+      const recovered = await reload(pending);
+      assert.equal((await runs(pending)).length, 1);
+      assert.equal(recovered.lastScheduleSkipReason, undefined);
+      assert.equal(recovered.skippedScheduledRuns, 2);
+      await release();
+      await store.update("agent", pending.id, { cronExpression: undefined });
 
       // Two daily agents share a time and the workspace has one slot.
       const first = await create("first", daily);
@@ -195,6 +225,10 @@ test(
       assert.equal((await runs(broken)).length, 0);
       assert.equal(failed.scheduleWaitingSince, undefined);
       assert.equal(failed.skippedScheduledRuns, 1);
+      assert.match(
+        failed.lastScheduleSkipReason!,
+        /could not complete the request/,
+      );
 
       await mkdir("test-results", { recursive: true });
       await writeFile(

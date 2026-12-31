@@ -5,16 +5,50 @@ import {
   useEffect,
   useId,
   useState,
+  useSyncExternalStore,
   useTransition,
   type FormEvent,
   type ReactNode,
 } from "react";
+import { authUrl, localAuthRedirect } from "./auth-redirect.ts";
 import { Alert } from "./homepage/arc/alert.tsx";
 import { Button } from "./homepage/arc/button.tsx";
 import { FormField } from "./homepage/arc/form-field.tsx";
 import { PasswordInput } from "./homepage/arc/password-input.tsx";
 import { look } from "./homepage/account-look.ts";
 import type { FormResult } from "./local-session";
+
+function watchHash(update: () => void) {
+  window.addEventListener("hashchange", update);
+  return () => window.removeEventListener("hashchange", update);
+}
+
+export function LocalAuthLink({
+  redirectUrl,
+  owner,
+  className,
+  children,
+}: {
+  redirectUrl: string;
+  owner?: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
+  const hash = useSyncExternalStore(
+    watchHash,
+    () => window.location.hash,
+    () => "",
+  );
+  const path = localAuthRedirect(redirectUrl, hash);
+  const href = owner
+    ? authUrl("/sign-in", path) + "&password=owner"
+    : authUrl("/sso/start", path);
+  return (
+    <a className={className} href={href}>
+      {children}
+    </a>
+  );
+}
 
 export interface LocalAuthField {
   label: string;
@@ -77,7 +111,14 @@ export default function LocalAuthForm({
     start(async () => {
       const next = await action(result, data);
       setSubmitted(next);
-      if (next.destination) window.location.assign(next.destination);
+      // The fragment never leaves the browser here, so it keeps its search
+      // words. Leave explicit return addresses alone.
+      if (next.destination)
+        window.location.assign(
+          next.destination === "/" && hidden.redirect_url === "/"
+            ? "/" + window.location.hash
+            : next.destination,
+        );
     });
   }
 

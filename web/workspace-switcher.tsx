@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { ReadError, useRead } from "./read-error.tsx";
+import { useCallback, useState } from "react";
 import { useSidebar } from "@cloudflare/kumo/components/sidebar";
 import type { ColorScheme } from "./theme-script.ts";
 import { Button } from "./arc/button.tsx";
@@ -7,7 +8,7 @@ import { workspaceRoleLabels } from "../src/workspace-roles.ts";
 import type { WorkspaceSummary } from "../src/workspace-inputs.ts";
 import { navigate, type RequestFn } from "./model.ts";
 import { DownIcon, PlusIcon } from "./icons.tsx";
-import { selectWorkspace } from "./workspace-selection.ts";
+import { rememberWorkspace, selectWorkspace } from "./workspace-selection.ts";
 import { useClientReady } from "./ui.tsx";
 
 export type WorkspaceList = {
@@ -27,24 +28,21 @@ export function useWorkspaceList(
   scope?: string,
 ) {
   const [list, setList] = useState<{ scope?: string; value: WorkspaceList }>();
-  useEffect(() => {
-    if (!enabled) return;
-    let live = true;
-    void request<WorkspaceList>("/api/workspaces")
-      .then((loaded) => {
-        if (!live) return;
-        setList({ scope, value: loaded });
-        const current = loaded.workspaces.find(
-          (w) => w.owner === loaded.current,
-        );
-        if (current) sessionStorage.setItem(LABEL_KEY, workspaceName(current));
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, [request, enabled, scope]);
-  return list?.scope === scope ? list?.value : undefined;
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      const loaded = await request<WorkspaceList>("/api/workspaces");
+      if (signal.aborted) return;
+      setList({ scope, value: loaded });
+      const current = loaded.workspaces.find((w) => w.owner === loaded.current);
+      if (current) sessionStorage.setItem(LABEL_KEY, workspaceName(current));
+    },
+    [request, scope],
+  );
+  const error = useRead(enabled ? load : undefined);
+  return {
+    list: enabled && list?.scope === scope ? list?.value : undefined,
+    error,
+  };
 }
 
 export function workspaceName(
@@ -72,6 +70,7 @@ export function WorkspaceTile({
 /** The workspace's one menu: how Lux looks, its settings, where else to go. */
 export function WorkspaceMenu({
   list,
+  error,
   accountEmail,
   settings,
   theme,
@@ -80,9 +79,14 @@ export function WorkspaceMenu({
   signOut,
 }: {
   list?: WorkspaceList;
+  error?: ReturnType<typeof useRead>;
   accountEmail?: string;
   /** The settings page this person's role opens first. */
-  settings?: { label: string; open: () => void };
+  settings?: {
+    label: string;
+    early: { onPointerEnter: () => void; onFocus: () => void };
+    open: () => void;
+  };
   /** Read when the menu opens, so it is always the saved choice. */
   theme: () => ColorScheme | "system";
   setTheme: (theme: ColorScheme | "system") => void;
@@ -145,6 +149,7 @@ export function WorkspaceMenu({
         </Menu.Sub>
         {settings ? (
           <Menu.Item
+            {...settings.early}
             onClick={() => {
               if (isMobile) setOpenMobile(false);
               settings.open();
@@ -154,6 +159,7 @@ export function WorkspaceMenu({
           </Menu.Item>
         ) : null}
         {list || signOut ? <Menu.Separator /> : null}
+        {error && <ReadError menu {...error} />}
         {list ? (
           <Menu.Sub label="Switch workspace">
             <Menu.Group>
@@ -163,13 +169,21 @@ export function WorkspaceMenu({
                 onValueChange={(owner) => {
                   const next = list.workspaces.find((w) => w.owner === owner);
                   if (next && next.owner !== list.current)
-                    selectWorkspace(next.owner, next.personal);
+                    selectWorkspace(next.owner, next.personal, {
+                      slug: next.slug,
+                    });
                 }}
               >
                 {list.workspaces.map((workspace) => (
                   <Menu.RadioItem
                     key={workspace.owner}
                     value={workspace.owner}
+                    // Back can show a different workspace from the saved one.
+                    // Choosing the checked item does not fire onValueChange.
+                    onClick={() => {
+                      if (workspace.owner === list.current)
+                        rememberWorkspace(workspace.owner, workspace.personal);
+                    }}
                     icon={<WorkspaceTile name={workspaceName(workspace)} />}
                   >
                     <span className="arc-item-text">

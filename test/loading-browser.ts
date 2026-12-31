@@ -9,6 +9,7 @@
 // - A finding opened from a link shows a stand-in word as its title.
 // - A section or dialog loads as an unlabeled spinner or a dialog titled "Loading".
 // Screenshots and results land in artifacts/loading for review.
+import { releaseCases } from "../scripts/test-cases.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -38,6 +39,21 @@ const agent = app.store.insert(
 );
 const run = await app.runner.startRun(agent.id);
 app.store.update("run", run.id, { state: "completed" });
+const repository = app.store.insert(
+  "project",
+  projectSchema.parse({ origin: "https://github.com/northwind/invoices" }),
+);
+const repositoryAgent = app.store.insert(
+  "agent",
+  agentSchema.parse({ name: "Invoice code", projectId: repository.id }),
+);
+app.store.insert("run", {
+  ...app.store.get("run", run.id),
+  id: undefined,
+  agentId: repositoryAgent.id,
+  projectId: repository.id,
+  snapshot: { agent: repositoryAgent, project: repository },
+} as never);
 const finding = app.store.insert("finding", {
   projectId: project.id,
   runId: run.id,
@@ -53,6 +69,16 @@ const finding = app.store.insert("finding", {
   fingerprint: "loading-states",
 });
 
+async function agentButtons(page: Page) {
+  const box = async (role: "button" | "heading", name: string) =>
+    (await page.getByRole(role, { name, exact: true }).boundingBox())!;
+  return {
+    edit: await box("button", "Edit agent settings"),
+    run: await box("button", "Run now"),
+    title: await box("heading", "Open bugs"),
+  };
+}
+
 type Case = {
   name: string;
   hold: string | RegExp;
@@ -61,6 +87,8 @@ type Case = {
   setup?: (page: Page) => Promise<void>;
   // A locator that must not move between the loading and loaded states.
   anchor?: (page: Page) => ReturnType<Page["locator"]>;
+  // Boxes that must keep their place and size when the data arrives.
+  still?: typeof agentButtons;
   loaded?: (page: Page) => Promise<void>;
 };
 
@@ -138,10 +166,14 @@ const cases: Case[] = [
       await page.locator(".onboarding-body h1").waitFor();
     },
   })),
-  {
-    name: "agent-history",
+  // An agent that tests an app, and one that reads a repository.
+  ...[
+    ["agent-history", agent.id],
+    ["repository-agent-history", repositoryAgent.id],
+  ].map(([name, id]): Case => ({
+    name: name!,
     hold: "**/api/history/search",
-    path: `/#agent/${agent.id}`,
+    path: `/#agent/${id}`,
     setup: async (page) => {
       await page.route("**/api/state*", async (route) => {
         const response = await route.fetch();
@@ -156,14 +188,14 @@ const cases: Case[] = [
       await edit.waitFor();
       await page.getByText("Loading latest result…").waitFor();
       if (page.viewportSize()!.width <= 390) {
-        const box = await edit.boundingBox();
-        assert(box && box.width === box.height && box.width >= 44);
-        assert(box.x >= 0);
-        const pencil = await edit.locator("svg path").first().boundingBox();
-        const title = await page
-          .getByRole("heading", { name: "Open bugs", exact: true })
-          .boundingBox();
-        assert(pencil && title && Math.abs(pencil.x - title.x) <= 1);
+        // Edit and Run now are two equal buttons, easy to tap, under the title.
+        const { edit: box, run: start, title } = await agentButtons(page);
+        assert.equal(await edit.innerText(), "Edit");
+        assert(box.width >= 44 && box.height >= 44, JSON.stringify(box));
+        assert(Math.abs(box.width - start.width) <= 1);
+        assert.equal(box.height, start.height);
+        assert.equal(box.y, start.y);
+        assert(Math.abs(box.x - title.x) <= 1);
       }
       await page.getByRole("button", { name: "Run now", exact: true }).focus();
       await page.keyboard.press("Shift+Tab");
@@ -186,15 +218,14 @@ const cases: Case[] = [
       if (page.viewportSize()!.width <= 390)
         assert(focus.fits, "The keyboard outline fits inside the phone screen");
     },
-    anchor: (page) => page.getByRole("button", { name: "Edit agent settings" }),
+    still: agentButtons,
     loaded: async (page) => {
       await page
         .getByText("Loading latest result…")
         .waitFor({ state: "detached" });
       await page.locator(".agent-run-history a").first().waitFor();
     },
-  },
-
+  })),
   {
     name: "workspace",
     hold: "**/api/state",
@@ -325,143 +356,141 @@ const cases: Case[] = [
 const results: unknown[] = [];
 const failures: unknown[] = [];
 try {
-  for (const width of [320, 390, 1440])
-    for (const colorScheme of ["light", "dark"] as const)
-      for (const item of width === 320
-        ? cases.filter((item) => item.name === "agent-history")
-        : cases) {
-        const name = `${width}-${colorScheme}-${item.name}`;
-        const context = await browser.newContext({
-          viewport: { width, height: 900 },
-          colorScheme,
-        });
-        const page = await context.newPage();
-        const errors: string[] = [];
-        page.on("pageerror", (error) => errors.push(error.message));
-        await page.clock.install();
-        let release!: () => void;
-        const held = new Promise<void>((resolve) => {
-          release = resolve;
-        });
-        await page.route("**/api/account/webhooks", (route) =>
-          route.fulfill({ json: [] }),
-        );
-        await item.setup?.(page);
-        const history = item.name === "agents" || item.name === "runs";
-        let requests = 0;
-        let firstRequest: Request | undefined;
-        await page.route(item.hold, async (route) => {
-          if (history && ++requests > 1) return route.continue();
-          if (history) firstRequest = route.request();
-          await held;
-          if (history) return route.fulfill({ json: { items: [] } });
-          await route.continue();
-        });
-        try {
-          await page.goto(`${app.origin}${item.path}`);
-          await item.check(page);
-          // Placeholders wait 150ms, then fade in over 280ms of real time.
-          await page.clock.runFor(600);
-          await page.waitForTimeout(500);
-          await page.mouse.move(0, 0);
-          await page.screenshot({ path: `${output}/${name}-loading.png` });
-          const before = await item.anchor?.(page).boundingBox();
-          // Data waits offer a retry. Code chunks fail fast to an error view.
-          if (
-            ![
-              "create",
-              "join",
-              "invalid-project",
-              "agent-history",
-              "findings-code",
-              "section",
-              "dialog",
-            ].includes(item.name)
-          ) {
-            await page.clock.runFor(8000);
+  for (const [width, colorScheme] of releaseCases([320, 390, 1440], [
+    "light",
+    "dark",
+  ] as const))
+    for (const item of width === 320
+      ? cases.filter((item) => item.name.endsWith("agent-history"))
+      : cases) {
+      const name = `${width}-${colorScheme}-${item.name}`;
+      const context = await browser.newContext({
+        viewport: { width, height: 900 },
+        colorScheme,
+      });
+      const page = await context.newPage();
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      await page.clock.install();
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route("**/api/account/webhooks", (route) =>
+        route.fulfill({ json: [] }),
+      );
+      await item.setup?.(page);
+      const history = item.name === "agents" || item.name === "runs";
+      let requests = 0;
+      let firstRequest: Request | undefined;
+      await page.route(item.hold, async (route) => {
+        if (history && ++requests > 1) return route.continue();
+        if (history) firstRequest = route.request();
+        await held;
+        if (history) return route.fulfill({ json: { items: [] } });
+        await route.continue();
+      });
+      try {
+        await page.goto(`${app.origin}${item.path}`);
+        await item.check(page);
+        // Placeholders wait 150ms, then fade in over 280ms of real time.
+        await page.clock.runFor(600);
+        await page.waitForTimeout(500);
+        await page.mouse.move(0, 0);
+        await page.screenshot({ path: `${output}/${name}-loading.png` });
+        const before = await item.anchor?.(page).boundingBox();
+        const still = await item.still?.(page);
+        // Data waits offer a retry. Code chunks fail fast to an error view.
+        if (
+          ![
+            "create",
+            "join",
+            "invalid-project",
+            "agent-history",
+            "repository-agent-history",
+            "findings-code",
+            "section",
+            "dialog",
+          ].includes(item.name)
+        ) {
+          await page.clock.runFor(8000);
+          await page
+            .getByText("This is taking longer than usual.")
+            .first()
+            .waitFor();
+          assert(
             await page
-              .getByText("This is taking longer than usual.")
+              .getByRole("button", { name: "Try again" })
               .first()
-              .waitFor();
-            assert(
-              await page
-                .getByRole("button", { name: "Try again" })
-                .first()
-                .isVisible(),
+              .isVisible(),
+          );
+          await page.screenshot({ path: `${output}/${name}-slow.png` });
+          // The notice appears over a finding instead of pushing it down.
+          if (before && item.name.startsWith("finding")) {
+            const insets = await page.evaluate(() => {
+              const notice = document.querySelector(".slow-notice")!;
+              const box = notice.getBoundingClientRect();
+              if (!box.width || !box.height) throw new Error("Missing notice");
+              const icon = notice.querySelector("svg")!.getBoundingClientRect();
+              const text = document.createRange();
+              text.selectNodeContents(notice.querySelector("button")!);
+              return [
+                icon.left - box.left,
+                box.right - text.getBoundingClientRect().right,
+              ] as const;
+            });
+            assert.equal(
+              insets[0],
+              insets[1],
+              `${name}: uneven notice spacing`,
             );
-            await page.screenshot({ path: `${output}/${name}-slow.png` });
-            // The notice appears over a finding instead of pushing it down.
-            if (before && item.name.startsWith("finding")) {
-              const insets = await page.evaluate(() => {
-                const notice = document.querySelector(".slow-notice")!;
-                const box = notice.getBoundingClientRect();
-                if (!box.width || !box.height)
-                  throw new Error("Missing notice");
-                const icon = notice
-                  .querySelector("svg")!
-                  .getBoundingClientRect();
-                const text = document.createRange();
-                text.selectNodeContents(notice.querySelector("button")!);
-                return [
-                  icon.left - box.left,
-                  box.right - text.getBoundingClientRect().right,
-                ] as const;
-              });
-              assert.equal(
-                insets[0],
-                insets[1],
-                `${name}: uneven notice spacing`,
-              );
-              const waiting = await item.anchor!(page).boundingBox();
-              assert.equal(
-                waiting?.y,
-                before.y,
-                `${name}: the notice moved it`,
-              );
-            }
+            const waiting = await item.anchor!(page).boundingBox();
+            assert.equal(waiting?.y, before.y, `${name}: the notice moved it`);
           }
-          if (history) {
-            // Retry must read again while the first request is still stuck.
-            await page
-              .getByRole("button", { name: "Try again", exact: true })
-              .click();
-            await item.loaded!(page);
-            assert.equal(requests, 2);
-          }
-          release();
-          if (history) {
-            assert(firstRequest);
-            const response = await firstRequest.response();
-            assert(response);
-            assert.equal(await response.finished(), null);
-            await page.clock.runFor(32);
-          }
-          await item.loaded?.(page);
-          await page.clock.runFor(1000);
-          await page.waitForTimeout(300);
-          if (history) {
-            await item.loaded!(page);
-            assert.equal(requests, 2, "The late response starts no extra read");
-          }
-          if (before && item.anchor) {
-            const after = await item.anchor(page).boundingBox();
-            assert(after, `${name}: anchor is gone after loading`);
-            assert(
-              Math.abs(after.y - before.y) <= 1 &&
-                Math.abs(after.x - before.x) <= 1,
-              `${name}: anchor moved from ${JSON.stringify(before)} to ${JSON.stringify(after)}`,
-            );
-          }
-          await page.screenshot({ path: `${output}/${name}-loaded.png` });
-          assert.deepEqual(errors, []);
-          results.push({ name, passed: true });
-        } catch (cause) {
-          failures.push({ name, error: String(cause) });
-        } finally {
-          release();
-          await context.close();
         }
+        if (history) {
+          // Retry must read again while the first request is still stuck.
+          await page
+            .getByRole("button", { name: "Try again", exact: true })
+            .click();
+          await item.loaded!(page);
+          assert.equal(requests, 2);
+        }
+        release();
+        if (history) {
+          assert(firstRequest);
+          const response = await firstRequest.response();
+          assert(response);
+          assert.equal(await response.finished(), null);
+          await page.clock.runFor(32);
+        }
+        await item.loaded?.(page);
+        await page.clock.runFor(1000);
+        await page.waitForTimeout(300);
+        if (history) {
+          await item.loaded!(page);
+          assert.equal(requests, 2, "The late response starts no extra read");
+        }
+        if (before && item.anchor) {
+          const after = await item.anchor(page).boundingBox();
+          assert(after, `${name}: anchor is gone after loading`);
+          assert(
+            Math.abs(after.y - before.y) <= 1 &&
+              Math.abs(after.x - before.x) <= 1,
+            `${name}: anchor moved from ${JSON.stringify(before)} to ${JSON.stringify(after)}`,
+          );
+        }
+        if (still) assert.deepEqual(await item.still!(page), still, name);
+        await page.screenshot({ path: `${output}/${name}-loaded.png` });
+        assert.deepEqual(errors, []);
+        results.push({ name, passed: true });
+      } catch (cause) {
+        failures.push({ name, error: String(cause) });
+      } finally {
+        release();
+        await context.close();
       }
+    }
   await writeFile(
     `${output}/results.json`,
     JSON.stringify({ results, failures }, null, 2) + "\n",

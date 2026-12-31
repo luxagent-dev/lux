@@ -3,6 +3,7 @@
 // evade access checks; NO_PROXY is ignored; cancellation repeats a request;
 // every file of a page opens a new tunnel; files wait for each other in one
 // tunnel; a kept tunnel lets a private target through.
+import { testPort } from "./test-port.ts";
 import assert from "node:assert/strict";
 import { createServer } from "node:https";
 import { createServer as createProxy } from "node:http";
@@ -84,10 +85,7 @@ proxy.on("connect", (request, socket, head) => {
 await new Promise<void>((done) => proxy.listen(0, "127.0.0.1", done));
 const proxyPort = (proxy.address() as { port: number }).port;
 // This port has no server. Only the fixture proxy can route it to the TLS server.
-const unused = createProxy();
-await new Promise<void>((done) => unused.listen(0, "127.0.0.1", done));
-const unusedPort = (unused.address() as { port: number }).port;
-await new Promise<void>((done) => unused.close(() => done()));
+const unusedPort = await testPort();
 const origin = "https://localhost:" + unusedPort;
 const proxyUrl = "http://fixture:proxy-password@127.0.0.1:" + proxyPort;
 Object.assign(process.env, {

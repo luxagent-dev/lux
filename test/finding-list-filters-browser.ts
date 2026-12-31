@@ -5,10 +5,13 @@
 // them someone believes they see every finding while some are hidden, so each
 // step compares the rows with what the chips on screen say.
 // Uses the production Next server and PostgreSQL. Only sign-in is synthetic.
+import { releaseShare, testMatrix, testParts } from "../scripts/test-cases.mjs";
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import { chromium, type Page } from "playwright";
-import { clerkBuildFixture } from "./clerk-build-fixture.ts";
+import { clerkBuildFixture, refuseClerk } from "./clerk-build-fixture.ts";
 import { pickInFindingsMenu } from "./findings-page.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { performanceDatabase } from "./performance-database.ts";
@@ -25,6 +28,7 @@ type Seeded = {
 };
 type Queue = { projects: Record<string, string>; findings: Seeded[] };
 
+const parts = testParts("test/finding-list-filters-browser.ts");
 const database = await performanceDatabase();
 process.env.LUX_TEST_DATABASE_URL = database.url;
 const browser = await chromium.launch();
@@ -197,7 +201,7 @@ try {
       viewport: { width, height: 844 },
       reducedMotion: "reduce",
     });
-    await context.route(`${clerk.issuer}/**`, (route) => route.abort());
+    await context.route(`${clerk.issuer}/**`, refuseClerk);
     if (!entries)
       await context.addInitScript(() =>
         Object.defineProperty(window, "navigation", { value: undefined }),
@@ -283,6 +287,28 @@ try {
     };
     const found = ["All findings", "“cart”"];
 
+    if (entries) {
+      const { slug } = (
+        await pool.query("SELECT lux_workspace_slug($1) AS slug", [
+          workspace || owner,
+        ])
+      ).rows[0];
+      const filtered = `${origin}/${slug}/findings?severity=high&snooze=all`;
+      const expired = "q".repeat(43);
+      const refused = first.waitForResponse(
+        "**/api/findings/team/invites/accept",
+      );
+      await first.goto(filtered + "&findingInvite=" + expired);
+      const response = await refused;
+      assert.equal(response.request().postDataJSON().token, expired);
+      assert.equal(response.status(), 404);
+      await first.waitForURL(filtered);
+      await shows("keep filters after an expired invitation", [
+        "High",
+        "All findings",
+      ]);
+    }
+
     // From list to list, and back through all of them.
     await fresh();
     await shows("open the app", []);
@@ -292,6 +318,99 @@ try {
     await shows("open another project", [blog]);
     await search();
     await shows("open a search", found);
+    const copied = new URL(first.url());
+    assert.equal(copied.hash, "#?search=cart");
+    assert.equal(copied.search, "?snooze=all");
+    if (entries) {
+      const tab = await context.newPage();
+      await tab.addInitScript(() => {
+        new MutationObserver(() => {
+          if (
+            [
+              ...document.querySelectorAll<HTMLElement>(
+                ".finding-list-title a",
+              ),
+            ].some(
+              (row) =>
+                row.getClientRects().length &&
+                row.textContent?.includes("page is blank"),
+            )
+          )
+            document.documentElement.dataset.unfiltered = "true";
+        }).observe(document, {
+          subtree: true,
+          childList: true,
+          attributes: true,
+          attributeFilter: ["class", "data-elsewhere"],
+        });
+      });
+      await tab.goto(copied.href);
+      await shows("a copied search", found, { page: tab });
+      assert.equal(
+        await tab.locator("html").getAttribute("data-unfiltered"),
+        null,
+      );
+
+      // A session refresh redirects twice and returns to the same address.
+      // The browser keeps the fragment.
+      const target = origin + copied.pathname + copied.search;
+      const hops: string[] = [];
+      const refresh = createServer((req, res) => {
+        hops.push(req.url!);
+        res.writeHead(302, { Location: target }).end();
+      });
+      refresh.listen(0, "127.0.0.1");
+      await once(refresh, "listening");
+      try {
+        const address = refresh.address();
+        assert.ok(address && typeof address !== "string");
+        await tab.route(
+          target,
+          (route) =>
+            route.fulfill({
+              status: 307,
+              headers: {
+                location: "http://127.0.0.1:" + address.port + "/refresh",
+              },
+            }),
+          { times: 1 },
+        );
+        await tab.reload();
+        await shows("a session refresh", found, { page: tab });
+        assert.deepEqual(hops, ["/refresh"]);
+        assert.equal(tab.url(), copied.href);
+        assert.equal(
+          await tab.locator("html").getAttribute("data-unfiltered"),
+          null,
+        );
+      } finally {
+        refresh.close();
+      }
+      await tab.goto(target + "&search=coupon");
+      await shows("an old search link", ["All findings", "“coupon”"], {
+        page: tab,
+      });
+      assert.equal(tab.url(), target + "#?search=coupon");
+      await tab.goBack();
+      await shows("Back past the old link", found, { page: tab });
+      assert.equal(tab.url(), copied.href);
+
+      // These entries share the same path and filters. Only the words differ.
+      const coupon = ["All findings", "“coupon”"];
+      await go(address("search=coupon&snooze=all"), tab);
+      await shows("another search with the same filters", coupon, {
+        page: tab,
+      });
+      assert.equal(tab.url(), target + "#?search=coupon");
+      await tab.goBack();
+      await shows("Back to cart", found, { page: tab });
+      assert.equal(tab.url(), copied.href);
+      await tab.goForward();
+      await shows("Forward to coupon", coupon, { page: tab });
+      assert.equal(tab.url(), target + "#?search=coupon");
+      await tab.close();
+      await shows("the first tab kept its search", found);
+    }
     await first.goBack();
     await shows("Back to the second project", [blog]);
     await first.reload();
@@ -381,6 +500,8 @@ try {
       await first.locator("[data-finding-title]").waitFor();
       await first.goBack();
       await shows("Back past Runs and the finding keeps it", [hand.chip]);
+      await first.reload();
+      await shows("reload after both Back steps keeps it", [hand.chip]);
     }
 
     // The address of a list left behind still names the project whose filter
@@ -389,6 +510,12 @@ try {
       await fresh();
       await openProject(shop);
       await shows("a project, to change beside a finding", [shop]);
+      const firstProject = first.url();
+      assert.match(
+        new URL(firstProject).pathname,
+        /^\/[^/]+\/project\/1\//,
+        at,
+      );
       await open(`${shop} page is blank`);
       await first
         .getByRole("button", { name: `Remove project filter: ${shop}` })
@@ -403,11 +530,11 @@ try {
       await list.waitFor({ state: "detached" });
       for (let step = 0; step < 6; step++) {
         await first.goBack();
-        const { hash } = new URL(first.url());
-        if (hash.includes(mine.projects[shop]!)) break;
+        if (first.url() === firstProject) break;
       }
-      assert(
-        new URL(first.url()).hash.includes(mine.projects[shop]!),
+      assert.equal(
+        first.url(),
+        firstProject,
         `${at}: Back never reached the first project`,
       );
       await shows("Back to the list whose filter was removed", []);
@@ -434,12 +561,10 @@ try {
     await first.goBack();
     await shows("Back from a damaged address", ["Low"]);
     // A project that can't exist: typed, opened and reloaded.
-    for (const id of [
-      "",
-      "bad",
-      "9".repeat(5000),
-      "%00%22%3C%2F%F0%9F%90%9B",
-    ]) {
+    for (const id of releaseShare(
+      ["", "bad", "9".repeat(5000), "%00%22%3C%2F%F0%9F%90%9B"],
+      workspace ? 1 : 0,
+    )) {
       const says = async () => {
         await first
           .getByText("This finding view link has invalid filters")
@@ -495,7 +620,64 @@ try {
     await shows("second tab, no filters", [], { page: second });
     await second.close();
 
-    if (!workspace) {
+    if (workspace) {
+      // A company viewer cannot open another person's personal queue.
+      await fresh(
+        `#findings?workspaceOwner=${encodeURIComponent(owner)}&projectId=${queues.personal.projects["My Shop"]}&${usual}`,
+      );
+      await first.getByText("Can't load findings").first().waitFor();
+      if (entries) {
+        const invitation = await call(
+          "user_token_email_" + randomUUID(),
+          "POST",
+          "/findings/team/invites",
+          {
+            email: as.slice("user_token_email_".length) + "@example.test",
+            role: "member",
+          },
+        );
+        const code = new URL(invitation.inviteUrl).searchParams.get("token")!;
+        const row = mine.findings[0]!;
+        const { slug, number } = (
+          await pool.query(
+            "SELECT lux_workspace_slug(owner) AS slug, data->>'code' AS number FROM lux_records WHERE owner=$1 AND kind='finding' AND id=$2",
+            [workspace, row.id],
+          )
+        ).rows[0];
+        const destination = `${origin}/${slug}/finding/${number}/our-shop-cart-is-empty`;
+        const accept = "**/api/findings/team/invites/accept";
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        await first.route(accept, async (route) => {
+          await held;
+          await route.continue();
+        });
+        try {
+          const joined = first.waitForResponse(accept);
+          await first.goto(`${origin}/${slug}/findings?findingInvite=${code}`);
+          await first.getByText("Joining the findings queue").first().waitFor();
+          await first
+            .locator(".finding-list-title a", { hasText: row.title })
+            .click();
+          await first.waitForURL(destination);
+          release();
+          assert.equal((await joined).status(), 200);
+          await first.getByText("You joined the finding queue.").waitFor();
+          assert.equal(first.url(), destination);
+          assert.equal(
+            (await context.cookies()).find(
+              (cookie) => cookie.name === "lux_workspace",
+            )?.value,
+            company,
+          );
+        } finally {
+          release();
+          await first.unroute(accept);
+        }
+      }
+    } else {
       await fresh();
       await shows("before a saved view", []);
       await pickInFindingsMenu(first, "Saved views");
@@ -548,8 +730,8 @@ try {
       if (width === 1440) {
         await fresh();
         await list.waitFor();
-        await go(address(`severity=high&${usual}`));
-        await shows("a filter, to switch workspace", ["High"]);
+        await go(address(`severity=high&search=cart&${usual}`));
+        await shows("a filter, to switch workspace", ["High", "“cart”"]);
         const switchTo = async (name: RegExp) => {
           await first.locator(".lux-sidebar .workspace-switcher").click();
           await first
@@ -564,15 +746,27 @@ try {
           queue: queues.company,
         });
         await first.goBack();
-        await shows("Back in the other workspace", [], {
+        await shows("Back to the personal list", []);
+        await first.goForward();
+        await shows("Forward to the company list", [], {
           queue: queues.company,
         });
+        await first.goBack();
+        await shows("Back leaves the saved workspace alone", []);
+        const home = await context.newPage();
+        await home.goto(origin);
+        await shows("the saved company in a new tab", [], {
+          page: home,
+          queue: queues.company,
+        });
+        await home.close();
         await switchTo(/^Personal/);
-        await shows("and back again", []);
+        await shows("choose the already open personal workspace", []);
 
-        // An address of one workspace under another says that it can't open.
+        // History keeps the workspace that owned the project, even after
+        // choosing a different default for new tabs.
         await fresh();
-        await shows("start, before a project", []);
+        await shows("the saved personal workspace at the root", []);
         await openProject(shop);
         await shows("a project, to switch workspace", [shop]);
         await go("runs");
@@ -583,9 +777,16 @@ try {
           .filter({ hasText: "Northwind" })
           .waitFor();
         await first.goBack();
-        await first.getByText("Can't load findings").first().waitFor();
+        await shows("Back to the personal project", [shop]);
         await first.goBack();
-        await shows("Back to the start in the other workspace", [], {
+        await shows("Back to the personal list before the project", []);
+        await first.goForward();
+        await shows("Forward to the personal project", [shop]);
+        await first.goForward();
+        await first.waitForURL("**/northwind/runs");
+        await first.getByRole("heading", { name: "Runs", level: 1 }).waitFor();
+        await go("findings");
+        await shows("the company list after Forward", [], {
           queue: queues.company,
         });
 
@@ -624,20 +825,31 @@ try {
     await context.close();
   };
   // One person after the other, since reading a finding changes their list.
-  const people: Visit[][] = [
-    [
-      ["personal", user, "", 1440, true],
-      ["personal", user, "", 390, true],
-      ["personal", user, "", 1440, false],
-    ],
-    [
-      ["company viewer", viewer, company, 1440, true],
-      ["company viewer", viewer, company, 390, true],
-      ["company viewer", viewer, company, 390, false],
-    ],
-  ];
+  // A release covers each person, width and kind of browser, but not each mix.
+  const people: Visit[][] =
+    testMatrix() === "release"
+      ? [
+          [["personal", user, "", 1440, true]],
+          [["company viewer", viewer, company, 390, false]],
+        ]
+      : [
+          [
+            ["personal", user, "", 1440, true],
+            ["personal", user, "", 390, true],
+            ["personal", user, "", 1440, false],
+          ],
+          [
+            ["company viewer", viewer, company, 1440, true],
+            ["company viewer", viewer, company, 390, true],
+            ["company viewer", viewer, company, 390, false],
+          ],
+        ];
+  const [own, shared] = people;
   await Promise.all(
-    people.map(async (visits) => {
+    [
+      ...(parts.has("personal") ? [own!] : []),
+      ...(parts.has("viewer") ? [shared!] : []),
+    ].map(async (visits) => {
       for (const visit of visits) await walk(visit);
     }),
   );

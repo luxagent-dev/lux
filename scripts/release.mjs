@@ -186,6 +186,53 @@ assert.equal(
   "The canonical domain does not serve this deployment.",
 );
 await current();
+// Give the account pages only the time the required checks already take.
+const checksDone = new AbortController();
+const warmPage = async (path) => {
+  const signal = AbortSignal.any([
+    checksDone.signal,
+    AbortSignal.timeout(3000),
+  ]);
+  let status = "release-unconfirmed";
+  let stale = false;
+  try {
+    // Retry a stale response once immediately and once at the Discord retry interval.
+    for (const delay of [0, 0, 2000]) {
+      if (delay) await setTimeout(delay, undefined, { signal, ref: false });
+      signal.throwIfAborted();
+      const start = performance.now();
+      const page = await fetch(`https://luxagent.dev${path}`, {
+        credentials: "omit",
+        redirect: "manual",
+        signal,
+      });
+      const ttfb = Math.round(performance.now() - start);
+      // Next inserts the build ID on the opening html tag (see ci-vercel-build.mjs).
+      let prefix = "";
+      if (page.body) {
+        for await (const chunk of page.body) {
+          prefix += Buffer.from(chunk.subarray(0, 1024)).toString();
+          if (/<html[^>]*>/.test(prefix) || prefix.length >= 1024) break;
+        }
+      }
+      if (prefix.includes(`<html data-dpl-id="${sha.slice(0, 32)}"`)) {
+        console.log(`${path} status=${page.status} ttfb=${ttfb}ms`);
+        return;
+      }
+      stale = true;
+    }
+  } catch {
+    if (!stale)
+      status = checksDone.signal.aborted
+        ? "cancelled"
+        : signal.aborted
+          ? "timeout"
+          : "failed";
+  }
+  console.log(`${path} status=${status} ttfb=unavailable`);
+};
+void warmPage("/sign-in");
+void warmPage("/sign-up");
 const response = await fetch("https://luxagent.dev", {
   signal: AbortSignal.timeout(30000),
 });
@@ -239,6 +286,7 @@ Object.assign(receipt, {
   canonicalStatus: response.status,
 });
 await saveReceipt();
+checksDone.abort();
 console.log(
   JSON.stringify({
     sha,

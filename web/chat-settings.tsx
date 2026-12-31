@@ -1,5 +1,7 @@
 "use client";
 
+import { ReadError, useRead } from "./read-error.tsx";
+import { workspaceApi } from "./workspace-api.ts";
 import {
   useCallback,
   useEffect,
@@ -140,7 +142,9 @@ function ChatDestination({
       choice: choice === "me" ? "me" : "channel",
     });
     if (agentId) params.set("agentId", agentId);
-    leaveFor(`/api/integrations/notifications/${kind}/start?${params}`);
+    leaveFor(
+      workspaceApi(`/api/integrations/notifications/${kind}/start?${params}`),
+    );
   };
   const notificationChoice = (
     <Select
@@ -477,24 +481,21 @@ function EmailDestination({
     setRecipients(saved.recipients);
   }, [request]);
   const available = email?.available;
-  useEffect(() => {
-    if (available)
-      void loadRecipients().catch((cause) =>
-        setError(
-          cause instanceof Error
-            ? cause.message
-            : "Could not load other people.",
-        ),
-      );
-  }, [available, loadRecipients]);
-  useEffect(() => {
-    void request<{ available: boolean; address?: string }>(
-      "/api/account/webhook/email",
-    )
-      .then(setEmail)
-      .catch(() => setEmail({ available: false }));
+  const recipientsError = useRead(
+    available ? loadRecipients : undefined,
+    "Could not load other people.",
+  );
+  const loadEmail = useCallback(async () => {
+    setEmail(
+      await request<{ available: boolean; address?: string }>(
+        "/api/account/webhook/email",
+      ),
+    );
   }, [request]);
+  const emailError = useRead(loadEmail);
+  const unavailable = !!emailError;
   useEffect(() => {
+    if (unavailable) return onSummary({ state: "unavailable" });
     if (!email) return onSummary({ state: "loading" });
     if (!email.available) return onSummary({ state: "hidden" });
     const others =
@@ -510,7 +511,8 @@ function EmailDestination({
           : "connected",
       detail: own ? (others.length ? `${own} and ${people}` : own) : people,
     });
-  }, [email, recipients, status, onSummary]);
+  }, [email, recipients, status, onSummary, unavailable]);
+  if (emailError) return <ReadError {...emailError} />;
   if (!email?.available) return null;
   const act = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -593,6 +595,7 @@ function EmailDestination({
           {error}
         </p>
       ) : null}
+      {recipientsError && <ReadError {...recipientsError} />}
       {recipients ? (
         <EmailRecipients
           recipients={recipients}
@@ -606,7 +609,11 @@ function EmailDestination({
 }
 
 export function ConnectionsDialog({
+  restart,
+  notice,
+  dismissNotice,
   request,
+  canManageEmail,
   close,
   notify,
   agentId,
@@ -620,16 +627,24 @@ export function ConnectionsDialog({
   notify: (message: string) => void;
   agentId?: string;
   deploymentAgentId?: string;
+  restart?: "github" | "linear";
+  notice?: ReactNode;
+  dismissNotice?: () => void;
+  canManageEmail: boolean;
   agents: Agent[];
   projects: Project[];
   hosted: boolean;
 }) {
   const [activeService, setActiveService] = useState<ServiceId>(
-    deploymentAgentId && hosted ? "deployments" : "slack",
+    restart === "linear"
+      ? "linear"
+      : (deploymentAgentId || restart === "github") && hosted
+        ? "deployments"
+        : "slack",
   );
   // On a phone the list and the selected service take turns on screen.
   const [showDetail, setShowDetail] = useState(
-    Boolean(deploymentAgentId && hosted),
+    Boolean(restart || (deploymentAgentId && hosted)),
   );
   const [reported, setReported] = useState<
     Partial<Record<ReportedId, ConnectionSummary>>
@@ -646,29 +661,27 @@ export function ConnectionsDialog({
       deployments: reporter("deployments"),
     };
   }, []);
-  const [statuses, setStatuses] = useState<WebhookStatus[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  const [loadError, setLoadError] = useState(false);
+  const [destinations, setDestinations] = useState<WebhookStatus[]>();
+  const loaded = destinations !== undefined;
+  const statuses = destinations ?? [];
   const [kind, setKind] = useState<Kind>("automation");
   const [target, setTarget] = useState("");
   const [secret, setSecret] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const refresh = useCallback(async () => {
-    setStatuses(await request<WebhookStatus[]>("/api/account/webhooks"));
-    setLoaded(true);
-    setLoadError(false);
-  }, [request]);
-  useEffect(() => {
-    void refresh().catch((cause) => {
-      setLoadError(true);
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "Could not load connection settings.",
-      );
-    });
-  }, [refresh]);
+  const refresh = useCallback(
+    async (signal?: AbortSignal) => {
+      const next = await request<WebhookStatus[]>("/api/account/webhooks");
+      if (!signal?.aborted) setDestinations(next);
+    },
+    [request],
+  );
+  // Saving a destination can finish the initial load without a retry.
+  const webhookError = useRead(
+    loaded ? undefined : refresh,
+    "Could not load connection settings.",
+  );
+  const loadError = !!webhookError;
   const save = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true);
@@ -713,7 +726,11 @@ export function ConnectionsDialog({
       loaded,
       loadError,
     ),
-    email: reported.email ?? { state: "loading" },
+    email: !canManageEmail
+      ? { state: "hidden" }
+      : reported.email?.state === "off" && !loaded
+        ? { state: loadError ? "unavailable" : "loading" }
+        : (reported.email ?? { state: "loading" }),
     webhook: loadError
       ? { state: "unavailable" }
       : !loaded
@@ -729,11 +746,17 @@ export function ConnectionsDialog({
                   : `${otherStatuses.length} destinations`,
             }
           : { state: "off", detail: "Not connected" },
-    linear: reported.linear ?? { state: "loading" },
+    linear:
+      restart === "linear"
+        ? { state: "attention", detail: "Couldn’t connect" }
+        : (reported.linear ?? { state: "loading" }),
     jira: reported.jira ?? { state: "loading" },
-    deployments: hosted
-      ? (reported.deployments ?? { state: "loading" })
-      : { state: "hidden" },
+    deployments:
+      restart === "github"
+        ? { state: "attention", detail: "Couldn’t connect" }
+        : hosted
+          ? (reported.deployments ?? { state: "loading" })
+          : { state: "hidden" },
   };
   const panels: Record<ServiceId, ReactNode> = {
     slack: null,
@@ -871,6 +894,11 @@ export function ConnectionsDialog({
           ) : null}
         </div>
       </form>
+      {error ? (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      ) : null}
     </div>
   );
   const visible = (id: ServiceId) => summaries[id].state !== "hidden";
@@ -910,6 +938,7 @@ export function ConnectionsDialog({
                               activeService === id ? "true" : undefined
                             }
                             onClick={() => {
+                              if (restart) dismissNotice?.();
                               setActiveService(id);
                               setShowDetail(true);
                             }}
@@ -937,6 +966,17 @@ export function ConnectionsDialog({
                       );
                     })}
                   </ul>
+                  {group.ids.includes("webhook") && webhookError && (
+                    <div className="connections-error">
+                      {webhookError.status === 403 && !canManageEmail ? (
+                        <span className="muted">
+                          An admin manages bug alerts.
+                        </span>
+                      ) : (
+                        <ReadError {...webhookError} />
+                      )}
+                    </div>
+                  )}
                 </div>
               ) : null;
             })}
@@ -946,7 +986,10 @@ export function ConnectionsDialog({
               variant="ghost"
               className="connections-back"
               icon={<PreviousIcon aria-hidden="true" />}
-              onClick={() => setShowDetail(false)}
+              onClick={() => {
+                if (restart) dismissNotice?.();
+                setShowDetail(false);
+              }}
             >
               All connections
             </Button>
@@ -961,16 +1004,11 @@ export function ConnectionsDialog({
                   <ServiceMark id={id} size={20} />
                   {serviceNames[id]}
                 </h3>
-                {panels[id]}
+                {activeService === id && notice ? notice : panels[id]}
               </section>
             ))}
           </div>
         </div>
-        {error ? (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        ) : null}
       </DialogFrame>
     </Dialog.Root>
   );

@@ -1,4 +1,10 @@
 import { acceptedModel, commandWords } from "./model-command.ts";
+import {
+  commandTarget,
+  typedAddress,
+  typedAddressMessage,
+  wholeRepositoryMessage,
+} from "./repository-address.ts";
 // Shared by web, chat and CLI. API handlers remain the owners of validation,
 // authorization, admission and transitions; commands only describe requests.
 export type AdvancedRequest = { method: string; path: string; body?: unknown };
@@ -86,7 +92,8 @@ export function parseAdvancedCommand(text: string): AdvancedRequest | null {
   if (/^launch(?:\s|$)/i.test(value)) {
     const match = value.match(/^launch\s+(\S+)(?:\s+([\s\S]+))?$/i);
     if (!match) throw Error("Use launch <URL> [agent settings as JSON].");
-    const url = new URL(match[1]!.replace(/^<|>$/g, ""));
+    const url = typedAddress(match[1]!);
+    if (!url) throw Error(typedAddressMessage);
     if (
       !["http:", "https:"].includes(url.protocol) ||
       url.username ||
@@ -97,6 +104,9 @@ export function parseAdvancedCommand(text: string): AdvancedRequest | null {
       throw Error(
         "Use an HTTP(S) URL without credentials, query, or fragment.",
       );
+    const target = commandTarget(url);
+    if (!target) throw Error(wholeRepositoryMessage);
+    const { origin, ...agent } = target;
     const settings = match[2]?.startsWith("--")
       ? (() => {
           const flags = commandWords(match[2]);
@@ -123,8 +133,8 @@ export function parseAdvancedCommand(text: string): AdvancedRequest | null {
       method: "POST",
       path: "/setup",
       body: {
-        project: { origin: url.origin },
-        agent: { name: url.hostname, ...settings },
+        project: { origin },
+        agent: { ...agent, ...settings },
         start: true,
         reuseProject: true,
       },
@@ -159,8 +169,21 @@ export function parseAdvancedCommand(text: string): AdvancedRequest | null {
 export async function resolveAdvancedCommand(
   text: string,
   agents: (name: string) => Promise<{ id: string; name: string }[]>,
+  options: { showsScheduleChanges?: boolean } = {},
 ): Promise<AdvancedRequest | null> {
   const parsed = parseAdvancedCommand(text);
+  // Web and chat commands show only the error message, not the list to review.
+  if (
+    !options.showsScheduleChanges &&
+    parsed?.method === "PATCH" &&
+    /^\/(?:v1\/)?account\/launch-defaults\/?$/.test(parsed.path) &&
+    parsed.body &&
+    typeof parsed.body === "object" &&
+    "confirmScheduleChanges" in parsed.body
+  )
+    throw Error(
+      "Use the API or CLI to confirm the switch from Lux credits to a provider key.",
+    );
   if (parsed) return parsed;
   const command = text.trim().split(/\s/, 1)[0]?.toLowerCase();
   const isModel = command === "model",

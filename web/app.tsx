@@ -1,6 +1,29 @@
 "use client";
-import { replaceAddress } from "./address.ts";
+import {
+  creditsModel,
+  creditsOffered,
+  keyMissing,
+  ScheduleCredits,
+  ScheduleKey,
+  type OpenProviderKeys,
+} from "./schedule/schedule-key.tsx";
+import { openWorkspace, searchPath, workspaceApi } from "./workspace-api.ts";
+import {
+  isSearchPath,
+  pagePath,
+  sharedFindingPath,
+  clearConnectionResult,
+  takeConnectionRestart,
+} from "../src/page-address.ts";
+import { followPagePaths } from "./page-paths.ts";
+import {
+  dashboardAddress,
+  dashboardHash,
+  hasPageHash,
+  replaceAddress,
+} from "./address.ts";
 import { findingHref } from "./finding-address.ts";
+import { readFindingTeam } from "./finding-team.ts";
 import { NewRunMenu } from "./new-run-menu.tsx";
 import {
   savedColorScheme,
@@ -22,7 +45,12 @@ import { reportBrowserError } from "./browser-diagnostics.ts";
 import { renewSession } from "./session-renewal.ts";
 import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
 
-import { scheduleEnabled } from "../src/schedule-limits.ts";
+import {
+  scheduleCreditsShort,
+  scheduleEnabled,
+  scheduleKeyRequired,
+  scheduleKeyRefused,
+} from "../src/schedule-limits.ts";
 import {
   agentListGroup,
   agentListGroups,
@@ -45,9 +73,11 @@ import { mergeRunDetail, newestRunRecord } from "../src/run-detail-updates.ts";
 import { HistoryProvider, PagedHistory, HistorySelect } from "./history.tsx";
 
 import {
-  DEFAULT_MODEL,
   MODELS,
+  PROVIDERS,
+  runModel,
   modelProvider,
+  type ModelId,
   type ProviderId,
 } from "../src/models.ts";
 import { EXECUTIONS } from "../src/execution.ts";
@@ -62,6 +92,7 @@ import {
 import { FindingFixStatus } from "./finding-fix-status.tsx";
 import { FindingTagList, FindingTagsField } from "./finding-tags.tsx";
 import { copyFindingReport, webUrl } from "./finding-links.tsx";
+import { FindingSource } from "./finding-code.tsx";
 import {
   FindingEvidence,
   FindingLog,
@@ -84,7 +115,6 @@ import { Menu } from "./arc/menu.tsx";
 import { Select as ArcSelect } from "./arc/select.tsx";
 import {
   Suspense,
-  lazy,
   use,
   useCallback,
   useEffect,
@@ -98,14 +128,14 @@ import {
   type ReactNode,
   type ReactElement,
   type RefObject,
-  type ReactPromise,
   useSyncExternalStore,
   type MouseEvent,
 } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
-import { Collapsible } from "./ui.tsx";
-import { describeCron, zoneLabel } from "./schedule-form.ts";
+import { Collapsible, CloseButton } from "./ui.tsx";
+import { RetryButton } from "./read-error.tsx";
+import { describeCron, zoneLabel } from "./schedule/schedule-form.ts";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
 import { Empty } from "@cloudflare/kumo/components/empty";
@@ -138,6 +168,7 @@ import {
   KeyIcon,
   HistoryIcon,
   SearchIcon,
+  AppIcon,
   PlusIcon,
   AgentIcon,
   TokenIcon,
@@ -172,6 +203,12 @@ import type {
   Finding,
   Run,
 } from "../src/domain.ts";
+import {
+  projectRepository,
+  runningApps,
+  targetName,
+  writtenTask,
+} from "../src/repository-address.ts";
 import type { Confirmation } from "./dialogs.tsx";
 import type { EditorState } from "./editor.tsx";
 import {
@@ -193,6 +230,7 @@ import {
   scopePurposeLabels,
   scopeEffectLabels,
   type Detail,
+  type RunResults,
   type CostReport,
   type FindingQueueDetail,
   type FindingQueueHistoryItem,
@@ -227,9 +265,12 @@ import {
   type RunStartProgress,
 } from "./ui.tsx";
 
-import { FirstTest, QuickStart } from "./quickstart.tsx";
+import { QuickStart } from "./quickstart.tsx";
+import { FirstInvestigation } from "./first-investigation.tsx";
+import { connectGithub } from "./connect-github.ts";
+import type { RepositoryChoice } from "./repository-picker.tsx";
 
-import { DeferredContent } from "./deferred.tsx";
+import { DeferredContent, lazy, loadOnce } from "./deferred.tsx";
 import { editorTitle } from "./editor-title.ts";
 import {
   forgetFindingView,
@@ -239,12 +280,11 @@ import {
   findingListHref,
 } from "./finding-view-memory.ts";
 import { FindingCrumbs } from "./finding-crumbs.tsx";
-import { findingAge } from "./finding-list.tsx";
+import { findingAge, findingState } from "./finding-list.tsx";
 import { pageKey } from "./page-keys.ts";
 import { lastSearchHref } from "./last-search.ts";
 import type { LinearActions } from "./linear.tsx";
 import { FindingStateMark } from "./finding-state-mark.tsx";
-import { LockedFeature } from "./locked-feature.tsx";
 import { SeverityMark } from "./severity-mark.tsx";
 import {
   AutomaticFixesPlaceholder,
@@ -268,23 +308,7 @@ import { CheckTests } from "./check-tests.tsx";
 import { onPageReturn, pageAttended } from "./attention.ts";
 
 type DetailParts = typeof import("./detail-parts.ts");
-// React's use() reads status and value, so once the chunk has loaded every
-// caller gets it without suspending. Callers always call use(): skipping it
-// after the first load changes the hooks React replays and it warns.
-let detailPartsLoad: ReactPromise<DetailParts> | undefined;
-function detailParts() {
-  if (!detailPartsLoad) {
-    const load = import("./detail-parts.ts");
-    detailPartsLoad = load;
-    void load.then((parts) => {
-      detailPartsLoad = Object.assign(load, {
-        status: "fulfilled" as const,
-        value: parts,
-      });
-    });
-  }
-  return detailPartsLoad;
-}
+const detailParts = loadOnce<DetailParts>(() => import("./detail-parts.ts"));
 // DetailPage waits for the chunk once; after that each part renders at once,
 // so opening a menu or panel never swaps the page back to its skeleton.
 function detailPart<P extends object>(
@@ -322,13 +346,15 @@ const FindingSnoozeDialog = lazy(() =>
   })),
 );
 
+const loadMembers = () => import("./workspace-members.tsx");
 const WorkspaceMembers = lazy(() =>
-  import("./workspace-members.tsx").then((m) => ({
+  loadMembers().then((m) => ({
     default: m.WorkspaceMembers,
   })),
 );
+const loadManagement = () => import("./workspace-management.tsx");
 const WorkspaceRename = lazy(() =>
-  import("./workspace-management.tsx").then((m) => ({
+  loadManagement().then((m) => ({
     default: m.WorkspaceRename,
   })),
 );
@@ -400,15 +426,17 @@ const Tabs = lazy(() =>
     default: module.Tabs,
   })),
 );
+const loadUsage = () => import("./usage.tsx");
 const UsagePage = lazy(() =>
-  import("./usage.tsx").then((module) => ({ default: module.UsagePage })),
+  loadUsage().then((module) => ({ default: module.UsagePage })),
 );
 const loadReviews = () => import("./reviews.tsx");
 const Reviews = lazy(() =>
   loadReviews().then((module) => ({ default: module.Reviews })),
 );
+const loadCheckList = () => import("./check-list.tsx");
 const CheckList = lazy(() =>
-  import("./check-list.tsx").then((module) => ({ default: module.CheckList })),
+  loadCheckList().then((module) => ({ default: module.CheckList })),
 );
 const CheckPage = lazy(() =>
   import("./check-page.tsx").then((module) => ({ default: module.CheckPage })),
@@ -423,8 +451,9 @@ const FixSettingsDialog = lazy(() =>
     default: module.FixSettingsDialog,
   })),
 );
+const loadRepairs = () => import("./repairs.tsx");
 const Repairs = lazy(() =>
-  import("./repairs.tsx").then((module) => ({ default: module.Repairs })),
+  loadRepairs().then((module) => ({ default: module.Repairs })),
 );
 const RegressionSettingsDialog = lazy(() =>
   import("./regression-tests.tsx").then((module) => ({
@@ -445,9 +474,15 @@ const ContinueRunDialog = lazy(() =>
     default: module.ContinueRunDialog,
   })),
 );
+const loadDialogs = () => import("./dialogs.tsx");
 const OpenAISettingsDialog = lazy(() =>
-  import("./dialogs.tsx").then((module) => ({
+  loadDialogs().then((module) => ({
     default: module.OpenAISettingsDialog,
+  })),
+);
+const SwitchModelDialog = lazy(() =>
+  import("./dialogs.tsx").then((module) => ({
+    default: module.SwitchModelDialog,
   })),
 );
 const PreflightDialog = lazy(() =>
@@ -463,16 +498,30 @@ const WorkspaceDialog = lazy(() =>
     default: module.WorkspaceDialog,
   })),
 );
+const loadConnections = () => import("./chat-settings.tsx");
 const ConnectionsDialog = lazy(() =>
-  import("./chat-settings.tsx").then((module) => ({
+  loadConnections().then((module) => ({
     default: module.ConnectionsDialog,
   })),
 );
-const EditorDialog = lazy(() =>
-  import("./editor.tsx").then((module) => ({ default: module.EditorDialog })),
+const loadInvestigation = () => import("./investigation.tsx");
+const InvestigationDialog = lazy(() =>
+  loadInvestigation().then((module) => ({
+    default: module.InvestigationDialog,
+  })),
 );
+const RunningAppDialog = lazy(() =>
+  import("./running-app.tsx").then((module) => ({
+    default: module.RunningAppDialog,
+  })),
+);
+const loadEditor = () => import("./editor.tsx");
+const EditorDialog = lazy(() =>
+  loadEditor().then((module) => ({ default: module.EditorDialog })),
+);
+const loadAgentAccess = () => import("./agent-connection.tsx");
 const AgentConnectionDialog = lazy(() =>
-  import("./agent-connection.tsx").then((module) => ({
+  loadAgentAccess().then((module) => ({
     default: module.AgentConnectionDialog,
   })),
 );
@@ -481,11 +530,34 @@ const JiraFindingDialog = lazy(() =>
     default: module.JiraFindingDialog,
   })),
 );
+const loadLinear = () => import("./linear.tsx");
 const LinearFindingAction = lazy(() =>
-  import("./linear.tsx").then((module) => ({
+  loadLinear().then((module) => ({
     default: module.LinearFindingAction,
   })),
 );
+
+// The page in the address starts loading its code as soon as this file runs,
+// not after the workspace has arrived and React has taken over the page. A
+// failed early load is ignored here; showing the page reports it.
+const pageCode: Record<string, () => PromiseLike<unknown>> = {
+  finding: detailParts,
+  agent: detailParts,
+  run: detailParts,
+  reviews: loadReviews,
+  checks: loadCheckList,
+  usage: loadUsage,
+};
+if (typeof window !== "undefined") {
+  const { hash, pathname } = window.location;
+  // "#runs", "/reviews", or "/workspace/runs".
+  const [first, second] = (
+    hasPageHash() ? hash.slice(1) : pathname.slice(1)
+  ).split(/[/?]/);
+  const page = (hasPageHash() || !second ? first : second) ?? "";
+  if (Object.hasOwn(pageCode, page))
+    void Promise.resolve(pageCode[page]!()).catch(() => undefined);
+}
 
 // How long a run read started from a resting pointer stays usable.
 const RUN_PRELOAD_MS = 10000;
@@ -511,8 +583,11 @@ const openSection = (path: (typeof navigationItems)[number]["path"]) => {
 };
 // The same page as a link. It works before the page's code has started, and
 // opens in a new tab.
-const sectionHref = (path: (typeof navigationItems)[number]["path"]) =>
-  path === "reviews" ? "/reviews" : `/#${path}`;
+const sectionHref = (
+  path: (typeof navigationItems)[number]["path"],
+  slug?: string,
+) =>
+  slug ? pagePath(slug, path) : path === "reviews" ? "/reviews" : `/#${path}`;
 /** Opens a link's page here, unless a new tab or window was asked for. */
 const follow = (open: () => void) => (event: MouseEvent) => {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -522,6 +597,17 @@ const follow = (open: () => void) => (event: MouseEvent) => {
 const prefetchSection = (path: (typeof navigationItems)[number]["path"]) => {
   void sectionCode[path]?.().catch(() => undefined);
 };
+/** The same for a button that opens a page or a dialog. */
+const early = (load?: () => Promise<unknown>) => {
+  const start = () => void load?.().catch(() => undefined);
+  return { onPointerEnter: start, onFocus: start };
+};
+const settingsCode = (state: State) => () =>
+  !state.permissions
+    ? loadDialogs()
+    : state.permissions.includes("admin")
+      ? Promise.all([loadDialogs(), loadManagement()])
+      : loadMembers();
 
 type DialogName =
   | "command"
@@ -555,6 +641,10 @@ function useRoute() {
 let focusedLink = "";
 
 export function Dashboard({
+  resolveAddress,
+  selectedOwner,
+  selectedSlug,
+  projectNumbers,
   accountAction,
   accountEmail,
   signOut,
@@ -562,6 +652,10 @@ export function Dashboard({
   initialState,
   initialError,
 }: {
+  resolveAddress?: Parameters<typeof followPagePaths>[1];
+  selectedOwner?: string;
+  selectedSlug?: string;
+  projectNumbers?: Record<string, string>;
   accountAction?: ReactElement;
   accountEmail?: string;
   signOut?: () => void;
@@ -593,7 +687,15 @@ export function Dashboard({
   // Start the detail chunk with the page's data request, not after it.
   useEffect(() => {
     if (["run", "agent", "finding"].includes(route.name)) void detailParts();
+    // The fix panel and the Linear action make their own requests, so their
+    // code comes with the page too. A failed early load is ignored here;
+    // showing the part reports it.
+    if (["agent", "finding"].includes(route.name))
+      void loadRepairs().catch(() => undefined);
+    if (route.name === "finding") void loadLinear().catch(() => undefined);
   }, [route.name]);
+  const [restartProvider, setRestartProvider] =
+    useState<ReturnType<typeof takeConnectionRestart>>();
   const [notice, setNoticeState] = useState({
     message: initialError || "",
     variant: "error" as "error" | "default",
@@ -649,6 +751,11 @@ export function Dashboard({
   const [regressionEditorId, setRegressionEditorId] = useState<string>();
   const [editor, setEditor] = useState<EditorState>();
   const [quickStartOpen, setQuickStartOpen] = useState(false);
+  // The new investigation form, and the repository it starts with.
+  const [investigation, setInvestigation] = useState<{
+    initial?: RepositoryChoice;
+  }>();
+  const [runningAppFor, setRunningAppFor] = useState<string>();
   const [dialog, setDialog] = useState<DialogName>();
   const [keyProvider, setKeyProvider] = useState<ProviderId>("openai");
   useEffect(() => {
@@ -693,6 +800,7 @@ export function Dashboard({
   const [alertAgentId, setAlertAgentId] = useState<string>();
   const closeConnections = () => {
     setDialog(undefined);
+    setRestartProvider(undefined);
     setAlertAgentId(undefined);
     setDeploymentAgentId(undefined);
   };
@@ -706,6 +814,10 @@ export function Dashboard({
   const [resumeLinearFindingId, setResumeLinearFindingId] = useState<string>();
   const [preflightAgent, setPreflightAgent] = useState("");
   const [reviewBillingKey, setReviewBillingKey] = useState(false);
+  const [modelSwitch, setModelSwitch] = useState<{
+    agent: Agent;
+    model: ModelId;
+  }>();
   const [preflightCredits, setPreflightCredits] = useState({
     offered: false,
     preferred: false,
@@ -763,6 +875,7 @@ export function Dashboard({
           method,
           headers: {
             "Content-Type": "application/json",
+            ...(selectedOwner ? { "X-Lux-Workspace": selectedOwner } : {}),
             ...(csrf.current ? { "X-Lux-Csrf": csrf.current } : {}),
             ...headers,
           },
@@ -791,6 +904,8 @@ export function Dashboard({
         setSession("expired");
         setDialog(undefined);
         setEditor(undefined);
+        setInvestigation(undefined);
+        setRunningAppFor(undefined);
         setQuickStartOpen(false);
         setRegressionEditorId(undefined);
         setPreflightAgent("");
@@ -826,9 +941,25 @@ export function Dashboard({
         );
       return result;
     },
-    [signingOut],
+    [selectedOwner, signingOut],
   );
-  const workspaces = useWorkspaceList(request, !!state?.hosted, state?.csrf);
+  const { list: workspaces, error: workspaceError } = useWorkspaceList(
+    request,
+    !!state?.hosted,
+    state?.csrf,
+  );
+  useEffect(() => {
+    if (!resolveAddress) return;
+    // Back can arrive before the switcher loads. The server already named
+    // the open workspace, so its list and filters can be restored at once.
+    if (workspaces) return followPagePaths(workspaces, resolveAddress, request);
+    if (selectedOwner && selectedSlug)
+      return followPagePaths(
+        { current: selectedOwner, slug: selectedSlug },
+        resolveAddress,
+        request,
+      );
+  }, [workspaces, resolveAddress, request, selectedOwner, selectedSlug]);
 
   // Resting the pointer on a run link, or moving keyboard focus to one, starts
   // reading that run so it opens without waiting. A read is used once, within
@@ -872,7 +1003,12 @@ export function Dashboard({
   }, [request]);
 
   const refresh = useCallback(
-    (forceQueueFinding = false, stateOnly = false, ifChanged = false) => {
+    (
+      forceQueueFinding = false,
+      stateOnly = false,
+      ifChanged = false,
+      routeOnly = false,
+    ) => {
       // Queued -> workspace read (with the run, agent or finding page's
       // reads) -> current route read -> settled.
       // Navigation skips obsolete route reads; workspace updates still publish.
@@ -926,14 +1062,14 @@ export function Dashboard({
           read?.catch(() => undefined);
         try {
           const revision = ifChanged ? stateRevision.current : undefined;
-          const next = await request<
-            State | { revision: string; unchanged: true }
-          >(
-            revision === undefined
-              ? "/api/state"
-              : `/api/state?revision=${encodeURIComponent(revision)}`,
-          );
-          const changed = "unchanged" in next ? undefined : next;
+          const next = routeOnly
+            ? undefined
+            : await request<State | { revision: string; unchanged: true }>(
+                revision === undefined
+                  ? "/api/state"
+                  : `/api/state?revision=${encodeURIComponent(revision)}`,
+              );
+          const changed = next && "unchanged" in next ? undefined : next;
           if (changed) {
             stateRevision.current = changed.revision;
             csrf.current = changed.csrf;
@@ -1046,6 +1182,7 @@ export function Dashboard({
   const [queueJoin, setQueueJoin] = useState<"pending" | "retry">();
   // Search and Reviews replace the address while a join is in progress.
   const retryInvite = useRef("");
+  const inCompany = !!state?.permissions;
   const joinQueue = useCallback(() => {
     const token =
       retryInvite.current ||
@@ -1053,6 +1190,14 @@ export function Dashboard({
     if (!token || !state?.csrf || acceptedInvite.current === token) return;
     acceptedInvite.current = token;
     retryInvite.current = token;
+    const removeInvite = () => {
+      const here = new URL(window.location.href);
+      if (here.searchParams.get("findingInvite") === token) {
+        here.searchParams.delete("findingInvite");
+        replaceAddress(here);
+        window.dispatchEvent(new Event("lux:address"));
+      }
+    };
     setQueueJoin("pending");
     void request<{ joined: boolean; workspaceOwner: string }>(
       "/api/findings/team/invites/accept",
@@ -1064,14 +1209,21 @@ export function Dashboard({
         // The address names the queue, so their own list, which may be on screen
         // by now, gives way to it. Someone who opened another page stays there.
         const waiting = routeFromLocation(window.location).name === "findings";
-        replaceAddress(
-          window.location.pathname +
-            (waiting
-              ? `#${openFindingsRoute(undefined, undefined, result.workspaceOwner)}`
-              : window.location.hash),
-        );
-        // Told here and not by the browser, so that only one address is written.
-        if (waiting) window.dispatchEvent(new HashChangeEvent("hashchange"));
+        if (waiting) {
+          const hash =
+            `#${openFindingsRoute(undefined, undefined, result.workspaceOwner)}` as const;
+          // A queue shared with the person opens in their personal workspace.
+          if (inCompany) {
+            try {
+              sessionStorage.setItem("lux-joined-queue", hash);
+            } catch {
+              // The queue still opens if the confirmation cannot be saved.
+            }
+            return selectWorkspace("", true, hash);
+          }
+          replaceAddress(window.location.pathname + hash);
+          window.dispatchEvent(new HashChangeEvent("hashchange"));
+        } else removeInvite();
         window.dispatchEvent(new Event("lux:finding-workspace"));
         retryInvite.current = "";
         setQueueJoin(undefined);
@@ -1086,14 +1238,29 @@ export function Dashboard({
         }
         retryInvite.current = "";
         setQueueJoin(undefined);
+        // A finished invitation must not be sent again on reload. Keep a
+        // page chosen while the request was in flight.
+        removeInvite();
         setNotice(
           cause instanceof Error
             ? cause.message
             : "Could not accept invitation.",
         );
       });
-  }, [request, state?.csrf, notify, setNotice]);
+  }, [request, state?.csrf, inCompany, notify, setNotice]);
   useEffect(joinQueue, [joinQueue]);
+  useEffect(() => {
+    if (!state?.csrf) return;
+    try {
+      const joined = sessionStorage.getItem("lux-joined-queue");
+      if (!joined) return;
+      sessionStorage.removeItem("lux-joined-queue");
+      if (joined === dashboardHash() && !inCompany)
+        notify("You joined the finding queue.");
+    } catch {
+      // Session storage is unavailable.
+    }
+  }, [state?.csrf, inCompany, notify]);
 
   useEffect(() => {
     const notification = new URLSearchParams(window.location.search).get(
@@ -1115,31 +1282,48 @@ export function Dashboard({
       else setNotice("Could not connect the channel. Try again.");
       replaceAddress(window.location.pathname + window.location.hash);
     }
-    const callbackParams = new URLSearchParams(window.location.search);
+    const callback = new URL(window.location.href);
+    const callbackParams = callback.searchParams;
+    const restart = takeConnectionRestart(callbackParams);
+    if (restart) setRestartProvider(restart);
+    if (callbackParams.get("linear") === "cancelled")
+      setNotice("Linear connection cancelled.");
+    if (callbackParams.get("linear") === "failed")
+      setNotice("Couldn’t connect to Linear.");
     if (callbackParams.get("linear") === "connected") {
       const findingId = callbackParams.get("findingId");
       if (findingId) setResumeLinearFindingId(findingId);
       else setDialog("integrations");
       notify("Linear connected.");
-      replaceAddress(window.location.pathname + window.location.hash);
     }
     if (callbackParams.get("github") === "connected") {
       const agentId = callbackParams.get("agentId");
       if (agentId) setDeploymentAgentId(agentId);
       setDialog("integrations");
       notify("GitHub connected. Review the deployment rule.");
-      replaceAddress(window.location.pathname + window.location.hash);
     }
+    if (callbackParams.get("github") === "repositories") {
+      setInvestigation({});
+    }
+    if (["cancelled", "failed"].includes(callbackParams.get("github") ?? "")) {
+      setNotice(
+        callbackParams.get("github") === "cancelled"
+          ? "GitHub is not connected, because the request was cancelled."
+          : "Could not connect GitHub. Try again.",
+      );
+    }
+    clearConnectionResult(callbackParams);
+    if (callback.href !== window.location.href) replaceAddress(callback);
     // The path the current route was read from. Back from /reviews to /#runs
     // changes the path but not through a hash change, so popstate syncs it.
     let syncedPath = window.location.pathname;
-    const currentPage = () => window.location.hash.split("?")[0];
+    const currentPage = () => dashboardAddress().split("?")[0];
     let syncedPage = currentPage();
     const syncRoute = () => {
       if (
         window.location.hash &&
         (window.location.pathname.startsWith("/reviews") ||
-          (window.location.pathname === "/search" &&
+          (isSearchPath(window.location.pathname) &&
             !/^#search(\?|$)/.test(window.location.hash)))
       )
         replaceAddress("/" + window.location.search + window.location.hash);
@@ -1155,6 +1339,12 @@ export function Dashboard({
             ? { message: "", variant: "default" }
             : previous,
         );
+      // A window belongs to the page it was opened on.
+      if (syncedPage !== currentPage()) {
+        setInvestigation(undefined);
+        setQuickStartOpen(false);
+        setRestartProvider(undefined);
+      }
       syncedPage = currentPage();
       const next = routeFromLocation(window.location);
       const saved = rememberRoute(next);
@@ -1165,8 +1355,6 @@ export function Dashboard({
       );
       setRunPage(1);
       setRunTab(saved?.tab || "overview");
-      // Create agent belongs to the Agents page; leaving the page closes it.
-      if (next.name !== "agents") setQuickStartOpen(false);
     };
     if (!window.location.hash && window.location.pathname === "/") {
       // The first list belongs to the entry that sign-in opened. Otherwise
@@ -1191,14 +1379,22 @@ export function Dashboard({
   }, []);
 
   useEffect(() => {
+    // The page in the address is not known yet.
+    if (starting) return;
     if (initialRead.current) {
       initialRead.current = false;
-      // Any other page reads its own details too.
-      if (routeRef.current.name === "findings") return;
+      const { name } = routeRef.current;
+      if (name === "findings") return;
+      // The workspace came with the page. Only these pages read more.
+      if (stateRef.current) {
+        if (["run", "agent", "finding"].includes(name))
+          void refresh(false, false, false, true);
+        return;
+      }
     }
     // Navigation only needs the workspace when it changed.
     void refresh(false, false, true);
-  }, [refresh]);
+  }, [refresh, starting]);
 
   useEffect(() => {
     const poll = () => {
@@ -1333,6 +1529,9 @@ export function Dashboard({
   );
   // The workspace list holds project summaries; load the full project first.
   const editProject = async (id: string) => {
+    // The form's code loads with the project, not after it. A failed early
+    // load is ignored here; opening the form reports it.
+    void loadEditor().catch(() => undefined);
     try {
       const project = await request<State["projects"][number]>(
         `/api/projects/${id}`,
@@ -1356,16 +1555,48 @@ export function Dashboard({
       );
     }
   };
+  // A link can open the form for someone who may only look.
+  const refused = !!investigation && !!state && !allowed(state, "write");
+  useEffect(() => {
+    if (!refused) return;
+    setInvestigation(undefined);
+    setNotice("Ask an admin or an operator to start an investigation.");
+  }, [refused, setNotice]);
+  const openProviderKeys: OpenProviderKeys = (provider) => {
+    if (state && !allowed(state, "credentials"))
+      return setNotice(
+        `Ask an admin to add a key for ${PROVIDERS[provider]}, then run this agent.`,
+      );
+    setKeyProvider(provider);
+    setDialog("openai");
+  };
   const openEditor = (next: EditorState) => {
+    const saved = state?.agents.find((agent) => agent.id === next.id);
+    // A regression test has its own form.
+    if (!saved?.regression && !saved?.nativeRegression)
+      void loadEditor().catch(() => undefined);
     void openEditorWithSettings(next);
   };
+  const newInvestigation = (initial?: RepositoryChoice) =>
+    setInvestigation({ initial });
   const openEditorWithSettings = async (next: EditorState) => {
     if (state?.bounded && next.id) {
       try {
+        const readProject = (projectId: string) =>
+          request<State["projects"][number]>(`/api/projects/${projectId}`);
+        // The list names the agent's project, so both start together.
+        const knownProjectId = state.agents.find(
+          (item) => item.id === next.id,
+        )?.projectId;
+        const projectRead = knownProjectId
+          ? readProject(knownProjectId)
+          : undefined;
+        // A failed agent read reports first.
+        projectRead?.catch(() => undefined);
         const agent = await request<Agent>(`/api/agents/${next.id}`);
-        const project = await request<State["projects"][number]>(
-          `/api/projects/${agent.projectId}`,
-        );
+        const project = await (projectRead && agent.projectId === knownProjectId
+          ? projectRead
+          : readProject(agent.projectId));
         setState((current) =>
           current
             ? {
@@ -1416,34 +1647,28 @@ export function Dashboard({
     if (regression) return setRegressionEditorId(regression.id);
     setEditor(next);
   };
-  const start = (agentId: string, review = false) => {
-    const agent = state?.agents.find((a) => a.id === agentId);
+  // An agent that was just saved is not in this render's workspace yet.
+  const startSaved = (agent: Agent) => start(agent.id, false, agent);
+  const start = (agentId: string, review = false, saved?: Agent) => {
+    const agent = saved ?? state?.agents.find((a) => a.id === agentId);
     const provider = modelProvider(agent?.model);
-    const ready = state?.providerKeys?.[provider];
     // Lux credits pay for hosted runs on Claude models.
-    const creditsOffered =
-      !!state?.hosted &&
-      !!state.prepaid &&
-      provider === "anthropic" &&
-      agent?.execution !== "local_worker";
-    const missingKey =
-      state?.hosted &&
-      !agent?.providerKeyId &&
-      !state.billingKeys?.some(
-        (k) => k.provider === provider && k.configured,
-      ) &&
-      !(ready
-        ? ready.configured && ready.validated
-        : provider === "openai" && state.keyPresent);
-    if (missingKey && !creditsOffered) {
-      setKeyProvider(provider);
-      setDialog("openai");
+    const credits = !!state && creditsOffered(state, agent);
+    const missingKey = !!state && keyMissing(state, agent);
+    const claude =
+      missingKey && !credits && state && agent && allowed(state, "write")
+        ? creditsModel(state, agent)
+        : undefined;
+    if (claude && agent) {
+      setModelSwitch({ agent, model: claude });
+    } else if (missingKey && !credits) {
+      openProviderKeys(provider);
     } else if (!preflightRef.current) {
       preflightRef.current = agentId;
       setNotice("");
       setStartPhase("checking");
       setReviewBillingKey(review);
-      setPreflightCredits({ offered: creditsOffered, preferred: !!missingKey });
+      setPreflightCredits({ offered: credits, preferred: !!missingKey });
       setPreflightAgent(agentId);
     }
   };
@@ -1498,6 +1723,14 @@ export function Dashboard({
     overlays?: ReactNode,
   ) => (
     <WorkspaceFrame
+      slug={
+        selectedSlug ??
+        (resolveAddress
+          ? workspaces?.workspaces.find(
+              (item) => item.owner === workspaces.current,
+            )?.slug
+          : undefined)
+      }
       starting={starting}
       csrf={state?.csrf}
       session={session}
@@ -1509,12 +1742,25 @@ export function Dashboard({
           ? {
               items: state.projects,
               selected: section === "findings" ? projectFilter : "",
-              href: (id) => projectHref(id, workspaces?.current),
+              href: (id) => {
+                const key = projectNumbers?.[id];
+                return selectedSlug && key
+                  ? pagePath(selectedSlug, "project", undefined, {
+                      kind: "project",
+                      key,
+                    })
+                  : projectHref(id, selectedOwner ?? workspaces?.current);
+              },
               open: (id) =>
-                navigate(openFindingsRoute({ id, owner: workspaces?.current })),
+                navigate(
+                  openFindingsRoute({
+                    id,
+                    owner: selectedOwner ?? workspaces?.current,
+                  }),
+                ),
               add:
                 !state.permissions || state.permissions.includes("write")
-                  ? () => openEditor({ type: "project" })
+                  ? () => newInvestigation()
                   : undefined,
             }
           : undefined
@@ -1525,7 +1771,8 @@ export function Dashboard({
       }}
       switcher={
         <WorkspaceMenu
-          list={state?.hosted ? workspaces : undefined}
+          list={workspaces}
+          error={workspaceError}
           accountEmail={accountEmail}
           settings={
             !state
@@ -1533,10 +1780,12 @@ export function Dashboard({
               : state.role === "billing"
                 ? {
                     label: "Usage and billing",
+                    early: early(loadUsage),
                     open: () => navigate("usage"),
                   }
                 : {
                     label: "Workspace settings",
+                    early: early(settingsCode(state)),
                     open: () => navigate(workspaceSettingsRoute(state)),
                   }
           }
@@ -1562,10 +1811,7 @@ export function Dashboard({
             start={start}
             create={
               !state.permissions || state.permissions.includes("write")
-                ? () =>
-                    openEditor({
-                      type: state.projects.length ? "agent" : "setup",
-                    })
+                ? () => newInvestigation()
                 : undefined
             }
           />
@@ -1655,7 +1901,9 @@ export function Dashboard({
       ? queueFinding.finding
       : undefined;
   const can = (permission: string) => allowed(state, permission);
-  const settings = workspaceSettingsActions(state, setDialog, openEditor);
+  const settings = workspaceSettingsActions(state, setDialog, openEditor, () =>
+    newInvestigation(),
+  );
   settings.push(
     ...(can("read") && state.role !== "billing"
       ? [
@@ -1679,17 +1927,136 @@ export function Dashboard({
     },
   );
   const split = wide && route.name === "agent";
-  // Until a workspace has a finding, its setup has the page to itself.
+  // Until a workspace has a finding, its setup has the page to itself. The list
+  // waits for the address, which may name another page: loading it for nothing
+  // holds that page back.
   const findingSplit =
+    !starting &&
     roomForFinding &&
     (route.name === "finding" ||
       (route.name === "findings" && state.findings.length > 0));
   const currentWorkspace = workspaces?.workspaces.find(
     (workspace) => workspace.owner === workspaces.current,
   );
+  const providerKeyDialog =
+    dialog === "openai" ? (
+      <DeferredContent
+        title="AI provider keys"
+        close={() => setDialog(undefined)}
+      >
+        <OpenAISettingsDialog
+          initialProvider={keyProvider}
+          model={state.model}
+          request={request}
+          close={() => setDialog(undefined)}
+          refresh={refresh}
+        />
+      </DeferredContent>
+    ) : null;
+  const service = restartProvider === "linear" ? "Linear" : "GitHub";
+  const returnTo =
+    restartProvider === "repositories"
+      ? "repositories-agents"
+      : route.name === "findings"
+        ? "repositories"
+        : route.name === "reviews" || route.name === "checks"
+          ? route.name
+          : undefined;
+  const restartDialog =
+    route.name === "agents" &&
+    (restartProvider === "github" || restartProvider === "linear") &&
+    (restartProvider === "linear" || state.hosted) &&
+    can("credentials") &&
+    session === "ready"
+      ? restartProvider
+      : undefined;
+  const dismissRestart = () => {
+    if (restartDialog) setDialog("integrations");
+    setRestartProvider(undefined);
+  };
+  const findingUnavailable =
+    route.name === "finding" &&
+    detailError?.id === route.id &&
+    queueFinding?.finding.id !== route.id;
+  const connectionStart = (source: NonNullable<typeof restartProvider>) => {
+    const params = new URLSearchParams();
+    if (
+      source === "fixes" &&
+      (route.name === "agent" || route.name === "finding")
+    ) {
+      params.set("restartFrom", route.name);
+      params.set("restartId", route.id);
+    } else if (source === "github" && route.name === "agent") {
+      params.set("agentId", route.id);
+    } else if (source === "linear" && route.name === "finding") {
+      params.set("findingId", route.id);
+    } else if (source === "investigation") {
+      params.set("returnTo", "repositories");
+      if (route.name === "agents") params.set("restartFrom", "agents");
+    } else if (source !== "linear" && returnTo)
+      params.set("returnTo", returnTo);
+    const path =
+      source === "linear"
+        ? "/api/integrations/linear/start"
+        : "/api/integrations/github/start";
+    return workspaceApi(params.size ? path + "?" + params : path);
+  };
+  const restartNotice =
+    restartProvider && session === "ready" ? (
+      <div
+        className={
+          findingUnavailable ? "read-error load-failure" : "read-error"
+        }
+        data-connection-restart
+      >
+        <div className="repository-picker-heading settings-heading-row">
+          {can("credentials") ? (
+            <p className="form-error read-error-message" role="alert">
+              Couldn’t connect to {service}.
+            </p>
+          ) : (
+            <span role="status" className="muted">
+              Ask a workspace administrator to connect {service}.
+            </span>
+          )}
+          <ControlTooltip label="Close notice" portal>
+            <CloseButton aria-label="Close notice" onClick={dismissRestart} />
+          </ControlTooltip>
+        </div>
+        {can("credentials") ? (
+          <RetryButton
+            pending={false}
+            retry={() => {
+              setRestartProvider(undefined);
+              leaveFor(connectionStart(restartProvider));
+            }}
+          />
+        ) : null}
+      </div>
+    ) : null;
+  const connectionsDialog =
+    dialog === "integrations" || restartDialog ? (
+      <DeferredContent title="Connections" close={closeConnections}>
+        <ConnectionsDialog
+          restart={restartDialog}
+          notice={restartDialog ? restartNotice : null}
+          dismissNotice={dismissRestart}
+          request={request}
+          canManageEmail={allowed(state, "admin")}
+          agents={state?.agents || []}
+          projects={state?.projects || []}
+          hosted={!!state?.hosted}
+          close={closeConnections}
+          notify={notify}
+          agentId={alertAgentId}
+          deploymentAgentId={deploymentAgentId}
+        />
+      </DeferredContent>
+    ) : null;
   const viewProps: Parameters<typeof WorkspaceView>[0] = {
+    restartNotice,
     route,
-    workspaceOwner: workspaces?.current,
+    workspaceOwner: selectedOwner ?? workspaces?.current,
     returnFindingId,
     returnDisclosures,
     state,
@@ -1725,6 +2092,10 @@ export function Dashboard({
     findingRead,
     refreshSlot,
     openEditor,
+    newInvestigation,
+    openRunningApp: setRunningAppFor,
+    buyCredits: () => setDialog("billing"),
+    openProviderKeys,
     editorOpen: Boolean(editor),
     start,
     startProgress: preflightAgent
@@ -1740,7 +2111,9 @@ export function Dashboard({
         .then((settings) => {
           if (settings.configured && !settings.installations.length) {
             leaveFor(
-              `/api/integrations/github/start?agentId=${encodeURIComponent(id)}`,
+              workspaceApi(
+                `/api/integrations/github/start?agentId=${encodeURIComponent(id)}`,
+              ),
             );
           } else {
             setDeploymentAgentId(id);
@@ -1760,6 +2133,7 @@ export function Dashboard({
     resumeLinearFindingId,
     clearResumeLinearFinding: () => setResumeLinearFindingId(undefined),
   };
+
   const companyAdmin = !!state.permissions?.includes("admin");
   const settingsSurface = (content: ReactNode) => (
     <DeferredContent>{content}</DeferredContent>
@@ -1997,9 +2371,7 @@ export function Dashboard({
               route.name,
             ) &&
             // A finding shows its own title, unless it could not be read.
-            (route.name !== "finding" ||
-              (detailError?.id === route.id &&
-                queueFinding?.finding.id !== route.id)) ? (
+            (route.name !== "finding" || findingUnavailable) ? (
               <section className="page-top">
                 <div>
                   {title ? (
@@ -2015,42 +2387,31 @@ export function Dashboard({
                     id="new-agent"
                     className="primary-action"
                     icon={<PlusIcon />}
-                    onClick={() => setQuickStartOpen(true)}
+                    {...early(loadInvestigation)}
+                    onClick={() => newInvestigation()}
                   >
-                    Create agent
+                    New investigation
                   </Button>
                 ) : null}
               </section>
             ) : null}
-            {route.name === "agents" ? (
-              <LockedFeature name="Agent swarm" className="mobile-locked" />
-            ) : null}
-            {route.name === "agents" && session === "ready" && can("write") ? (
-              <QuickStart
-                request={request}
-                refresh={refresh}
-                sites={state.projects.map((project) => project.origin)}
-                start={start}
-                modal={
-                  state.agents.length
-                    ? {
-                        open: quickStartOpen,
-                        onOpenChange: (open) => {
-                          setQuickStartOpen(open);
-                          if (!open)
-                            requestAnimationFrame(() =>
-                              document.getElementById("new-agent")?.focus(),
-                            );
-                        },
-                      }
-                    : undefined
+            {route.name !== "findings" &&
+            route.name !== "reviews" &&
+            route.name !== "checks" &&
+            (route.name !== "finding" || findingUnavailable) &&
+            !restartDialog
+              ? restartNotice
+              : null}
+            {route.name === "agents" && !state.agents.length && can("write") ? (
+              <FirstInvestigation
+                agentsPage
+                restarting={
+                  restartProvider === "repositories" ||
+                  restartProvider === "investigation"
                 }
-                manual={() => {
-                  setQuickStartOpen(false);
-                  openEditor({
-                    type: state.projects.length ? "agent" : "setup",
-                  });
-                }}
+                request={request}
+                open={newInvestigation}
+                canConnect={can("credentials")}
               />
             ) : null}
             {(route.name === "agents" && state.agents.length > 0) ||
@@ -2132,7 +2493,9 @@ export function Dashboard({
                   )
                 }
               >
-                {findingSplit && route.name === "findings" ? (
+                {starting ? (
+                  <RoutePlaceholder route={route} />
+                ) : findingSplit && route.name === "findings" ? (
                   <NoFindingSelected unread={marksRead ? unreadFindings : 0} />
                 ) : route.name === "usage" ? (
                   <UsagePage
@@ -2167,6 +2530,74 @@ export function Dashboard({
           />
         </DeferredContent>
       ) : null}
+      {investigation && !refused ? (
+        <DeferredContent
+          title="New investigation"
+          close={() => setInvestigation(undefined)}
+        >
+          <InvestigationDialog
+            connect={() => leaveFor(connectionStart("investigation"))}
+            initial={investigation.initial}
+            state={state}
+            request={request}
+            refresh={refresh}
+            start={startSaved}
+            close={() => setInvestigation(undefined)}
+            testApp={
+              state.projects.some((project) => !projectRepository(project))
+                ? () => {
+                    setInvestigation(undefined);
+                    setQuickStartOpen(true);
+                  }
+                : undefined
+            }
+            openProviderKeys={openProviderKeys}
+            providerKeyDialog={providerKeyDialog}
+            company={!!currentWorkspace && !currentWorkspace.personal}
+          />
+        </DeferredContent>
+      ) : null}
+      {runningAppFor ? (
+        <DeferredContent
+          title="Running app"
+          close={() => setRunningAppFor(undefined)}
+        >
+          <RunningAppDialog
+            repository={runningAppFor}
+            projects={state.projects}
+            request={request}
+            refresh={refresh}
+            notify={notify}
+            close={() => setRunningAppFor(undefined)}
+          />
+        </DeferredContent>
+      ) : null}
+      {quickStartOpen ? (
+        <QuickStart
+          request={request}
+          refresh={refresh}
+          sites={state.projects
+            .filter((project) => !projectRepository(project))
+            .map((project) => project.origin)}
+          start={startSaved}
+          close={() => setQuickStartOpen(false)}
+          manual={({ task, origin }) => {
+            setQuickStartOpen(false);
+            const apps = state.projects.filter(
+              (project) => !projectRepository(project),
+            );
+            openEditor({
+              type: "agent",
+              draft: {
+                task,
+                projectId: (
+                  apps.find((project) => project.origin === origin) ?? apps[0]
+                )?.id,
+              },
+            });
+          }}
+        />
+      ) : null}
       {editor ? (
         <DeferredContent
           title={editorTitle(editor)}
@@ -2175,11 +2606,20 @@ export function Dashboard({
           <EditorDialog
             key={`${editor.type}-${editor.id ?? "new"}-${editor.copy ? "copy" : editor.rerun ? "rerun" : "edit"}`}
             editor={editor}
+            openProviderKeys={openProviderKeys}
+            openConnections={() => setDialog("integrations")}
+            windowOpen={Boolean(providerKeyDialog || connectionsDialog)}
+            windows={
+              <>
+                {providerKeyDialog}
+                {connectionsDialog}
+              </>
+            }
             state={state}
             request={request}
             close={() => setEditor(undefined)}
             refresh={refresh}
-            start={start}
+            start={startSaved}
             notify={notify}
             confirmChoice={confirmChoice}
             onCreated={(agentId) => {
@@ -2277,20 +2717,7 @@ export function Dashboard({
           />
         </DeferredContent>
       ) : null}
-      {dialog === "openai" ? (
-        <DeferredContent
-          title="AI provider keys"
-          close={() => setDialog(undefined)}
-        >
-          <OpenAISettingsDialog
-            initialProvider={keyProvider}
-            model={state.model}
-            request={request}
-            close={() => setDialog(undefined)}
-            refresh={refresh}
-          />
-        </DeferredContent>
-      ) : null}
+      {!editor && providerKeyDialog}
       {dialog === "billing" ? (
         <DeferredContent
           title="Credits"
@@ -2309,26 +2736,14 @@ export function Dashboard({
           />
         </DeferredContent>
       ) : null}
-      {dialog === "integrations" ? (
-        <DeferredContent title="Connections" close={closeConnections}>
-          <ConnectionsDialog
-            request={request}
-            agents={state?.agents || []}
-            projects={state?.projects || []}
-            hosted={!!state?.hosted}
-            close={closeConnections}
-            notify={notify}
-            agentId={alertAgentId}
-            deploymentAgentId={deploymentAgentId}
-          />
-        </DeferredContent>
-      ) : null}
+      {editor ? null : connectionsDialog}
       {dialog === "fixes" && fixProjectId ? (
         <DeferredContent
           title="Automatic fixes"
           close={() => setDialog(undefined)}
         >
           <FixSettingsDialog
+            githubStart={connectionStart("fixes")}
             readOnly={!allowed(state, "admin")}
             projectId={fixProjectId}
             projectName={
@@ -2338,6 +2753,33 @@ export function Dashboard({
             request={request}
             onSaved={() => setFixesRevision((value) => value + 1)}
             onClose={() => setDialog(undefined)}
+          />
+        </DeferredContent>
+      ) : null}
+      {modelSwitch ? (
+        <DeferredContent
+          title="Use Claude with Lux credits?"
+          close={() => setModelSwitch(undefined)}
+        >
+          <SwitchModelDialog
+            agent={modelSwitch.agent}
+            model={modelSwitch.model}
+            addKey={
+              allowed(state, "credentials")
+                ? () => {
+                    setModelSwitch(undefined);
+                    openProviderKeys(modelProvider(modelSwitch.agent.model));
+                  }
+                : undefined
+            }
+            switched={() => {
+              const { agent, model } = modelSwitch;
+              setModelSwitch(undefined);
+              void refresh();
+              startSaved({ ...agent, model, providerKeyId: undefined });
+            }}
+            request={request}
+            close={() => setModelSwitch(undefined)}
           />
         </DeferredContent>
       ) : null}
@@ -2355,11 +2797,15 @@ export function Dashboard({
             review={reviewBillingKey}
             credits={preflightCredits.offered}
             preferCredits={preflightCredits.preferred}
-            buyCredits={() => {
-              preflightRef.current = "";
-              setPreflightAgent("");
-              setDialog("billing");
-            }}
+            buyCredits={
+              allowed(state, "billing")
+                ? () => {
+                    preflightRef.current = "";
+                    setPreflightAgent("");
+                    setDialog("billing");
+                  }
+                : undefined
+            }
             onProgress={setStartPhase}
             request={request}
             close={() => {
@@ -2392,7 +2838,7 @@ function openSearch() {
   if (field) {
     field.focus();
     field.select();
-  } else navigate("/search");
+  } else navigate(searchPath());
 }
 
 function sectionFor(route: Route) {
@@ -2447,6 +2893,7 @@ function useRemembered(key: string) {
 // Navigation and settings. Identical while loading and after, so the frame
 // never moves when data arrives.
 function WorkspaceFrame({
+  slug,
   starting,
   csrf,
   session,
@@ -2460,6 +2907,7 @@ function WorkspaceFrame({
   newRun,
   children,
 }: {
+  slug?: string;
   /** The page in the address is not known yet. */
   starting: boolean;
   csrf?: string;
@@ -2476,6 +2924,7 @@ function WorkspaceFrame({
   children: ReactNode;
 }) {
   const [open, setOpen] = useRemembered("lux-sidebar-open");
+  const ready = useClientReady();
   // On a phone the sidebar is a drawer, which never starts open.
   const phone = useMediaQuery("(max-width: 899px)");
   const [drawer, setDrawer] = useState(false);
@@ -2498,6 +2947,7 @@ function WorkspaceFrame({
             aria-label="Search"
             aria-keyshortcuts="/"
             aria-current={section === "search" ? "page" : undefined}
+            disabled={!ready}
             onPointerEnter={() => void loadSearch().catch(() => undefined)}
             icon={<SearchIcon size={17} />}
             onClick={() => {
@@ -2526,6 +2976,7 @@ function WorkspaceFrame({
         }}
       >
         <WorkspaceSidebar
+          slug={slug}
           starting={starting}
           section={section}
           projects={projects}
@@ -2535,6 +2986,7 @@ function WorkspaceFrame({
         />
         <header className="mobile-topbar">{header}</header>
         <MobileNavigation
+          slug={slug}
           starting={starting}
           section={section}
           actions={actions}
@@ -2598,7 +3050,9 @@ const noSubscription = () => () => {};
 function OpenPersonalWorkspace() {
   const inCompany = useSyncExternalStore(
     noSubscription,
-    () => document.cookie.includes("lux_workspace="),
+    () =>
+      openWorkspace()?.startsWith("workspace:") ??
+      document.cookie.includes("lux_workspace="),
     () => false,
   );
   return inCompany ? (
@@ -2695,7 +3149,7 @@ function BootPage({
 }
 
 /** The workspace frame while the server is still loading workspace data. */
-export function WorkspaceLoading() {
+export function WorkspaceLoading({ slug }: { slug?: string } = {}) {
   const [route, setRoute, starting] = useRoute();
   useEffect(() => {
     const read = () => setRoute(routeFromLocation(window.location));
@@ -2715,8 +3169,8 @@ export function WorkspaceLoading() {
       const bar = [".mobile-menu-bar", ".lux-sidebar"].find((selector) =>
         link?.closest(selector),
       );
-      const href = link?.getAttribute("href");
-      focusedLink = bar && href ? `${bar} a[href="${CSS.escape(href)}"]` : "";
+      // The workspace name arrives with the data, changing the link's href.
+      focusedLink = bar && link?.id ? `#${CSS.escape(link.id)}` : "";
     },
     [],
   );
@@ -2733,6 +3187,7 @@ export function WorkspaceLoading() {
   const slow = useSlow(true);
   return (
     <WorkspaceFrame
+      slug={slug}
       starting={starting}
       section={sectionFor(route)}
       // Not loaded yet, but the Findings row gives way to an open one.
@@ -2835,11 +3290,11 @@ function SidebarProjects({
           <FoldIcon />
         </ArcButton>
         {add ? (
-          <ControlTooltip label="Add project" portal>
+          <ControlTooltip label="Add repository" portal>
             <ArcButton
               variant="ghost"
               shape="square"
-              aria-label="Add project"
+              aria-label="Add repository"
               icon={<PlusIcon size={17} />}
               onClick={add}
             />
@@ -2875,6 +3330,7 @@ function SidebarProjects({
 }
 
 function WorkspaceSidebar({
+  slug,
   starting,
   section,
   projects,
@@ -2882,6 +3338,7 @@ function WorkspaceSidebar({
   header,
   search,
 }: {
+  slug?: string;
   starting: boolean;
   section: string;
   projects?: SidebarProjectsProps;
@@ -2959,7 +3416,7 @@ function WorkspaceSidebar({
                   aria-description={count ? `${count} ${noun}` : undefined}
                   onPointerEnter={() => prefetchSection(item.path)}
                   onFocus={() => prefetchSection(item.path)}
-                  href={sectionHref(item.path)}
+                  href={sectionHref(item.path, slug)}
                   onClick={follow(() => go(item.path))}
                 >
                   {item.label}
@@ -2976,7 +3433,6 @@ function WorkspaceSidebar({
               );
             })}
           </Sidebar.Menu>
-          <LockedFeature name="Agent swarm" className="sidebar-locked" />
         </Sidebar.Group>
         {projects ? <SidebarProjects {...projects} /> : null}
       </Sidebar.Content>
@@ -2999,6 +3455,8 @@ type SettingsAction = {
   separator?: boolean;
   /** Also in the workspace menu's preferences. */
   theme?: boolean;
+  /** Starts loading what it opens. */
+  early?: ReturnType<typeof early>;
   select: () => void;
 };
 
@@ -3012,6 +3470,7 @@ function workspaceSettingsActions(
   state: State,
   setDialog: (name: DialogName) => void,
   openEditor: (editor: EditorState) => void,
+  newInvestigation: () => void,
 ): SettingsAction[] {
   return [
     ...(state.operator
@@ -3028,11 +3487,13 @@ function workspaceSettingsActions(
     {
       label: "Usage and billing",
       icon: <BillingIcon />,
+      early: early(loadUsage),
       select: () => navigate("usage"),
     },
     {
       label: "Workspace settings",
       icon: <SettingsIcon />,
+      early: early(settingsCode(state)),
       select: () => navigate(workspaceSettingsRoute(state)),
     },
     ...(state.hosted
@@ -3040,6 +3501,7 @@ function workspaceSettingsActions(
           {
             label: "Agent access",
             icon: <AgentIcon />,
+            early: early(loadAgentAccess),
             select: () => setDialog("connections"),
           },
           ...(state.permissions
@@ -3054,6 +3516,7 @@ function workspaceSettingsActions(
           {
             label: "AI provider keys",
             icon: <KeyIcon />,
+            early: early(loadDialogs),
             select: () => setDialog("openai"),
           },
           {
@@ -3066,6 +3529,7 @@ function workspaceSettingsActions(
     {
       label: "Connections",
       icon: <ConnectionIcon />,
+      early: early(loadConnections),
       select: () => setDialog("integrations"),
     },
     // On a self-hosted server the owner's password is a server setting.
@@ -3079,9 +3543,15 @@ function workspaceSettingsActions(
         ]
       : []),
     {
-      label: "Add project",
+      label: "Add repository",
       icon: <PlusIcon />,
       separator: true,
+      early: early(loadInvestigation),
+      select: newInvestigation,
+    },
+    {
+      label: "Add a running app",
+      icon: <AppIcon />,
       select: () => openEditor({ type: "project" }),
     },
   ].filter((action) => {
@@ -3093,7 +3563,8 @@ function workspaceSettingsActions(
       "AI provider keys": "credentials",
       Credentials: "credentials",
       Connections: "credentials",
-      "Add project": "write",
+      "Add repository": "write",
+      "Add a running app": "write",
     };
     const permission = permissions[action.label];
     return (
@@ -3105,11 +3576,13 @@ function workspaceSettingsActions(
 }
 
 function MobileNavigation({
+  slug,
   starting,
   section,
   actions,
   accountAction,
 }: {
+  slug?: string;
   starting: boolean;
   section: string;
   actions: SettingsAction[];
@@ -3146,7 +3619,8 @@ function MobileNavigation({
             {navigationItems.map((item) => (
               <a
                 key={item.path}
-                href={sectionHref(item.path)}
+                id={`mobile-${item.path}-nav`}
+                href={sectionHref(item.path, slug)}
                 data-active={section === item.path || undefined}
                 aria-current={
                   section === item.path && !starting ? "page" : undefined
@@ -3197,6 +3671,7 @@ function MobileNavigation({
                 className="mobile-menu-row"
                 key={action.label}
                 type="button"
+                {...action.early}
                 onClick={() => setView({ name: "selecting", action })}
               >
                 {action.icon}
@@ -3222,6 +3697,7 @@ function MobileNavigation({
 }
 
 function WorkspaceView(props: {
+  restartNotice?: ReactNode;
   route: Route;
   detailError?: DetailLoadError;
   accountEmail?: string;
@@ -3251,7 +3727,12 @@ function WorkspaceView(props: {
   findingChanged?: () => void;
   findingRead?: (id: string) => void;
   refreshSlot?: HTMLElement | null;
+  openProviderKeys: OpenProviderKeys;
   openEditor: (editor: EditorState) => void;
+  newInvestigation: (initial?: RepositoryChoice) => void;
+  /** Opens the running app settings of a repository. */
+  openRunningApp: (repository: string) => void;
+  buyCredits: () => void;
   editorOpen: boolean;
   start: (id: string, review?: boolean) => void;
   startProgress?: RunStartProgress;
@@ -3273,6 +3754,7 @@ function WorkspaceView(props: {
   if (props.route.name === "reviews")
     return (
       <Reviews
+        restartNotice={props.restartNotice}
         request={props.request}
         location={props.route}
         canDecide={
@@ -3285,6 +3767,7 @@ function WorkspaceView(props: {
   if (props.route.name === "checks")
     return (
       <CheckList
+        restartNotice={props.restartNotice}
         agents={props.state.agents}
         request={props.request}
         canEdit={canEdit}
@@ -3340,7 +3823,10 @@ function WorkspaceView(props: {
     return props.queueFinding?.finding.id === props.route.id ? (
       <DetailPage
         placeholder={
-          <FindingPlaceholder title={props.queueFinding.finding.title} />
+          <FindingPlaceholder
+            title={props.queueFinding.finding.title}
+            code={!!props.queueFinding.finding.sourceCode}
+          />
         }
       >
         <FindingView
@@ -3442,10 +3928,8 @@ function DetailPage({
   children: ReactNode;
 }) {
   return (
-    <DeferredContent>
-      <Suspense fallback={placeholder}>
-        <DetailPartsReady>{children}</DetailPartsReady>
-      </Suspense>
+    <DeferredContent placeholder={placeholder}>
+      <DetailPartsReady>{children}</DetailPartsReady>
     </DeferredContent>
   );
 }
@@ -4245,7 +4729,9 @@ function AgentRow({
   const active = run && !terminalRun(run.state);
   const project = state.projects.find((item) => item.id === agent.projectId);
   const origin = projectOrigin || project?.origin;
-  const site = origin ? new URL(origin).hostname : projectName || project?.name;
+  const site = origin
+    ? (projectRepository({ origin }) ?? new URL(origin).hostname)
+    : projectName || project?.name;
   const progressing = startProgress?.agentId === agent.id;
   const startLabel = action === "retry" ? "Retry" : "Run now";
   if (compact)
@@ -4413,6 +4899,24 @@ function AgentRow({
   );
 }
 
+const ASSERTION_FIELDS = {
+  status: "Response status",
+  body: "Response body",
+  url: "URL",
+  clipboard: "Clipboard",
+};
+const ASSERTION_OPERATORS = {
+  equals: "Equals",
+  contains: "Contains",
+  not_contains: "Does not contain",
+};
+const assertionSentence = ({
+  field,
+  operator,
+  value,
+}: NonNullable<Run["fixCheck"]>["assertion"]) =>
+  `${ASSERTION_FIELDS[field]} ${ASSERTION_OPERATORS[operator].toLowerCase()} ${value}`;
+
 function allowed(state: State, permission: string) {
   return state.permissions?.includes(permission) ?? true;
 }
@@ -4420,6 +4924,7 @@ function allowed(state: State, permission: string) {
 function AgentView({
   id,
   state,
+  openProviderKeys,
   openEditor,
   start,
   request,
@@ -4429,6 +4934,8 @@ function AgentView({
   openDeploymentConnection,
   editorOpen,
   openProjectFixSettings,
+  openRunningApp,
+  buyCredits,
   fixesRevision,
 }: Parameters<typeof WorkspaceView>[0] & { id: string }) {
   const [refreshRuns, setRefreshRuns] = useState<HTMLElement | null>(null);
@@ -4445,6 +4952,10 @@ function AgentView({
   const settingsDisabled =
     Boolean(startProgress) || runs.some((run) => !terminalRun(run.state));
   const project = state.projects.find((item) => item.id === agent.projectId);
+  const repository = project && projectRepository(project);
+  const target = repository ?? project?.origin;
+  const isPrivate = !!project?.privateRepository;
+  const accessLost = project?.privateRepository?.lost;
   const remove = async () => {
     if (
       !(await confirmChoice(
@@ -4464,13 +4975,17 @@ function AgentView({
     <div className="agent-detail-view">
       <div className="agent-detail-top">
         <div>
-          {project ? <p className="agent-target">{project.origin}</p> : null}
-          <p className="agent-assignment">{agent.task}</p>
+          {/* The name above can already be the repository or the task. */}
+          {target && !agent.name.startsWith(target) ? (
+            <p className="agent-target">{target}</p>
+          ) : null}
+          {agent.task.trim() !== agent.name &&
+          writtenTask(agent.task, project) ? (
+            <p className="agent-assignment">{agent.task}</p>
+          ) : null}
           <div className="agent-run-limits">
-            <span>
-              ${(agent.maxCostCents / 100).toFixed(2)} projected cost limit
-            </span>
-            <span>{scheduleSummary(agent)}</span>
+            <span>${(agent.maxCostCents / 100).toFixed(2)} cost limit</span>
+            {accessLost ? null : <span>{scheduleSummary(agent)}</span>}
           </div>
         </div>
         {canEdit || canRun ? (
@@ -4492,7 +5007,9 @@ function AgentView({
               <Button
                 variant="secondary"
                 disabled={
-                  editorOpen || settingsDisabled || Boolean(agent.archivedAt)
+                  editorOpen ||
+                  settingsDisabled ||
+                  Boolean(agent.archivedAt || accessLost)
                 }
                 onClick={() => start(id, true)}
               >
@@ -4502,7 +5019,7 @@ function AgentView({
             {canRun ? (
               <RunButton
                 agentId={id}
-                disabled={editorOpen || Boolean(agent.archivedAt)}
+                disabled={editorOpen || Boolean(agent.archivedAt || accessLost)}
                 progress={startProgress}
                 onClick={() => start(id)}
               />
@@ -4562,7 +5079,25 @@ function AgentView({
           title={agent.queuedStartError}
         />
       ) : null}
-      {agent.scheduleDisabledReason ? (
+      {accessLost ? (
+        <Banner
+          id="repository-access-lost"
+          className="agent-detail-banner"
+          variant="alert"
+          title={accessLost}
+          action={
+            allowed(state, "credentials") ? (
+              <Button
+                variant="secondary"
+                icon={<ServiceLogo service="github" />}
+                onClick={() => connectGithub()}
+              >
+                Connect GitHub
+              </Button>
+            ) : undefined
+          }
+        />
+      ) : agent.scheduleDisabledReason ? (
         <Banner
           className="agent-detail-banner"
           variant="alert"
@@ -4616,7 +5151,24 @@ function AgentView({
               <h2 id="agent-settings-heading">This agent</h2>
             </div>
             <SettingsList label="This agent">
-              <SettingsRow label="Role" value={agent.role} />
+              {repository ? (
+                <SettingsRow label="Branch" value={agent.branch || "Default"} />
+              ) : null}
+              {repository && !isPrivate ? (
+                <SettingsRow
+                  label="Running app"
+                  value={
+                    runningApps(state.projects, repository)
+                      .map((item) => targetName(item.origin))
+                      .join(", ") || "None"
+                  }
+                  onClick={
+                    canEdit ? () => openRunningApp(repository) : undefined
+                  }
+                />
+              ) : repository ? null : (
+                <SettingsRow label="Role" value={agent.role} />
+              )}
               {!canEdit ? (
                 <SettingsRow
                   label="Verification time limit"
@@ -4645,7 +5197,7 @@ function AgentView({
               ) : null}
               <SettingsRow
                 label="Model"
-                value={MODELS[agent.model || DEFAULT_MODEL].name}
+                value={MODELS[runModel(agent.model)].name}
               />
               <SettingsRow
                 label="Billing"
@@ -4735,7 +5287,7 @@ function AgentView({
             <SettingsList label="When it runs">
               <SettingsRow
                 label="Schedule"
-                value={scheduleText(agent)}
+                value={accessLost ? "Off" : scheduleText(agent)}
                 onClick={
                   canEdit ? () => openEditor({ type: "agent", id }) : undefined
                 }
@@ -4751,6 +5303,26 @@ function AgentView({
                 />
               ) : null}
             </SettingsList>
+            {scheduleEnabled(agent) &&
+            agent.schedulePaymentMethod === "prepaid" &&
+            agent.lastScheduleSkipReason === scheduleCreditsShort ? (
+              <ScheduleCredits
+                buy={allowed(state, "billing") ? buyCredits : undefined}
+              />
+            ) : null}
+            {scheduleEnabled(agent) &&
+            agent.schedulePaymentMethod !== "prepaid" &&
+            (agent.lastScheduleSkipReason === scheduleKeyRequired ||
+              agent.lastScheduleSkipReason === scheduleKeyRefused) ? (
+              <ScheduleKey
+                state={state}
+                model={agent.model}
+                selected={agent.providerKeyId}
+                open={openProviderKeys}
+                skipped={agent.lastScheduleSkipReason}
+                agentUpdatedAt={agent.updatedAt}
+              />
+            ) : null}
           </section>
           <section aria-labelledby="agent-bug-heading">
             <h2 id="agent-bug-heading">After it finds a bug</h2>
@@ -4760,19 +5332,25 @@ function AgentView({
                 projectId={agent.projectId}
                 request={request}
               />
-              <DeferredContent placeholder={<AutomaticFixesPlaceholder />}>
-                <Repairs
-                  key={fixesRevision}
-                  projectId={agent.projectId}
-                  request={request}
-                  readOnly={!canEdit}
-                  configure={() => openProjectFixSettings(agent.projectId)}
-                />
-              </DeferredContent>
+              {isPrivate ? null : (
+                <DeferredContent
+                  placeholder={
+                    <AutomaticFixesPlaceholder readOnly={!canEdit} />
+                  }
+                >
+                  <Repairs
+                    revision={fixesRevision}
+                    projectId={agent.projectId}
+                    request={request}
+                    readOnly={!canEdit}
+                    configure={() => openProjectFixSettings(agent.projectId)}
+                  />
+                </DeferredContent>
+              )}
             </SettingsList>
             <p className="settings-list-note">
               {project
-                ? `Applies to every agent on ${project.origin}.`
+                ? `Applies to every agent on ${target}.`
                 : "Applies to every agent in this project."}
             </p>
           </section>
@@ -4905,7 +5483,10 @@ function scheduleText(agent: Agent) {
     agent.maxScheduledCostCents
       ? `$${((agent.scheduledCostCapacityCents ?? 0) / 100).toFixed(2)} of $${(agent.maxScheduledCostCents / 100).toFixed(2)} cost capacity`
       : "",
-    agent.lastScheduleSkipReason
+    agent.lastScheduleSkipReason &&
+    agent.lastScheduleSkipReason !== scheduleKeyRequired &&
+    agent.lastScheduleSkipReason !== scheduleKeyRefused &&
+    agent.lastScheduleSkipReason !== scheduleCreditsShort
       ? `last skipped: ${agent.lastScheduleSkipReason}`
       : "",
   ]
@@ -4921,7 +5502,7 @@ function RunsEmpty(props: Parameters<typeof WorkspaceView>[0]) {
   if (!props.state.agents.length)
     return (
       <EmptyState title="No runs yet">
-        Create an agent, then run it to see results here.
+        Start an investigation to see its results here.
       </EmptyState>
     );
   return (
@@ -5202,7 +5783,7 @@ function runResult(
       headline: "Bug happened again",
       detail: title(repeat.duplicateOf ?? repeat.id) || repeat.title,
     };
-  if (!done) return { headline: "Testing the site", detail: "" };
+  if (!done) return { headline: "Looking for bugs", detail: "" };
   if (run.state === "completed")
     return { headline: "No bugs found", detail: "" };
   return { headline: "Run did not finish", detail: run.stopReason ?? "" };
@@ -5355,9 +5936,13 @@ function FindingsView({
   Pick<ComponentProps<typeof FindingInbox>, "beside" | "changes">) {
   return (
     <FindingInbox
+      restartNotice={
+        props.route.name === "findings" ? props.restartNotice : null
+      }
       beside={beside}
       changes={changes}
       request={props.request}
+      openWorkspace={props.workspaceOwner}
       search={props.search}
       setSearch={props.setSearch}
       projectId={props.projectFilter}
@@ -5368,10 +5953,11 @@ function FindingsView({
         props.state.runs.some((run) => !terminalRun(run.state)) ? (
           <BugFeedEmpty {...props} />
         ) : (
-          <FirstTest
+          <FirstInvestigation
+            restarting={!!props.restartNotice}
             request={props.request}
-            refresh={() => props.refresh()}
-            start={(id) => props.start(id)}
+            open={props.newInvestigation}
+            canConnect={allowed(props.state, "credentials")}
           />
         )
       }
@@ -5409,7 +5995,7 @@ function SearchView(props: Parameters<typeof WorkspaceView>[0]) {
 
 function BugFeedEmpty({
   state,
-  openEditor,
+  newInvestigation,
   start,
   startProgress,
 }: Parameters<typeof WorkspaceView>[0]) {
@@ -5418,16 +6004,17 @@ function BugFeedEmpty({
   const agent =
     state.agents.find((item) => item.id === latest?.agentId) || state.agents[0];
   const project = state.projects.find((item) => item.id === active?.projectId);
+  const ready = state.projects.find((item) => item.id === agent?.projectId);
   const failed = latest && ["failed", "blocked"].includes(latest.state);
   const activeTitles: Record<Run["state"], string> = {
-    queued: `Waiting to test ${project?.name || active?.agentName}…`,
-    running: `Testing ${project?.name || active?.agentName}…`,
+    queued: `Waiting to investigate ${project?.name || active?.agentName}…`,
+    running: `Investigating ${project?.name || active?.agentName}…`,
     verifying: "Verifying a possible bug…",
-    pausing: "Pausing the test…",
-    paused: "Test paused.",
-    stopping: "Stopping the test…",
-    cleaning: "Cleaning up after the test…",
-    blocked: "The test needs your attention.",
+    pausing: "Pausing the run…",
+    paused: "Run paused.",
+    stopping: "Stopping the run…",
+    cleaning: "Cleaning up after the run…",
+    blocked: "The run needs your attention.",
     completed: "No bugs found in the last run.",
     stopped: "No bugs found yet.",
     failed: "The last run could not finish.",
@@ -5440,7 +6027,7 @@ function BugFeedEmpty({
         : !agent
           ? "Find your first bug."
           : !latest
-            ? "Ready to test your app."
+            ? `Ready to investigate ${ready ? targetName(ready.origin) : agent.name}.`
             : failed
               ? "The last run could not finish."
               : latest.state === "completed"
@@ -5465,17 +6052,16 @@ function BugFeedEmpty({
               progress={startProgress}
               onClick={() => start(agent.id)}
             >
-              {latest ? "Run again" : `Run ${agent.name}`}
+              {latest ? "Run again" : "Run now"}
             </RunButton>
           ) : (
             <ArcButton
               id="start-testing"
               variant="primary"
-              onClick={() =>
-                openEditor({ type: state.projects.length ? "agent" : "setup" })
-              }
+              {...early(loadInvestigation)}
+              onClick={() => newInvestigation()}
             >
-              Start testing
+              New investigation
             </ArcButton>
           )
         }
@@ -5516,6 +6102,7 @@ function queueActivityLabel(
 }
 
 function FindingView({
+  restartNotice,
   id,
   queueFinding,
   state,
@@ -5592,7 +6179,7 @@ function FindingView({
   const [evidenceAttempt, setEvidenceAttempt] = useState(0);
   const [evidenceState, setEvidenceState] = useState<
     | { state: "loading" }
-    | { state: "ready"; detail: Detail }
+    | { state: "ready"; detail: RunResults }
     | { state: "failed"; message: string }
   >({ state: "loading" });
   const runDetail =
@@ -5600,7 +6187,8 @@ function FindingView({
   const [snoozeOpen, setSnoozeOpen] = useState(false);
   const [githubIssueOpen, setGithubIssueOpen] = useState(false);
   const [jiraOpen, setJiraOpen] = useState(false);
-  const [noteOpen, setNoteOpen] = useState(false);
+  const editNote = useRef<HTMLButtonElement>(null);
+  const [noteOpen, setNoteOpen] = useState<"add" | "edit">();
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [verifyOpen, setVerifyOpen] = useState(false);
   const actionsTrigger = useRef<HTMLButtonElement>(null);
@@ -5610,7 +6198,7 @@ function FindingView({
   useEffect(() => {
     let current = true;
     setEvidenceState({ state: "loading" });
-    void request<Detail>(`/api/runs/${finding.runId}`)
+    void request<RunResults>(`/api/runs/${finding.runId}?view=results`)
       .then((detail) => {
         if (current) setEvidenceState({ state: "ready", detail });
       })
@@ -5629,11 +6217,7 @@ function FindingView({
     };
   }, [finding.runId, request, evidenceAttempt]);
   useEffect(() => {
-    void request<{
-      members: { userId: string; email: string; role: string }[];
-    }>(
-      `/api/findings/team?workspaceOwner=${encodeURIComponent(workspaceOwner)}`,
-    )
+    void readFindingTeam(request, workspaceOwner)
       .then((team) => setMembers(team.members))
       .catch(() => setMembers([]));
   }, [request, workspaceOwner]);
@@ -5687,6 +6271,7 @@ function FindingView({
   const current = workflow.find(
     (item) => item.key === (finding.queueState || "triage"),
   );
+  const displayedState = findingState(finding, workflow);
   const focusActions = () =>
     requestAnimationFrame(() => actionsTrigger.current?.focus());
   // A settled check can be followed by another fix attempt.
@@ -5757,8 +6342,8 @@ function FindingView({
               <>
                 <SeverityMark level={finding.severity} />
                 <span className="finding-status">
-                  <FindingStateMark state={current} workflow={workflow} />
-                  {current?.name || finding.queueState || "Triage"}
+                  <FindingStateMark state={displayedState} />
+                  {displayedState?.name || finding.queueState || "Triage"}
                 </span>
                 <FindingCheck finding={finding} />
                 <FindingResolutionBadge finding={finding} />
@@ -5766,6 +6351,9 @@ function FindingView({
             )}
           </div>
         </div>
+        {restartNotice ? (
+          <section className="workspace-management">{restartNotice}</section>
+        ) : null}
         <FindingOutcome finding={finding} />
         {/* Said only where it holds: an open bug found on a pull request. */}
         {finding.pullRequest && canSnooze && !finding.closeReason ? (
@@ -5816,7 +6404,8 @@ function FindingView({
                 <ArcButton
                   variant="ghost"
                   size="sm"
-                  onClick={() => setNoteOpen(true)}
+                  ref={editNote}
+                  onClick={() => setNoteOpen("edit")}
                 >
                   Edit note
                 </ArcButton>
@@ -5828,30 +6417,34 @@ function FindingView({
         {finding.closeReason ? (
           <p className="queue-close-reason">{finding.closeReason}</p>
         ) : null}
-        <section className="finding-screenshot" aria-label="Screenshot">
-          <h3>Screenshot</h3>
-          {evidenceState.state === "loading" ? (
-            <Pending label="Loading screenshot">
-              <ScreenshotPlaceholder />
-            </Pending>
-          ) : evidenceState.state === "failed" ? (
-            <div className="finding-retry" role="alert">
-              <p>{evidenceState.message}</p>
-              <ArcButton
-                size="sm"
-                onClick={() => setEvidenceAttempt((value) => value + 1)}
-              >
-                Retry evidence
-              </ArcButton>
-            </div>
-          ) : runDetail?.evidenceExpired ? (
-            <p className="hint">Evidence expired.</p>
-          ) : hasScreenshot ? (
-            <FindingEvidence finding={finding} evidence={saved} />
-          ) : (
-            <p className="hint">No screenshot was saved.</p>
-          )}
-        </section>
+        {finding.sourceCode ? (
+          <FindingSource finding={finding} request={request} />
+        ) : (
+          <section className="finding-screenshot" aria-label="Screenshot">
+            <h3>Screenshot</h3>
+            {evidenceState.state === "loading" ? (
+              <Pending label="Loading screenshot">
+                <ScreenshotPlaceholder />
+              </Pending>
+            ) : evidenceState.state === "failed" ? (
+              <div className="finding-retry" role="alert">
+                <p>{evidenceState.message}</p>
+                <ArcButton
+                  size="sm"
+                  onClick={() => setEvidenceAttempt((value) => value + 1)}
+                >
+                  Retry evidence
+                </ArcButton>
+              </div>
+            ) : runDetail?.evidenceExpired ? (
+              <p className="hint">Evidence expired.</p>
+            ) : hasScreenshot ? (
+              <FindingEvidence finding={finding} evidence={saved} />
+            ) : (
+              <p className="hint">No screenshot was saved.</p>
+            )}
+          </section>
+        )}
         <section className="finding-evidence-section" aria-label="Evidence">
           <h3>Evidence</h3>
           {runDetail?.evidenceExpired ? (
@@ -5883,10 +6476,13 @@ function FindingView({
           fix={
             canVerify &&
             !finding.pullRequest &&
+            // Lux writes no fixes for a private repository yet.
+            !finding.sourceCode?.some(({ text }) => text === undefined) &&
             ["confirmed", "suspected"].includes(finding.status) ? (
               <DeferredContent placeholder={<FixPanelPlaceholder />}>
                 <Repairs
-                  key={`${finding.id}-${fixesRevision}`}
+                  key={finding.id}
+                  revision={fixesRevision}
                   configure={
                     !state.permissions || state.permissions.includes("admin")
                       ? () => openProjectFixSettings(finding.projectId)
@@ -5930,7 +6526,7 @@ function FindingView({
         {noteOpen ? (
           <DeferredContent
             title={finding.note ? "Edit note" : "Add note"}
-            close={() => setNoteOpen(false)}
+            close={() => setNoteOpen(undefined)}
           >
             <FindingNoteDialog
               id={finding.id}
@@ -5938,8 +6534,11 @@ function FindingView({
               request={request}
               saved={changed}
               close={() => {
-                setNoteOpen(false);
-                focusActions();
+                setNoteOpen(undefined);
+                requestAnimationFrame(() => {
+                  const opener = noteOpen === "edit" && editNote.current;
+                  (opener || actionsTrigger.current)?.focus();
+                });
               }}
             />
           </DeferredContent>
@@ -6044,7 +6643,7 @@ function FindingView({
               <ArcSelect
                 aria-label="State"
                 className="finding-state-select"
-                icon={<FindingStateMark state={current} workflow={workflow} />}
+                icon={<FindingStateMark state={current} />}
                 value={finding.queueState || "triage"}
                 items={Object.fromEntries(
                   workflow.map((item) => [item.key, item.name]),
@@ -6104,7 +6703,7 @@ function FindingView({
                 {canEdit && !finding.note ? (
                   <Menu.Item
                     icon={<EditIcon />}
-                    onClick={() => setNoteOpen(true)}
+                    onClick={() => setNoteOpen("add")}
                   >
                     Add note
                   </Menu.Item>
@@ -6138,8 +6737,14 @@ function FindingView({
                   onClick={() =>
                     void navigator.clipboard
                       .writeText(
-                        new URL(findingHref(finding.id), window.location.href)
-                          .href,
+                        new URL(
+                          sharedFindingPath(
+                            location.pathname,
+                            location.hash,
+                            finding.id,
+                          ),
+                          location.origin,
+                        ).href,
                       )
                       .then(
                         () => notify("Link copied."),
@@ -6170,7 +6775,11 @@ function FindingView({
                 </Menu.Item>
                 <Menu.Item
                   icon={<DownloadIcon />}
-                  render={<a href={`/api/findings/${finding.id}/report`} />}
+                  render={
+                    <a
+                      href={workspaceApi(`/api/findings/${finding.id}/report`)}
+                    />
+                  }
                 >
                   Download report
                 </Menu.Item>
@@ -6678,9 +7287,13 @@ function RunView(
       ? run.snapshot.agent.regression
         ? `Regression ${regressionOutcome(run)}`
         : run.fixResult?.status === "fixed"
-          ? "Not reproduced"
+          ? projectRepository(run.snapshot.project)
+            ? "Bug gone from the code"
+            : "Not reproduced"
           : run.fixResult?.status === "still_failing"
-            ? "Bug still reproduces"
+            ? projectRepository(run.snapshot.project)
+              ? "Bug still in the code"
+              : "Bug still reproduces"
             : run.state === "failed"
               ? "Verification inconclusive"
               : run.state === "blocked"
@@ -6697,16 +7310,16 @@ function RunView(
           : run.state === "completed"
             ? "No bugs found"
             : run.state === "failed"
-              ? "Testing failed"
+              ? "Run failed"
               : run.state === "blocked"
-                ? "Testing blocked"
+                ? "Run blocked"
                 : run.state === "stopped"
-                  ? "Testing stopped"
+                  ? "Run stopped"
                   : run.state === "queued"
                     ? "Waiting to start"
                     : run.state === "paused"
-                      ? "Testing paused"
-                      : "Testing in progress";
+                      ? "Run paused"
+                      : "Looking for bugs";
   const canPause = ["queued", "running", "verifying"].includes(run.state);
   const canResume =
     !terminal &&
@@ -6757,7 +7370,10 @@ function RunView(
               <StatusBadge value={run.state} />
             </div>
           ) : null}
-          <p className="run-target">{run.snapshot.project.origin}</p>
+          <p className="run-target">
+            {projectRepository(run.snapshot.project) ??
+              run.snapshot.project.origin}
+          </p>
           {run.snapshot.agent.mode === "vanilla" && !detail.cost ? (
             <p>
               ${(run.snapshot.agent.maxCostCents / 100).toFixed(2)} projected
@@ -6871,7 +7487,9 @@ function RunView(
                   Edit and rerun
                 </DropdownMenu.Item>
               ) : null}
-              <DropdownMenu.Item href={`/api/runs/${run.id}/export`}>
+              <DropdownMenu.Item
+                href={workspaceApi(`/api/runs/${run.id}/export`)}
+              >
                 Export
               </DropdownMenu.Item>
 
@@ -6913,7 +7531,7 @@ function RunView(
           <p>
             {run.error ||
               run.stopReason ||
-              "Testing needs attention before it can continue."}
+              "This run needs attention before it can continue."}
           </p>
           {resumeBlocker && resumeBlocker !== run.error ? (
             <p>{resumeBlocker}</p>
@@ -7252,8 +7870,12 @@ function RunDetails({ detail }: { detail: Detail }) {
             ["Started", date(run.createdAt)],
           ]}
         />
-        <h3>Task</h3>
-        <p>{run.snapshot.agent.task}</p>
+        {writtenTask(run.snapshot.agent.task, run.snapshot.project) ? (
+          <>
+            <h3>Task</h3>
+            <p>{run.snapshot.agent.task}</p>
+          </>
+        ) : null}
         {run.snapshot.project.notes ? (
           <>
             <h3>Expected behavior</h3>
@@ -7323,7 +7945,12 @@ function RunDetails({ detail }: { detail: Detail }) {
         <h3>Technical details</h3>
         <Facts
           items={[
-            ["Model", run.model || "Not recorded"],
+            [
+              "Model",
+              run.model === "gemini-4-carbon"
+                ? MODELS["gemini-4-carbon"].name
+                : run.model || "Not recorded",
+            ],
             ...(run.providerKeyName
               ? [["Billing account", run.providerKeyName] as [string, string]]
               : []),
@@ -7406,7 +8033,8 @@ function RunOverview({
           }
         />
         <p>
-          {run.nativeCheck?.expected || JSON.stringify(run.fixCheck!.assertion)}
+          {run.nativeCheck?.expected ||
+            assertionSentence(run.fixCheck!.assertion)}
         </p>
         <BackLink href={`#run/${source.sourceRunId}`}>Original run</BackLink>
       </LayerCard>
@@ -7441,23 +8069,8 @@ function RunOverview({
         <h3>Assertion result</h3>
         <Facts
           items={[
-            [
-              "Field",
-              {
-                status: "Response status",
-                body: "Response body",
-                url: "URL",
-                clipboard: "Clipboard",
-              }[run.fixCheck.assertion.field],
-            ],
-            [
-              "Check",
-              {
-                equals: "Equals",
-                contains: "Contains",
-                not_contains: "Does not contain",
-              }[run.fixCheck.assertion.operator],
-            ],
+            ["Field", ASSERTION_FIELDS[run.fixCheck.assertion.field]],
+            ["Check", ASSERTION_OPERATORS[run.fixCheck.assertion.operator]],
             [
               "Expected",
               comparison?.expected ?? String(run.fixCheck.assertion.value),
@@ -7582,6 +8195,7 @@ function RunOverview({
             >
               <h3>{selected.title}</h3>
               <FindingContent
+                request={request}
                 finding={selected}
                 evidence={evidence}
                 evidenceExpired={detail.evidenceExpired}
@@ -7867,7 +8481,7 @@ function FindingAttachments({
               />
               {kind === "screenshot" ? (
                 <Link
-                  href={`/api/evidence/${item.id}/screenshot`}
+                  href={workspaceApi(`/api/evidence/${item.id}/screenshot`)}
                   target="_blank"
                   rel="noopener"
                 >
@@ -7914,7 +8528,7 @@ function RepeatBugCard({
     <Link className="repeat-bug" href={findingHref(finding.id)}>
       {screenshot ? (
         <img
-          src={`/api/evidence/${item.id}/screenshot`}
+          src={workspaceApi(`/api/evidence/${item.id}/screenshot`)}
           alt=""
           loading="lazy"
         />
@@ -7951,10 +8565,7 @@ function FindingReport({
     <article className="finding-report" data-finding-id={finding.id}>
       <header className="finding-report-heading">
         <p className="finding-report-meta">
-          <span className="finding-severity" data-severity={finding.severity}>
-            {finding.severity.charAt(0).toUpperCase() +
-              finding.severity.slice(1)}
-          </span>
+          <SeverityMark level={finding.severity} />
           <FindingCheck finding={finding} />
         </p>
         <h3>
@@ -7962,6 +8573,7 @@ function FindingReport({
         </h3>
       </header>
       <FindingContent
+        request={request}
         finding={finding}
         evidence={detail.evidence}
         evidenceExpired={detail.evidenceExpired}
@@ -8005,7 +8617,7 @@ function FindingSummaryCard({
           <Link href={findingHref(finding.id)}>{finding.title}</Link>
         </h3>
         <span className="finding-summary-badges">
-          <StatusBadge value={finding.severity} />
+          <SeverityMark level={finding.severity} />
           <FindingCheck finding={finding} />
         </span>
       </div>
@@ -8049,7 +8661,7 @@ function RunProgress({ detail }: { detail: Detail }) {
       {shot ? (
         <a
           className="run-progress-page"
-          href={`/api/evidence/${shot.id}/screenshot`}
+          href={workspaceApi(`/api/evidence/${shot.id}/screenshot`)}
           target="_blank"
           rel="noopener"
           aria-label="Open the latest screenshot"
@@ -8059,7 +8671,7 @@ function RunProgress({ detail }: { detail: Detail }) {
           </span>
           <img
             key={shot.id}
-            src={`/api/evidence/${shot.id}/screenshot`}
+            src={workspaceApi(`/api/evidence/${shot.id}/screenshot`)}
             alt="The page the agent saw last"
           />
         </a>
@@ -8295,13 +8907,13 @@ function ActivityGroup({
             return (
               <a
                 key={shot.id}
-                href={`/api/evidence/${shot.id}/screenshot`}
+                href={workspaceApi(`/api/evidence/${shot.id}/screenshot`)}
                 target="_blank"
                 rel="noopener"
                 aria-label={`Open screenshot of ${page}`}
               >
                 <img
-                  src={`/api/evidence/${shot.id}/screenshot`}
+                  src={workspaceApi(`/api/evidence/${shot.id}/screenshot`)}
                   alt=""
                   loading="lazy"
                 />

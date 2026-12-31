@@ -1,7 +1,7 @@
+import { nextReady } from "./next-ready.ts";
 import { existsSync, createWriteStream } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { spawn } from "node:child_process";
-import { freePort } from "../scripts/local.ts";
 import { generateThumbnails } from "../scripts/design-thumbnails.ts";
 
 // These routes use in-memory data. No database, login, or worker is needed.
@@ -27,7 +27,6 @@ export async function startDesignServer(directory: string) {
   try {
     if (!origin) {
       await generateThumbnails();
-      origin = `http://127.0.0.1:${await freePort()}`;
       child = spawn(
         process.execPath,
         [
@@ -36,17 +35,14 @@ export async function startDesignServer(directory: string) {
           "-H",
           "127.0.0.1",
           "-p",
-          new URL(origin).port,
+          "0",
         ],
         { stdio: ["ignore", "pipe", "pipe"] },
       );
       child.stdout?.pipe(log, { end: false });
       child.stderr?.pipe(log, { end: false });
-      const started = child;
-      await new Promise<void>((done, fail) => {
-        started.once("spawn", done);
-        started.once("error", fail);
-      });
+      origin = await nextReady(child, undefined, "/design", 60000, false);
+      return { origin, close };
     }
     const deadline = Date.now() + 60_000;
     while (true) {
@@ -62,10 +58,7 @@ export async function startDesignServer(directory: string) {
       } catch {
         /* Wait for the owned server. */
       }
-      if (
-        Date.now() > deadline ||
-        (child && (child.exitCode !== null || child.signalCode !== null))
-      )
+      if (Date.now() > deadline)
         throw new Error(
           `Design server did not start. See ${directory}/server.log.`,
         );

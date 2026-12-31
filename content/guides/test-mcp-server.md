@@ -1,5 +1,6 @@
 ---
 title: How to test an MCP server
+summary: Use Lux to catch tools that return a successful response with the wrong data.
 description: An MCP server can answer every call and still tell agents the wrong thing. How to find those bugs, with three that Lux found in a real server.
 trace:
   before: "POST /nsmf-pdusession/v1/sm-contexts/"

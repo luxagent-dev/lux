@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { performanceDatabase } from "./performance-database.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
-import { freePort } from "../scripts/local.ts";
+import { testPort } from "./test-port.ts";
 // Failures: a page crashes on the server, the person sees "Could not load this
 // view", and the platform logs hold no line that says which page or why; the
 // line repeats a secret from the page's address.
@@ -13,7 +13,7 @@ process.env.LUX_TEST_DATABASE_URL = database.url;
 let app: Awaited<ReturnType<typeof createHostedHTTPFixture>> | undefined;
 const lines: Record<string, unknown>[] = [];
 try {
-  const closed = await freePort();
+  const closed = await testPort();
   app = await createHostedHTTPFixture(
     {
       // Nothing listens here, so every page that reads the database fails.

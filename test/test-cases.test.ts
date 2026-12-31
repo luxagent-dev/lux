@@ -8,6 +8,9 @@ import {
   verifyCaseCoverage,
 } from "../scripts/test-cases.mjs";
 
+// These count every pair, also when a release runs this file.
+process.env.LUX_TEST_MATRIX = "full";
+
 test("functional journeys run once and UI permutations are covered exactly once", () => {
   const tasks = caseTasks("browser", [
     "test/review-browser.ts",
@@ -66,6 +69,16 @@ test("hosted recurring cases own customer, token and one named-key journey", () 
     tasks.filter((task) => task.values.journey === "token").length,
     1,
   );
+});
+
+test("hosted sign-in runs each of the four journeys exactly once", () => {
+  const tasks = caseTasks("hosted", ["test/sign-in-page-browser.ts"]);
+  assert.deepEqual(tasks.map((task) => task.values.journey).sort(), [
+    "desktop",
+    "forms",
+    "phone",
+    "recovery",
+  ]);
 });
 
 // A case's measured duration must replace its old fraction of the monolithic

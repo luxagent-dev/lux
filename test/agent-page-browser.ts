@@ -46,13 +46,31 @@ const makeAgent = () =>
     }),
   );
 
+// The loading placeholder has the same label as the button that replaces it.
+const fixesOff = /^Automatic fixes\s*Off$/;
+
+async function stubRepairsOff(page: Page) {
+  await page.route("**/api/projects/*/repairs", (route) =>
+    route.fulfill({
+      json: {
+        settings: repairSettingsSchema.parse({ enabled: false }),
+        attempts: [],
+        reviewUrl: null,
+      },
+    }),
+  );
+}
+
 async function openAgent(page: Page, id: string) {
   await page.goto(`${app.origin}/#agent/${id}`);
   await page
     .getByRole("heading", { name: "This agent", exact: true })
     .waitFor();
   await page.locator(".verification-settings:not(:disabled)").waitFor();
-  await page.getByRole("button", { name: /^Automatic fixes/ }).waitFor();
+  await page
+    .locator(".agent-configuration")
+    .getByRole("button", { name: fixesOff })
+    .waitFor();
 }
 
 // Each row opens the place that changes it, and closing returns to the page.
@@ -129,15 +147,86 @@ try {
       });
       const pageErrors: string[] = [];
       page.on("pageerror", (error) => pageErrors.push(error.message));
-      await page.route("**/api/projects/*/repairs", (route) =>
-        route.fulfill({
-          json: {
-            settings: repairSettingsSchema.parse({ enabled: false }),
-            attempts: [],
-            reviewUrl: null,
-          },
-        }),
-      );
+      await stubRepairsOff(page);
+      if (colorScheme === "light") {
+        await page.route(
+          "**/api/projects/*/verification",
+          (route) =>
+            route.fulfill({
+              status: 503,
+              json: { error: "Verification unavailable." },
+            }),
+          { times: 1 },
+        );
+        await page.goto(`${app.origin}/#agent/${agent.id}`);
+        const rows = page.getByRole("group", { name: "After it finds a bug" });
+        const message = rows.getByText("Verification unavailable.");
+        await message.waitFor();
+        const label = rows.getByText("Verification", { exact: true });
+        const retry = rows.getByRole("button", { name: "Try again" });
+        const fixes = rows.getByRole("button", { name: fixesOff });
+        await fixes.waitFor();
+        const left = (await label.boundingBox())!.x;
+        assert.equal((await message.boundingBox())!.x, left);
+        assert.equal((await retry.boundingBox())!.x, left);
+        assert.equal(
+          await fixes.evaluate(
+            (row) => getComputedStyle(row, "::before").height,
+          ),
+          "1px",
+        );
+        await retry.click();
+        await rows.locator(".verification-settings:enabled").waitFor();
+        assert.equal((await label.boundingBox())!.x, left);
+        assert.equal(await message.count(), 0);
+        // The row and dialog both read repairs. Fail only the dialog requests.
+        await fixes.waitFor();
+        await page.route(
+          "**/api/deployments/github",
+          (route) =>
+            route.fulfill({
+              json: { configured: true, installations: [], rules: [] },
+            }),
+          { times: 1 },
+        );
+        for (const url of [
+          "**/api/projects/*/repairs",
+          "**/api/deployments/github",
+        ]) {
+          await page.route(
+            url,
+            (route) =>
+              route.fulfill({
+                status: 503,
+                json: { error: "Temporarily unavailable." },
+              }),
+            { times: 1 },
+          );
+        }
+        const reads = (status: number) =>
+          Promise.all(
+            ["/repairs", "/deployments/github"].map((path) =>
+              page.waitForResponse(
+                (response) =>
+                  response.url().endsWith(path) && response.status() === status,
+              ),
+            ),
+          );
+        const failed = reads(503);
+        await fixes.click();
+        await failed;
+        const dialog = page.getByRole("dialog", { name: "Automatic fixes" });
+        const unavailable = dialog.getByText("Temporarily unavailable.");
+        await unavailable.waitFor();
+        const tryAgain = dialog.getByRole("button", { name: "Try again" });
+        const recovered = reads(200);
+        await tryAgain.press("Enter");
+        await recovered;
+        await unavailable.waitFor({ state: "detached" });
+        await dialog.getByRole("link", { name: "Connect GitHub" }).waitFor();
+        await page.keyboard.press("Escape");
+        await dialog.waitFor({ state: "hidden" });
+      }
       // Assignment details describe the request scope in words, not codes.
       if (width === 1440 && colorScheme === "light") {
         const details = page.locator(".agent-scope-details");
@@ -201,9 +290,6 @@ try {
         .getByRole("button", { name: /^Verification\s*On demand$/ })
         .waitFor();
       await settings
-        .getByRole("button", { name: /^Automatic fixes\s*Off$/ })
-        .waitFor();
-      await settings
         .getByText("Applies to every agent on https://shop.example.test.", {
           exact: true,
         })
@@ -219,8 +305,17 @@ try {
         .getByRole("button", { name: "Run now" })
         .boundingBox();
       assert(runBox && runBox.y + runBox.height < (width === 390 ? 844 : 1000));
-      if (width === 390)
-        assert(runBox.width > 300, "Run spans the phone width.");
+      if (width === 390) {
+        const editBox = (await header
+          .getByRole("button", { name: "Edit agent settings" })
+          .boundingBox())!;
+        assert.equal(editBox.y, runBox.y);
+        assert(Math.abs(editBox.width - runBox.width) <= 1);
+        assert(
+          runBox.x + runBox.width - editBox.x > 300,
+          "Edit and Run span the phone width.",
+        );
+      }
       assert.deepEqual(
         await settings
           .getByRole("group", { name: "Agent actions" })
@@ -272,6 +367,7 @@ try {
         await page
           .getByRole("heading", { level: 1, name: "Account settings" })
           .waitFor();
+        await settings.getByRole("button", { name: fixesOff }).waitFor();
         await page.screenshot({ path: `${output}/1440-dark-switched.png` });
 
         // The list width follows a drag, stays within its limits, works from
@@ -331,7 +427,7 @@ try {
       }
       if (width === 390 && colorScheme === "dark") {
         await opensDialog(page, /^Verification/, "Verification settings");
-        await opensDialog(page, /^Automatic fixes/, "Automatic fixes");
+        await opensDialog(page, fixesOff, "Automatic fixes");
         await page.getByRole("button", { name: /^Schedule/ }).click();
         await page.getByRole("dialog").waitFor();
         await page.keyboard.press("Escape");
@@ -370,11 +466,42 @@ try {
       assert.deepEqual(pageErrors, []);
       await page.close();
     }
+  // The editor's code loads with the agent it edits, not after it.
+  {
+    const page = await browser.newPage({
+      viewport: { width: 1440, height: 1000 },
+    });
+    await stubRepairsOff(page);
+    await page.route("**/api/state*", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: { ...(await response.json()), bounded: true },
+      });
+    });
+    await openAgent(page, other.id);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(`**/api/agents/${other.id}`, async (route) => {
+      await held;
+      await route.continue();
+    });
+    const code = page.waitForRequest("**/chunks/editor-*.js");
+    await page.getByRole("button", { name: "Edit agent settings" }).click();
+    await code;
+    release();
+    await page.getByRole("dialog").waitFor();
+    receipts.push({ check: "editor-code-with-agent", passed: true });
+    await page.close();
+  }
   // On hosted Lux, After deployment names the connected repository or Off.
   {
     const page = await browser.newPage({
       viewport: { width: 1440, height: 1000 },
     });
+    await stubRepairsOff(page);
     await page.route("**/api/state*", async (route) => {
       const response = await route.fetch();
       await route.fulfill({

@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
+import { createServer, request as httpRequest } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { connect } from "node:net";
 import type { AddressInfo, Socket } from "node:net";
@@ -11,8 +12,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "esbuild";
 import { WebSocketServer } from "ws";
+import type { Request } from "playwright";
 import { Store } from "./sqlite-store.ts";
-import { startBrowserProxy } from "../src/browser-network.ts";
+import {
+  browserRoutesRedirects,
+  startBrowserProxy,
+} from "../src/browser-network.ts";
 import { Runner } from "../src/runner.ts";
 import { canAssert, agentSchema, projectSchema } from "../src/domain.ts";
 
@@ -318,6 +323,7 @@ test("a stream or long poll that Lux stops names the address to approve", async 
   const app = createServer((req, res) => {
     if (req.url !== "/") return;
     res.setHeader("content-type", "text/html");
+    res.setHeader("set-cookie", "session=fixture; Path=/");
     res.end(`<!doctype html><p id="stream"></p><p id="reader"></p><p id="poll"></p>
       <script>
         const live = new EventSource("http://203.0.113.5:8080/events");
@@ -330,7 +336,12 @@ test("a stream or long poll that Lux stops names the address to approve", async 
       </script>`);
   });
   // The same host on another port. It accepts requests and never answers.
-  const silent = createServer(() => {});
+  const waiting: { url?: string; cookie?: string; open: boolean }[] = [];
+  const silent = createServer((req, res) => {
+    const request = { url: req.url, cookie: req.headers.cookie, open: true };
+    waiting.push(request);
+    res.on("close", () => (request.open = false));
+  });
   const proxy = createServer();
   const tunnels = new Set<Socket>();
   proxy.on("connect", (req, client: Socket, head: Buffer) => {
@@ -383,8 +394,35 @@ test("a stream or long poll that Lux stops names the address to approve", async 
       });
       return observation;
     };
+    const opened = await browser("navigate", { url: "http://203.0.113.5/" });
+    if (!browserRoutesRedirects()) {
+      // With Playwright as published, Chromium sends reads to the other port
+      // itself and the proxy leaves the cookies out. Lux has no reason to stop
+      // them, so they stay open. It still stops the project's own unlisted path.
+      const { page } = await runner.executor.page(run, "browser");
+      await page.waitForTimeout(3000);
+      assert.deepEqual(
+        waiting.toSorted((a, b) => a.url!.localeCompare(b.url!)),
+        ["/events", "/poll", "/reader"].map((url) => ({
+          url,
+          cookie: undefined,
+          open: true,
+        })),
+      );
+      assert.equal(
+        await page.locator("p").allTextContents().then(String),
+        ",,",
+      );
+      const { stopped } = await browser("inspect", {});
+      assert.equal(stopped!.length, 1);
+      assert.match(
+        stopped![0]!,
+        /add \/private-events to the agent's allowed paths/,
+      );
+      return;
+    }
     const seen = [
-      await browser("navigate", { url: "http://203.0.113.5/" }),
+      opened,
       await browser("wait", { selector: "#stream:text('Stream stopped')" }),
       // The page sees a lost connection, not an answer it could act on.
       await browser("wait", { selector: "#reader:text('Connection failed')" }),
@@ -711,6 +749,332 @@ test(
     }
   },
 );
+
+test("the browser proxy passes the method and URL to the request check", async () => {
+  const checks: string[] = [];
+  const proxy = await startBrowserProxy(async (_host, _port, request) => {
+    if (request) checks.push(`${request.method} ${request.url.href}`);
+    throw new Error("Fixture refuses the request");
+  });
+  try {
+    const url = "http://127.0.0.1:8080/forms/save?id=2";
+    const answer = new Promise<number | undefined>((resolve, reject) => {
+      const req = httpRequest(
+        proxy.server,
+        { method: "POST", path: url },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode);
+        },
+      );
+      req.on("error", reject);
+      req.end();
+    });
+    await assert.rejects(answer, { code: "ECONNRESET" });
+    assert.deepEqual(checks, [`POST ${url}`]);
+  } finally {
+    await proxy.close();
+  }
+});
+
+test("the browser proxy records path and method decisions in run activity", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "lux-proxy-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const store = new Store(directory);
+  const runner = new Runner(store);
+  const received: string[] = [];
+  const site = createServer((req, res) => {
+    received.push(`${req.method} ${req.url}`);
+    if (req.url === "/status") return res.destroy();
+    if (req.method === "OPTIONS") {
+      assert(!req.headers.authorization);
+      assert(!req.headers.cookie);
+      assert(!req.headers["content-length"]);
+      req.on("data", () => assert.fail("Expected an empty preflight"));
+    }
+    req.resume();
+    res.writeHead(204).end();
+  });
+  site.listen(0, "127.0.0.1");
+  await once(site, "listening");
+  t.after(() => {
+    site.closeAllConnections();
+    site.close();
+  });
+  const origin = `http://127.0.0.1:${(site.address() as AddressInfo).port}`;
+  const project = store.insert(
+    "project",
+    projectSchema.parse({ origin, allowLocal: true }),
+  );
+  const agent = store.insert(
+    "agent",
+    agentSchema.parse({
+      projectId: project.id,
+      name: "Page activity",
+      task: "Read and save.",
+      strictBrowserScope: true,
+      rules: [
+        { path: "/read", methods: ["GET"] },
+        { path: "/save", methods: ["POST"] },
+        { path: "/update", methods: ["PUT"] },
+        { path: "/status", methods: ["POST", "PUT", "PATCH", "DELETE"] },
+      ],
+    }),
+  );
+  const run = await runner.startRun(agent.id);
+  store.update("run", run.id, { state: "running" });
+  run.state = "running";
+  const identity = runner.executor.identity(run, "browser");
+  const proxy = await runner.executor.browserProxy(run, identity);
+  t.after(() => proxy.close());
+  const send = (
+    method: string,
+    path: string,
+    body?: string,
+    headers?: Record<string, string>,
+  ) =>
+    new Promise<number | undefined>((resolve, reject) => {
+      const req = httpRequest(
+        proxy.server,
+        { method, path: origin + path, headers },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode);
+        },
+      );
+      req.on("error", reject);
+      req.end(body);
+    });
+  // The page sees a failed request, never an answer the site did not give.
+  const refused = (...args: Parameters<typeof send>) =>
+    assert.rejects(send(...args), { code: "ECONNRESET" });
+  assert.equal(await send("GET", "/read"), 204);
+  assert.equal(await send("POST", "/save", "saved"), 204);
+  await refused("POST", "/read");
+  await refused("GET", "/other?detail=private");
+  const password = randomUUID();
+  runner.executor.useRunAccess(project.id, {
+    login: { username: "fixture", password },
+  });
+  await refused("PUT", "/update", password);
+  assert.deepEqual(received, ["GET /read", "POST /save"]);
+  const evidence = store
+    .forRun("evidence", run.id)
+    .filter((e) => e.kind === "browser_network");
+  assert.deepEqual(evidence.map((e) => e.action.method).sort(), [
+    "GET",
+    "POST",
+  ]);
+  assert.deepEqual(runner.executor.network.get(run.id), {
+    requests: 5,
+    bytes: "saved".length + password.length,
+  });
+  const events = store
+    .forRun("event", run.id)
+    .map((e) => e.message)
+    .filter((m) => m.startsWith("Browser request blocked:"));
+  assert.equal(events.length, 3);
+  assert(events.some((m) => m.includes(`POST ${origin}/read`)));
+  assert(events.some((m) => m.includes(`GET ${origin}/other`)));
+  assert(!events.join("").includes("private"));
+  assert(!events.join("").includes(password));
+  assert.equal(
+    events[0],
+    `Browser request blocked: Outside scope: POST ${origin}/read`,
+  );
+  const preflight = {
+    origin,
+    "access-control-request-method": "GET",
+    authorization: "fixture",
+    cookie: "fixture=true",
+    "content-length": "4",
+  };
+  assert.equal(await send("OPTIONS", "/read", "data", preflight), 204);
+  await refused("OPTIONS", "/save", "data", preflight);
+  await refused("OPTIONS", "/other", "data", preflight);
+  await refused("OPTIONS", "/read", "data", {
+    ...preflight,
+    origin: "http://127.0.0.1:1",
+  });
+  await refused("OPTIONS", "/read");
+  await refused("OPTIONS", "/read", undefined, {
+    "access-control-request-method": "GET",
+  });
+  assert.deepEqual(received.slice(2), ["OPTIONS /read"]);
+  assert.equal(await send("POST", "/save", "ready"), 204);
+  for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
+    await assert.rejects(
+      send(method, "/status", "saved", { "content-length": "5" }),
+      {
+        code: "ECONNRESET",
+      },
+    );
+    assert(
+      identity.blocked.includes(
+        `${method} ${origin}/status: Connection refused`,
+      ),
+    );
+    assert.equal(
+      received.filter((entry) => entry === method + " /status").length,
+      1,
+    );
+  }
+  store.update("run", run.id, { state: "cleaning" });
+  await refused("POST", "/save", "done");
+  assert.deepEqual(
+    received.slice(3).filter((entry) => entry.endsWith("/save")),
+    ["POST /save"],
+  );
+  assert.equal(store.get("run", run.id).actions, 0);
+});
+
+test("a public dependency has a separate session and one transfer record", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "lux-browser-dependency-"));
+  const store = new Store(directory);
+  const runner = new Runner(store);
+  const project = store.insert(
+    "project",
+    projectSchema.parse({ origin: "http://127.0.0.1", allowLocal: true }),
+  );
+  const agent = store.insert(
+    "agent",
+    agentSchema.parse({
+      projectId: project.id,
+      name: "Public read",
+      task: "Load the page.",
+    }),
+  );
+  const run = await runner.startRun(agent.id);
+  store.update("run", run.id, { state: "running" });
+  run.state = "running";
+  const identity = runner.executor.identity(run, "reader");
+  const proxy = await runner.executor.browserProxy(run, identity);
+  const received: string[] = [];
+  const local = createServer();
+  local.on("connect", (_req, socket) => {
+    socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+    socket.once("data", (data) => {
+      received.push(data.toString());
+      socket.end(
+        "HTTP/1.1 200 OK\r\nSet-Cookie: fixture=yes\r\nContent-Length: 4\r\n\r\ndata",
+      );
+    });
+  });
+  local.listen(0, "127.0.0.1");
+  await once(local, "listening");
+  const env = { ...process.env };
+  t.after(async () => {
+    for (const name of ["HTTP_PROXY", "NO_PROXY", "no_proxy"])
+      if (env[name] === undefined) delete process.env[name];
+      else process.env[name] = env[name];
+    await proxy.close();
+    local.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  process.env.HTTP_PROXY = `http://127.0.0.1:${(local.address() as AddressInfo).port}`;
+  process.env.NO_PROXY = process.env.no_proxy = "127.0.0.1";
+  const url = "http://203.0.113.5/data";
+  const read = () =>
+    new Promise<string[] | undefined>((resolve, reject) => {
+      const req = httpRequest(
+        proxy.server,
+        {
+          path: url,
+          headers: { cookie: "fixture=yes", authorization: "fixture" },
+        },
+        (res) => {
+          res.on("end", () => resolve(res.headers["set-cookie"]));
+          res.resume();
+        },
+      );
+      req.on("error", reject);
+      req.end();
+    });
+  const cookies = await read();
+  assert.equal(received.length, 1);
+  assert.doesNotMatch(received[0]!, /cookie:|authorization:/i);
+  assert.equal(cookies, undefined);
+  const network = runner.executor.network.get(run.id)!;
+  assert.equal(network.bytes, 4);
+  assert.equal(network.requests, 1);
+  identity.forwarding.add({ url: () => url, method: () => "GET" } as Request);
+  network.requests++;
+  await read();
+  assert.equal(network.requests, 2);
+  assert.equal(network.bytes, 8);
+  assert.equal(
+    store.forRun("evidence", run.id).filter((e) => e.kind === "browser_network")
+      .length,
+    1,
+  );
+});
+
+test("browser reads share a connection only for the same checked site and identity", async (t) => {
+  const active = new Set<Socket>();
+  const requests: Socket[] = [];
+  const server = () => {
+    const site = createServer((req, res) => {
+      requests.push(req.socket);
+      res.end("ok");
+    });
+    site.on("connection", (socket) => {
+      active.add(socket);
+      socket.on("close", () => active.delete(socket));
+    });
+    t.after(() => {
+      site.closeAllConnections();
+      site.close();
+    });
+    return site;
+  };
+  const first = server();
+  first.listen(0, "127.0.0.1");
+  await once(first, "listening");
+  const port = (first.address() as AddressInfo).port;
+  const second = server();
+  second.listen(port, "::1");
+  await once(second, "listening");
+  let checks = 0;
+  let pin = { address: "127.0.0.1", family: 4 };
+  const check = async () => {
+    checks++;
+    return pin;
+  };
+  const a = await startBrowserProxy(check),
+    b = await startBrowserProxy(check);
+  t.after(async () => {
+    await a.close();
+    await b.close();
+  });
+  const send = (proxy = a, host = "localhost", method = "GET") =>
+    new Promise<void>((resolve, reject) => {
+      const req = httpRequest(
+        proxy.server,
+        { path: `http://${host}:${port}/read`, method },
+        (res) => {
+          res.resume();
+          res.on("end", resolve);
+        },
+      );
+      req.on("error", reject);
+      req.end();
+    });
+  await send();
+  await send();
+  assert.equal(requests[0], requests[1]);
+  await send(b);
+  await send(a, "127.0.0.1");
+  await send(a, "localhost", "POST");
+  pin = { address: "::1", family: 6 };
+  await send();
+  assert.equal(checks, 6);
+  assert.equal(requests.length, 6);
+  assert.equal(new Set(requests).size, 5);
+  assert.equal(requests[5]!.localAddress, "::1");
+  const closed = Array.from(active, (socket) => once(socket, "close"));
+  await Promise.all([a.close(), b.close(), ...closed]);
+  assert.equal(active.size, 0);
+});
 
 test("a browser tunnel keeps the port the page asked for", async () => {
   const checks: [string, number][] = [];

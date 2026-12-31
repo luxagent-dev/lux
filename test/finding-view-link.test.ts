@@ -39,17 +39,29 @@ test("choosing the open project repairs a broken time zone", async (t) => {
     url.hash = initial + "&timeZone=" + encodeURIComponent(zone);
     assert.equal(openFindingsRoute(project), url.hash.slice(1));
   }
-  for (const suffix of [
-    "&timeZone=Invalid/City",
-    "&timeZone=UTC&timeZone=Invalid/City",
+  for (const damaged of [
+    "Invalid/City",
+    "UTC&timeZone=Invalid/City",
+    "UTC?timeZone=Invalid/City",
+    "UTC?broken",
+    "UTC&timeZone=Asia/Tokyo",
   ]) {
-    url.hash = initial + suffix;
-    assert.throws(() => findingViewLocation(url.hash));
-    const repaired = findingViewLocation("#" + openFindingsRoute(project));
+    url.hash = initial + "&timeZone=" + damaged;
+    if (damaged === "Invalid/City" || damaged === "UTC&timeZone=Invalid/City")
+      assert.throws(() => findingViewLocation(url.hash));
+    const route = openFindingsRoute(project);
+    assert.notEqual(route, url.hash.slice(1), damaged);
+    const repaired = findingViewLocation("#" + route);
     assert.equal(repaired?.query.projectId, project.id);
     assert.equal(
       repaired?.query.timeZone,
       Intl.DateTimeFormat().resolvedOptions().timeZone,
+    );
+    assert.deepEqual(
+      new URLSearchParams(route.slice(route.indexOf("?") + 1)).getAll(
+        "timeZone",
+      ),
+      [Intl.DateTimeFormat().resolvedOptions().timeZone],
     );
   }
 });

@@ -1,3 +1,4 @@
+import { messageLinks } from "./message-links.ts";
 import { secretInput } from "./chat-secret-input.ts";
 import { createHash } from "node:crypto";
 import { withChatRequest } from "./chat-run.ts";
@@ -27,6 +28,13 @@ export async function chatAPI(input: ChatRunInput) {
     connectionId,
     api: {
       origin: appOrigin(),
+      links: (ids: string[]) =>
+        withChatRequest(
+          input,
+          new Request(appOrigin() + "/api/v1/agents"),
+          (store) => messageLinks(appOrigin(), input.kind, store, ids),
+          { expectedConnectionId: connectionId },
+        ),
       async request<T>(
         path: string,
         method = "GET",

@@ -47,6 +47,24 @@ try {
     const page = await context.newPage();
     page.setDefaultTimeout(10000);
     await page.clock.install();
+    // The driver can receive the request event after runFor returns. Track
+    // the read where it starts, through the last byte of its response.
+    await page.addInitScript(() => {
+      const send = window.fetch;
+      const pending = new Set<Promise<unknown>>();
+      Reflect.set(window, "workspaceReads", pending);
+      window.fetch = (input, init) => {
+        const response = send(input, init);
+        const url = input instanceof Request ? input.url : String(input);
+        if (new URL(url, location.href).pathname === "/api/state") {
+          const body = response.then((r) => r.clone().arrayBuffer());
+          pending.add(body);
+          const remove = () => pending.delete(body);
+          void body.then(remove, remove);
+        }
+        return response;
+      };
+    });
     const reads: number[] = [];
     page.on("request", (request) => {
       if (new URL(request.url()).pathname === "/api/state")
@@ -55,16 +73,21 @@ try {
     await page.goto(`${app.origin}/#agents`);
     await page.getByRole("link", { name: "Checkout", exact: true }).waitFor();
     // Let the first load settle before counting.
-    await page.waitForTimeout(500);
+    await settled(page);
     reads.length = 0;
     return { context, page, reads };
+  }
+  async function settled(page: Page) {
+    await page.waitForFunction(
+      () => Reflect.get(window, "workspaceReads").size === 0,
+    );
   }
   // Advances the page's clock and lets the reads it starts reach the server.
   async function advance(page: Page, ms: number) {
     // One poll interval at a time, so each read can finish before the next.
     for (let left = ms; left > 0; left -= 30000) {
       await page.clock.runFor(Math.min(30000, left));
-      await page.waitForTimeout(150);
+      await settled(page);
     }
   }
 

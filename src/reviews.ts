@@ -6,7 +6,7 @@ import {
   gh,
   githubClient,
   userAccessToken,
-  installationRepositoryPage,
+  installationHasRepository,
 } from "./github-deployments.ts";
 import type { PostgresStore } from "./postgres.ts";
 import type { GithubRequest } from "./github-deployments.ts";
@@ -105,26 +105,15 @@ export async function reviewGithub(
   const token = await userAccessToken(store, input.installationId);
   const key = `${store.owner}:${input.installationId}:${input.repository.toLowerCase()}`;
   const checked = permittedRepositories.get(key);
-  let permitted =
-    options.reuseCheck === true &&
-    checked !== undefined &&
-    Date.now() - checked < permittedFor;
-  for (let page = 1; !permitted && page <= 100; page++) {
-    const result = await installationRepositoryPage(
+  const permitted =
+    (options.reuseCheck === true &&
+      checked !== undefined &&
+      Date.now() - checked < permittedFor) ||
+    (await installationHasRepository(
       token,
       input.installationId,
-      page,
-    );
-    if (
-      result.repositories.some(
-        (r) => r.full_name.toLowerCase() === input.repository.toLowerCase(),
-      )
-    ) {
-      permitted = true;
-      break;
-    }
-    if (!result.hasMore) break;
-  }
+      input.repository,
+    ));
   ensure(permitted, "Choose a repository from this GitHub installation.", 403);
   if (permittedRepositories.size >= 1000) permittedRepositories.clear();
   permittedRepositories.set(
@@ -314,6 +303,7 @@ export function hostedReviewMedia(
   feed: ReviewFeed,
   installationId: number,
   basePath: "/api" | "/api/v1" = "/api",
+  workspace?: string,
 ) {
   const media = (src: string, sha: string) => {
     if (new URL(src).hostname !== "raw.githubusercontent.com") return src;
@@ -322,7 +312,7 @@ export function hostedReviewMedia(
     } catch {
       return src;
     }
-    return `${basePath}/reviews/media?${new URLSearchParams({ installationId: String(installationId), repository: feed.repository, sha, src })}`;
+    return `${basePath}/reviews/media?${new URLSearchParams({ installationId: String(installationId), repository: feed.repository, sha, src, ...(workspace ? { workspace } : {}) })}`;
   };
   return {
     ...feed,

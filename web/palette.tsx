@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { containTabFocus, useInertBackground } from "./ui.tsx";
 import { AgentIcon, FolderIcon, SearchIcon as FindIcon } from "./icons.tsx";
+import { findingState } from "./finding-list.tsx";
 import { FindingStateMark } from "./finding-state-mark.tsx";
 import { findingHref } from "./finding-address.ts";
 import { openFindingsRoute } from "./finding-view-memory.ts";
@@ -99,12 +100,7 @@ export function Palette({
           id: item.id,
           label: item.title,
           icon: (
-            <FindingStateMark
-              state={queue!.workflow.find(
-                (state) => state.key === (item.queueState || "triage"),
-              )}
-              workflow={queue!.workflow}
-            />
+            <FindingStateMark state={findingState(item, queue!.workflow)} />
           ),
           open: () => {
             window.location.hash = findingHref(item.id);

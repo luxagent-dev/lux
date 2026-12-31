@@ -17,7 +17,7 @@ import {
 import { resolve } from "node:path";
 import { promisify } from "node:util";
 import type { BrowserContext, Page } from "playwright";
-import { freePort } from "../scripts/local.ts";
+import { testPort } from "./test-port.ts";
 import { settingsFile } from "../scripts/serve.ts";
 
 export const run = promisify(execFile);
@@ -110,7 +110,7 @@ export async function selfHostedServer(
   );
   const providerPort = await listen(providerServer, "0.0.0.0");
 
-  const port = await freePort();
+  const port = await testPort();
   const origin = `http://localhost:${port}`;
   const project = `lux-release-${randomBytes(4).toString("hex")}`;
   const envPath = resolve(output, ".env");
@@ -134,6 +134,7 @@ export async function selfHostedServer(
       "    environment:",
       `      NODE_OPTIONS: ${JSON.stringify(`--import=data:text/javascript,${encodeURIComponent(preload)}`)}`,
       `      LUX_TEST_PROVIDER_ORIGIN: http://${hostFromContainer}:${providerPort}`,
+      `      LUX_SCHEDULE_MS: "10000"`,
       "",
     ].join("\n"),
   );
@@ -168,7 +169,7 @@ export async function selfHostedServer(
       } catch {
         // Starting.
       }
-      await new Promise((done) => setTimeout(done, 1000));
+      await new Promise((done) => setTimeout(done, 200));
     }
     throw new Error(`The server did not become healthy.\n${await logs()}`);
   }

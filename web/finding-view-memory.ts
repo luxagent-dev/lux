@@ -1,3 +1,6 @@
+import { findingFilters } from "../src/page-query.ts";
+import { openWorkspace } from "./workspace-api.ts";
+import { dashboardHash, openedFindingQueue } from "./address.ts";
 import { validTimeZone } from "../src/time-zone.ts";
 // What the findings list last showed in this tab: its filters (as the list's
 // own address), its page and its scroll position. An open finding has its own
@@ -23,6 +26,13 @@ export type SavedFindingView = {
 export function savedFindingView(): SavedFindingView | undefined {
   try {
     const saved = JSON.parse(sessionStorage.getItem(KEY) || "null");
+    const queue = openedFindingQueue();
+    if (
+      queue &&
+      new URLSearchParams(saved?.hash?.split("?")[1]).get("workspaceOwner") !==
+        queue
+    )
+      return;
     if (
       typeof saved?.hash === "string" &&
       saved.hash.startsWith("#findings?") &&
@@ -91,9 +101,33 @@ const browserEntry = () =>
  * the filters of one workspace never belong to another.
  */
 export const historyPage = () => {
-  const workspace = /(?:^|; )lux_workspace=([^;]*)/.exec(document.cookie)?.[1];
-  return `${workspace ?? ""} ${browserEntry() ?? `${visit()}${window.location.hash}`}`;
+  const workspace =
+    openWorkspace() ??
+    /(?:^|; )lux_workspace=([^;]*)/.exec(document.cookie)?.[1];
+  return `${workspace ?? ""} ${browserEntry() ?? `${visit()}${dashboardHash()}`}`;
 };
+
+// The address restored after a reload has explicit defaults and can put
+// filters in another order. A shared queue must still have its own key.
+export function listEntry(
+  entry: string,
+  hash: string,
+  owner = openWorkspace(),
+) {
+  if (!owner || !/^#(?:feed|findings)(?:\?|$)/.test(hash)) return entry + hash;
+  const query = new URLSearchParams(hash.split("?")[1]);
+  const workspace = query.get("workspaceOwner");
+  if (query.size && !query.has("snooze") && !query.has("feedStatus"))
+    query.set("snooze", "all");
+  query.delete("mode");
+  query.sort();
+  return (
+    entry +
+    "#findings" +
+    (workspace && workspace !== owner ? "/" + workspace : "") +
+    findingFilters(query)
+  );
+}
 
 // What the list showed at each page of the browser's history, since the
 // address of a page can say less. Without the Navigation API two pages with
@@ -194,7 +228,7 @@ export const projectHref = (id: string, owner?: string) =>
  * when a damaged link names no real one.
  */
 export const projectInAddress = () => {
-  const { hash } = window.location;
+  const hash = dashboardHash();
   const id = hash.startsWith("#findings?")
     ? new URLSearchParams(hash.split("?")[1]).get("projectId")
     : "";
@@ -214,18 +248,19 @@ export function openFindingsRoute(
   owner = project?.owner,
 ) {
   if (project && !search && projectInAddress() === project.id) {
-    const query = new URLSearchParams(location.hash.split("?")[1]);
+    const hash = dashboardHash();
+    const query = new URLSearchParams(hash.slice(hash.indexOf("?") + 1));
     if (!query.has("workspaceOwner") || query.get("workspaceOwner") === owner) {
       query.delete("workspaceOwner");
       // With no date filter a valid zone never changes the list.
-      // The link reader uses the last value when a key occurs twice.
-      const zone = query.getAll("timeZone").at(-1);
-      if (zone && validTimeZone(zone)) query.delete("timeZone");
+      const zones = query.getAll("timeZone");
+      if (zones.length === 1 && zones[0] && validTimeZone(zones[0]))
+        query.delete("timeZone");
       if (
         query.toString() ===
         new URLSearchParams(projectHref(project.id).split("?")[1]).toString()
       )
-        return location.hash.slice(1);
+        return hash.slice(1);
     }
   }
   const query = new URLSearchParams({

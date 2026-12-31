@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright";
 import { createLux } from "./local-server.ts";
+import { agentSchema, projectSchema } from "../src/domain.ts";
 
 // Failure cases: section code still waits for the click; the first workspace
 // load downloads section code nobody asked for; pointing at a section
@@ -70,6 +71,40 @@ try {
       assert.deepEqual(errors, []);
       await page.close();
     }
+  // A button that opens a dialog starts its code the same way. The list has
+  // the button once there is an agent.
+  const project = app.store.insert(
+    "project",
+    projectSchema.parse({ name: "Shop", origin: "https://example.test" }),
+  );
+  app.store.insert(
+    "agent",
+    agentSchema.parse({ projectId: project.id, name: "Checkout" }),
+  );
+  for (const intent of ["pointer", "focus"] as const) {
+    const page = await browser.newPage({
+      viewport: { width: 1440, height: 900 },
+    });
+    const chunk = "**/chunks/investigation-*.js";
+    let early = 0;
+    await page.route(chunk, (route) => {
+      early++;
+      return route.continue();
+    });
+    await page.goto(`${app.origin}/#agents`);
+    await page.waitForLoadState("networkidle");
+    assert.equal(early, 0, "Nobody asked for the dialog yet");
+    const button = page.locator("#new-agent");
+    await button.waitFor();
+    const requested = page.waitForRequest(chunk);
+    if (intent === "pointer") await button.hover();
+    else await button.focus();
+    await requested;
+    await button.click();
+    await page.getByRole("dialog").waitFor();
+    assert.equal(early, 1, "The dialog's code downloads once");
+    await page.close();
+  }
   await writeFile(`${output}/receipt.json`, JSON.stringify(receipts, null, 2));
   for (const receipt of receipts) {
     assert.equal(receipt.beforeIntent, 0, JSON.stringify(receipt));

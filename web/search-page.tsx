@@ -1,6 +1,8 @@
+import { isSearchPath } from "../src/page-address.ts";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -9,13 +11,13 @@ import {
 } from "react";
 import type { RunOutcome } from "../src/agent-status.ts";
 import type { Agent, Project } from "../src/domain.ts";
+import { searchPath } from "./workspace-api.ts";
 import { replaceAddress } from "./address.ts";
 import { Button } from "./arc/button.tsx";
 import { EmptyState } from "./arc/empty-state.tsx";
 import { SearchField } from "./arc/field.tsx";
 import { FilterChips } from "./filter-chips.tsx";
 import { FilterTabs } from "./filter-tabs.tsx";
-import { findingHref } from "./finding-address.ts";
 import { FindingRowsPlaceholder } from "./finding-list-placeholder.tsx";
 import { findingAge, FindingList } from "./finding-list.tsx";
 import { openFindingsRoute } from "./finding-view-memory.ts";
@@ -53,7 +55,7 @@ const FEW = 5;
 const MANY = 25;
 
 type FoundAgent = Agent & { projectName?: string };
-type Row = { id: string; href: string } & (
+type Row = { id: string } & (
   | { kind: "finding"; item: FindingQueueItem }
   | { kind: "agent"; item: FoundAgent }
   | { kind: "run"; item: RunSummary }
@@ -90,7 +92,7 @@ let lastResult:
 function onSearchPage() {
   return (
     /^#search(\?|$)/.test(location.hash) ||
-    (location.pathname === "/search" && !location.hash)
+    (isSearchPath(location.pathname) && !location.hash)
   );
 }
 
@@ -125,12 +127,25 @@ export function SearchPage({
   const asked = useMemo(() => readSearch(href), [href]);
   const { query, type, filters } = asked;
   const filtered = Object.keys(filters).length > 0;
-  const { names, failed: unnamed, load } = useFilterNames(request, filters);
+  const {
+    names,
+    failure: filterError,
+    pending: loadingFilters,
+    load,
+  } = useFilterNames(request, filters);
   const delay = useTypingDelay(query, 200);
   const settled = results?.href === href;
   const slow = useSlow(!!query && !settled);
 
-  useEffect(() => field.current?.focus({ preventScroll: true }), []);
+  useLayoutEffect(() => {
+    // Keys can arrive between the first render and the field taking focus.
+    window.dispatchEvent(new Event("lux:search-ready"));
+    const current = readSearch(window.location.hash);
+    setSearch((initial) =>
+      initial.query === current.query ? initial : current,
+    );
+    field.current?.focus({ preventScroll: true });
+  }, []);
   useEffect(() => {
     const read = () => {
       if (!onSearchPage()) return;
@@ -147,7 +162,7 @@ export function SearchPage({
     if (lastResult?.href !== href) lastResult = undefined;
     rememberSearch(href);
     // Keep the words in the fragment, including on a reload.
-    const address = href === "#search" ? "/search" : "/search" + href;
+    const address = searchPath() + (href === "#search" ? "" : href);
     if (
       onSearchPage() &&
       window.location.pathname + window.location.hash !== address
@@ -181,7 +196,6 @@ export function SearchPage({
             kind,
             item,
             id: item.id,
-            href: findingHref(item.id),
           })),
           workflow: queue.workflow,
           next:
@@ -207,24 +221,19 @@ export function SearchPage({
         rows: history.items.map((value) => {
           if (kind === "agent") {
             const item = value as FoundAgent;
-            return { kind, item, id: item.id, href: `#agent/${item.id}` };
+            return { kind, item, id: item.id };
           }
           if (kind === "run") {
             const item = value as RunSummary;
-            return { kind, item, id: item.id, href: `#run/${item.id}` };
+            return { kind, item, id: item.id };
           }
           const item = value as Project;
-          return {
-            kind,
-            item,
-            id: item.id,
-            href: `#${openFindingsRoute({ id: item.id, owner })}`,
-          };
+          return { kind, item, id: item.id };
         }),
         next: history.nextCursor ? { cursor: history.nextCursor } : undefined,
       };
     },
-    [request, owner],
+    [request],
   );
 
   // A retry on Back resumes at the failed page and continues to the saved row.
@@ -442,7 +451,8 @@ export function SearchPage({
             search={search}
             change={change}
             names={names}
-            failed={unnamed}
+            failure={filterError}
+            pending={loadingFilters}
             load={load}
             trigger={filterTrigger}
           />
@@ -566,6 +576,7 @@ export function SearchPage({
                         <FoundRow
                           key={row.id}
                           row={row}
+                          owner={owner}
                           query={results.query}
                           describeRun={describeRun}
                         />
@@ -642,20 +653,21 @@ function FindingMatch({
 /** One result in the look of its own list, with what matched in it. */
 function FoundRow({
   row,
+  owner,
   query,
   describeRun,
 }: {
   row: Exclude<Row, { kind: "finding" }>;
+  owner?: string;
   query: string;
-
   describeRun: (run: RunSummary) => { outcome: RunOutcome; text: string };
 }) {
-  const shared = { href: row.href, query };
   if (row.kind === "agent") {
     const { item } = row;
     return (
       <ResultRow
-        {...shared}
+        href={`#agent/${item.id}`}
+        query={query}
         closed={!!item.archivedAt}
         lead={<AgentIcon />}
         title={item.name}
@@ -676,7 +688,8 @@ function FoundRow({
     const { outcome, text } = describeRun(item);
     return (
       <ResultRow
-        {...shared}
+        href={`#run/${item.id}`}
+        query={query}
         lead={
           <i className="run-mark" data-outcome={outcome} aria-hidden="true" />
         }
@@ -692,7 +705,8 @@ function FoundRow({
   }
   return (
     <ResultRow
-      {...shared}
+      href={`#${openFindingsRoute({ id: row.item.id, owner })}`}
+      query={query}
       lead={<FolderIcon />}
       title={row.item.name}
       facts={

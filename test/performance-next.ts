@@ -1,8 +1,9 @@
+import { nextReady } from "./next-ready.ts";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { spawn } from "node:child_process";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { resolve } from "node:path";
-import { freePort } from "../scripts/local.ts";
+import { testPort } from "./test-port.ts";
 import { performanceDatabase } from "./performance-database.ts";
 
 export async function performanceNext(
@@ -10,7 +11,7 @@ export async function performanceNext(
   serverTimeZone?: string,
 ) {
   const clerk = clerkBuildFixture(directory);
-  const port = await freePort();
+  const port = await testPort();
   const origin = `http://localhost:${port}`;
   const { publicKey, privateKey } = generateKeyPairSync("rsa", {
     modulusLength: 2048,
@@ -46,23 +47,11 @@ export async function performanceNext(
         LUX_CSRF_SECRET: "local-performance-csrf-secret",
         LUX_ENCRYPTION_KEY: Buffer.alloc(32, 8).toString("base64"),
       },
-      stdio: ["ignore", "ignore", "inherit"],
+      stdio: ["ignore", "pipe", "pipe"],
     },
   );
   try {
-    for (let attempt = 0; attempt < 100; attempt++) {
-      try {
-        if (
-          (await fetch(`${origin}/home`, { signal: AbortSignal.timeout(1000) }))
-            .ok
-        )
-          break;
-      } catch {
-        // Not ready yet; poll again.
-      }
-      if (attempt === 99) throw new Error("The production app did not start.");
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
+    await nextReady(child, origin, "/home");
     const now = Math.floor(Date.now() / 1000);
     const header = Buffer.from(
       JSON.stringify({ alg: "RS256", typ: "JWT", kid: "local-test" }),

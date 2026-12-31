@@ -40,15 +40,28 @@ export function workspaceAccess(
   return policy ? { roles, policy: policies[policy] } : { roles };
 }
 
+// POST /api/worker/store shouldRedactTraceEmails is for the authorized run
+// worker only. It reads the run owner's email policy, with no user role.
+
 // Infrastructure POST /api/release/discord allows no personal or company role.
 // It acts for the exact deployment through production release GitHub OIDC;
 // no workspace or workspace policy applies.
 
-// Slack and Discord OAuth start/callback act in the selected workspace:
-// administrators only, subject to the credentials policy. Connected chat
-// operations use the corresponding workspace role and policy below, bounded
-// by chat and automation scopes.
+// GitHub, Linear, Slack and Discord connection starts, setup and callbacks
+// use the actor and workspace from the start of the connection:
+// administrators only, subject to the credentials policy. GitHub return IDs
+// do not grant access to an agent or finding. Connected chat operations use
+// the corresponding workspace role and policy below, bounded by chat and
+// automation scopes.
 
+// Within the open workspace, setup, quickstart, agent creation and copies,
+// agent and regression edits, archiving, restoration, verification defaults, project
+// edits and deployment rules also check any named automation identity.
+// Only administrators with run permission or that identity's own write/run
+// token may configure it. A rename keeps the existing authorization. A new
+// regression starts unscheduled with the workspace default. The spending
+// policy still applies at dispatch.
+//
 // The decision for each published operation. `bun run lint` fails when an
 // operation is missing here or the server enforces something else, so every
 // new operation gets an explicit answer for company workspaces. In a personal
@@ -123,6 +136,14 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "GET /deployments/github/repositories": {
     roles: ["admin", "operator", "viewer"],
   },
+  "GET /repositories/branches": { roles: ["admin", "operator"] },
+  "POST /repositories/private": { roles: ["admin"], policy: "credentials" },
+  "GET /repositories/private/branches": {
+    roles: ["admin"],
+    policy: "credentials",
+  },
+  // Everyone who reads a finding may read the code that Lux quotes in it.
+  "GET /findings/{id}/code": { roles: ["admin", "operator", "viewer"] },
   "PUT /deployments/github/rules/{id}": { roles: ["admin", "operator"] },
   "POST /deployments/github/rules": { roles: ["admin", "operator"] },
   "DELETE /deployments/github/installations/{installationId}": {
@@ -131,6 +152,7 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "DELETE /integrations/linear": { roles: ["admin", "operator"] },
   "GET /approvals": { roles: ["admin"] },
   "GET /approvals/requests/{id}": { roles: ["admin"] },
+  "GET /approvals/requests/{id}/wait": { roles: ["admin"] },
   "DELETE /approvals/grants/{id}": { roles: ["admin"] },
   "GET /tokens": { roles: ["admin"] },
   "POST /tokens": { roles: ["admin"] },
@@ -140,6 +162,12 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "POST /account/webhook/test": { roles: ["admin"], policy: "credentials" },
   "GET /operator/runs": { roles: [] },
   "GET /operator/accounts": { roles: [] },
+  "GET /operator/limits": { roles: [] },
+  "PUT /operator/limits": { roles: [] },
+  "GET /operator/admins": { roles: [] },
+  "POST /operator/admins/match": { roles: [] },
+  "PUT /operator/admins/{userId}": { roles: [] },
+  "DELETE /operator/admins/{userId}": { roles: [] },
   "GET /operator/shared-runs": { roles: [] },
   "GET /operator/shared-runs/{id}": { roles: [] },
   "GET /operator/accounts/{userId}/allowance": { roles: [] },
@@ -163,6 +191,7 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "GET /projects/{id}/linear": { roles: ["admin", "operator", "viewer"] },
   "PUT /projects/{id}/linear": { roles: ["admin"], policy: "credentials" },
   "POST /diagnostics/browser": { roles: ["admin", "operator"] },
+  "POST /feedback": { roles: ["admin", "operator"] },
   "GET /agents/{id}/verification-defaults": {
     roles: ["admin", "operator", "viewer"],
   },
@@ -177,6 +206,7 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "PUT /findings/views/{id}": { roles: ["admin", "operator"] },
   "DELETE /findings/views/{id}": { roles: ["admin", "operator"] },
   "GET /models": { roles: ["admin", "operator", "viewer"] },
+  // Only workspace admins may review or confirm schedule payment changes.
   "PATCH /account/launch-defaults": { roles: ["admin"] },
   "GET /runs/{id}/files": { roles: ["admin", "operator", "viewer"] },
   "GET /evidence/{id}/file": {
@@ -189,6 +219,7 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "DELETE /projects/{id}/files": { roles: ["admin", "operator"] },
   "GET /files/{id}": { roles: ["admin", "operator", "viewer"] },
   "GET /operator/overview": { roles: [] },
+  "GET /operator/ci": { roles: [] },
   "GET /operator/health": { roles: [] },
   "GET /projects/{id}/api-tokens": { roles: ["admin", "operator", "viewer"] },
   "PUT /projects/{id}/api-tokens": { roles: ["admin"], policy: "credentials" },
@@ -341,8 +372,12 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
     policy: "spending",
   },
   "DELETE /agents/{id}/queued-start": { roles: ["admin", "operator"] },
+  "GET /agents/{id}/queued-start/wait": {
+    roles: ["admin", "operator", "viewer"],
+  },
   "POST /agents/{id}/preflight": { roles: ["admin", "operator"] },
   "GET /runs/{id}": { roles: ["admin", "operator", "viewer"] },
+  "GET /runs/{id}/wait": { roles: ["admin", "operator", "viewer"] },
   "GET /runs/{id}/cost": { roles: ["admin", "operator", "viewer"] },
   "GET /runs/{id}/export": {
     roles: ["admin", "operator", "viewer"],
@@ -371,7 +406,7 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "POST /findings/team": { roles: ["admin", "operator", "viewer"] },
   "POST /findings/workflow": { roles: ["admin", "operator", "viewer"] },
   "POST /findings/team/invites": { roles: ["admin", "operator"] },
-  "POST /findings/team/invites/accept": { roles: ["admin", "operator"] },
+  "POST /findings/team/invites/accept": "person",
   "DELETE /findings/team/invites/{id}": { roles: ["admin", "operator"] },
   "DELETE /findings/team/members/{userId}": { roles: ["admin", "operator"] },
   "POST /findings/team/leave": { roles: ["admin", "operator"] },

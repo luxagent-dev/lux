@@ -1,3 +1,5 @@
+import { setTimeout as delay } from "node:timers/promises";
+
 // A reply as Clerk sends it. Its library reads a body as JSON only when the type
 // is exactly this, and Bun's Response.json adds a charset to it.
 export const clerkReply = (body: unknown, status = 200) =>
@@ -17,11 +19,14 @@ export function nativeIdentityFixture(user: string) {
     primaryVerified: true,
     // Another address on the account, not verified.
     otherAddress: "",
-    deprovisioned: false,
+    deprovisioned: false as boolean | "unknown",
     membershipRole: "org:admin" as string | null,
+    membershipFailureAfter: undefined as number | undefined,
+    waitForMembership: undefined as (() => Promise<void>) | undefined,
     sessionCreated: Date.now() - 60000,
     connectionOwner: "",
     clerkRequests: 0,
+    clerkDelayMs: 0,
   };
   globalThis.fetch = async (input, init) => {
     const request = new Request(input, init);
@@ -33,6 +38,7 @@ export function nativeIdentityFixture(user: string) {
       throw Error("Unexpected external request");
     }
     state.clerkRequests++;
+    if (state.clerkDelayMs) await delay(state.clerkDelayMs);
     if (path === "/v1/enterprise_connections/ent_fixture")
       return clerkReply({
         object: "enterprise_connection",
@@ -54,7 +60,19 @@ export function nativeIdentityFixture(user: string) {
         private_metadata: { luxWorkspaceOwner: state.connectionOwner },
         public_metadata: {},
       });
-    if (path === "/v1/organizations/org_fixture/memberships")
+    const membership = path.match(
+      /^\/v1\/organizations\/(org_fixture\d*)\/memberships$/,
+    );
+    if (membership) {
+      await state.waitForMembership?.();
+      if (
+        state.membershipFailureAfter !== undefined &&
+        state.membershipFailureAfter-- <= 0
+      )
+        return clerkReply(
+          { errors: [{ code: "unavailable", message: "offline" }] },
+          503,
+        );
       return clerkReply({
         data: state.membershipRole
           ? [
@@ -67,7 +85,7 @@ export function nativeIdentityFixture(user: string) {
                 private_metadata: {},
                 organization: {
                   object: "organization",
-                  id: "org_fixture",
+                  id: membership[1],
                   name: "Company",
                   public_metadata: {},
                   private_metadata: {},
@@ -81,6 +99,7 @@ export function nativeIdentityFixture(user: string) {
           : [],
         total_count: state.membershipRole ? 1 : 0,
       });
+    }
     if (path === `/v1/users/${user}`)
       return clerkReply({
         object: "user",

@@ -1,3 +1,4 @@
+import { workspaceApi } from "./workspace-api.ts";
 import { Collapsible } from "./ui.tsx";
 import type { RunDiagnostics } from "../src/run-diagnostics.ts";
 
@@ -56,7 +57,7 @@ export function RunDiagnosticsView({
       <div className="diagnostics-heading">
         <h3>Diagnostics</h3>
         <a
-          href={`/api/runs/${diagnostics.runId}/diagnostics`}
+          href={workspaceApi(`/api/runs/${diagnostics.runId}/diagnostics`)}
           download={`lux-diagnostics-${diagnostics.runId}.json`}
         >
           Export diagnostics
@@ -71,7 +72,7 @@ export function RunDiagnosticsView({
                 <>
                   {" "}
                   <a
-                    href={`/api/evidence/${issue.evidenceId}`}
+                    href={workspaceApi(`/api/evidence/${issue.evidenceId}`)}
                     target="_blank"
                     rel="noopener noreferrer"
                   >

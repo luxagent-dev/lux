@@ -274,7 +274,7 @@ test("no workspace can take a path Lux uses", options, async (t) => {
   const templatePages = [...list.matchAll(/^\s*"?([\w-]+)"?:/gm)].map(
     (match) => match[1]!,
   );
-  assert(templatePages.includes("pricing"), "The public page list moved");
+  assert(templatePages.includes("privacy"), "The public page list moved");
   // The build adds folders to public/ that Git ignores, so a checkout that has
   // not been built lacks them.
   const ignored = await readFile(
@@ -285,13 +285,19 @@ test("no workspace can take a path Lux uses", options, async (t) => {
     (match) => match[1]!,
   );
   assert(builtFolders.includes("design-thumbnails"));
-  const paths = new Set([
+  const pages = [
     ...(await folders(app)),
     ...(await folders(new URL("(public)/", app))),
+    ...templatePages,
+    ...Object.keys(contentPages).map((path) => path.split("/")[0]!),
+  ].filter((name) => /^[a-z0-9-]+$/.test(name));
+  const { workspaceRewrite } = await import("../src/page-address.ts");
+  for (const name of pages)
+    assert.equal(workspaceRewrite("/" + name), undefined, name);
+  const paths = new Set([
+    ...pages,
     ...(await folders(new URL("../public/", import.meta.url))),
     ...builtFolders,
-    ...Object.keys(contentPages).map((path) => path.split("/")[0]!),
-    ...templatePages,
     ..."results docs guides blog changelog status security help contact".split(
       " ",
     ),

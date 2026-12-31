@@ -55,8 +55,8 @@ export const Button = forwardRef<
       {...props}
       ref={ref}
       type={type}
-      disabled={disabled || loading}
       aria-busy={loading || undefined}
+      disabled={disabled || loading}
       className={look ?? classes({ variant, size, shape }, className)}
     >
       {loading ? spinner : null}

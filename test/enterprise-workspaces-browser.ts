@@ -5,6 +5,7 @@
 // loses the page, or a screen fails the UI policy at phone or desktop width.
 // Browser uses the built app and real PostgreSQL handlers. Only Clerk identity
 // is supplied by this fixture; no provider calls or customer resources are used.
+import { releaseCases } from "../scripts/test-cases.mjs";
 import "./clerk-accounts.ts";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -138,239 +139,330 @@ const openWorkspaces = async (page: Page) => {
 };
 
 try {
-  for (const width of [1440, 390])
-    for (const colorScheme of ["light", "dark"] as const) {
-      const state = `${width}-${colorScheme}`;
-      const name = `Northwind ${width} ${colorScheme}`;
-      // A new person each time: one address gets at most 3 emails a day.
-      const teammate = person(`teammate_${width}_${colorScheme}`);
-      const emailed = colorScheme === "dark";
-      if (emailed) process.env.RESEND_API_KEY = "email-test-key";
-      else delete process.env.RESEND_API_KEY;
+  for (const [width, colorScheme] of releaseCases([1440, 390], [
+    "light",
+    "dark",
+  ] as const)) {
+    const state = `${width}-${colorScheme}`;
+    const name = `Northwind ${width} ${colorScheme}`;
+    // A new person each time: one address gets at most 3 emails a day.
+    const teammate = person(`teammate_${width}_${colorScheme}`);
+    const emailed = colorScheme === "dark";
+    if (emailed) process.env.RESEND_API_KEY = "email-test-key";
+    else delete process.env.RESEND_API_KEY;
 
-      // The owner creates a company workspace from the switcher.
-      const owned = await open(owner, width, colorScheme);
-      const page = owned.page;
-      await page.goto(`${app.origin}/#runs`);
-      await page.getByRole("heading", { name: "Runs", exact: true }).waitFor();
-      await switcher(page).waitFor();
-      await audit(page, `${state}-personal`);
-      await openWorkspaces(page);
-      await page
-        .getByRole("menuitem", { name: "Create company workspace" })
-        .waitFor();
-      await audit(page, `${state}-switcher`, false);
-      await page
-        .getByRole("menuitem", { name: "Create company workspace" })
-        .click();
-      await page
-        .getByRole("heading", { name: "Create a company workspace" })
-        .waitFor();
-      await page.getByLabel("Name", { exact: true }).fill(name);
-      await audit(page, `${state}-create`);
-      const created = page.waitForNavigation({ waitUntil: "domcontentloaded" });
-      await page.getByRole("button", { name: "Continue", exact: true }).click();
-      await created;
-      assert.equal(new URL(page.url()).hash, "#new-workspace/invite");
-      await page
-        .getByRole("heading", { name: `Invite people to ${name}` })
-        .waitFor();
-      await page
-        .getByLabel("Email 1", { exact: true })
-        .fill(teammate.email.toUpperCase());
-      await audit(page, `${state}-invite`);
-      const invitation = page.waitForResponse(
-        (response) =>
-          response.url().endsWith("/api/workspace/invitations") &&
-          response.request().method() === "POST",
+    // The owner creates a company workspace from the switcher.
+    const owned = await open(owner, width, colorScheme);
+    const page = owned.page;
+    await page.route(
+      "**/api/workspaces",
+      (route) =>
+        route.fulfill({
+          status: 503,
+          json: { error: "Workspaces unavailable." },
+        }),
+      { times: 1 },
+    );
+    await page.goto(`${app.origin}/#runs`);
+    await page.getByRole("heading", { name: "Runs", exact: true }).waitFor();
+    await switcher(page).waitFor();
+    await switcher(page).click();
+    await page.getByText("Workspaces unavailable.").waitFor();
+    await page.getByRole("menuitem", { name: "Try again" }).press("Enter");
+    await page
+      .getByRole("menuitem", { name: "Switch workspace", exact: true })
+      .waitFor();
+    await page.locator('[role="menu"]:focus-within').waitFor();
+    await page.keyboard.press("Escape");
+    await page.getByRole("menu").first().waitFor({ state: "detached" });
+    await audit(page, `${state}-personal`);
+    await openWorkspaces(page);
+    await page
+      .getByRole("menuitem", { name: "Create company workspace" })
+      .waitFor();
+    await audit(page, `${state}-switcher`, false);
+    await page
+      .getByRole("menuitem", { name: "Create company workspace" })
+      .click();
+    await page
+      .getByRole("heading", { name: "Create a company workspace" })
+      .waitFor();
+    await page.getByLabel("Name", { exact: true }).fill(name);
+    await audit(page, `${state}-create`);
+    const created = page.waitForNavigation({ waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await created;
+    assert.equal(new URL(page.url()).hash, "#new-workspace/invite");
+    await page
+      .getByRole("heading", { name: `Invite people to ${name}` })
+      .waitFor();
+    await page
+      .getByLabel("Email 1", { exact: true })
+      .fill(teammate.email.toUpperCase());
+    await audit(page, `${state}-invite`);
+    const invitation = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/api/workspace/invitations") &&
+        response.request().method() === "POST",
+    );
+    await page
+      .getByRole("button", {
+        name: emailed ? "Send invitation" : "Create invitation link",
+        exact: true,
+      })
+      .click();
+    let { inviteUrl } = (await (await invitation).json()) as {
+      inviteUrl: string;
+    };
+    await page
+      .getByRole("heading", {
+        name: emailed ? "Invitation sent" : "Share invitation links",
+      })
+      .waitFor();
+    if (emailed) {
+      // Join from the email itself, not from the response.
+      const email = emails.at(-1)!;
+      assert.deepEqual(email.to, [teammate.email]);
+      assert(email.text.includes(inviteUrl));
+      inviteUrl = email.text.match(/https?:\/\/\S+/)![0];
+    }
+    await page
+      .getByRole("button", { name: `Copy link for ${teammate.email}` })
+      .waitFor();
+    await audit(page, `${state}-links`);
+    await page.getByRole("button", { name: `Open ${name}` }).click();
+    await page
+      .getByRole("heading", { name: "Findings", exact: true })
+      .waitFor();
+    assert.equal(await switcher(page).innerText(), name);
+
+    // Pending invitations show the role and who sent them.
+    for (const section of ["general", "members"]) {
+      let reads = 0;
+      await page.route(
+        "**/api/workspace",
+        (route) =>
+          route.fulfill({
+            status: 503,
+            json: {
+              error:
+                ++reads === 1
+                  ? "Temporarily unavailable."
+                  : "Name unavailable.",
+            },
+          }),
+        { times: section === "general" ? 2 : 1 },
       );
-      await page
-        .getByRole("button", {
-          name: emailed ? "Send invitation" : "Create invitation link",
-          exact: true,
-        })
-        .click();
-      let { inviteUrl } = (await (await invitation).json()) as {
-        inviteUrl: string;
-      };
-      await page
-        .getByRole("heading", {
-          name: emailed ? "Invitation sent" : "Share invitation links",
-        })
-        .waitFor();
-      if (emailed) {
-        // Join from the email itself, not from the response.
-        const email = emails.at(-1)!;
-        assert.deepEqual(email.to, [teammate.email]);
-        assert(email.text.includes(inviteUrl));
-        inviteUrl = email.text.match(/https?:\/\/\S+/)![0];
-      }
-      await page
-        .getByRole("button", { name: `Copy link for ${teammate.email}` })
-        .waitFor();
-      await audit(page, `${state}-links`);
-      await page.getByRole("button", { name: `Open ${name}` }).click();
-      await page
-        .getByRole("heading", { name: "Findings", exact: true })
-        .waitFor();
-      assert.equal(await switcher(page).innerText(), name);
-
-      // Pending invitations show the role and who sent them.
-      for (const section of ["general", "members"]) {
-        await page.route(
-          "**/api/workspace",
-          (route) =>
-            route.fulfill({
+      let finish: (() => void) | undefined;
+      const held = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      let attempts = 0;
+      if (section === "general") {
+        await page.route("**/api/tests", async (route) => {
+          attempts++;
+          if (attempts === 2) await held;
+          if (attempts <= 2)
+            await route.fulfill({
               status: 503,
-              json: { error: "Temporarily unavailable." },
-            }),
-          { times: 1 },
-        );
-        await page.goto(`${app.origin}/#workspace/${section}`);
-        await page.getByText("Temporarily unavailable.").waitFor();
-        await page.getByRole("button", { name: "Try again" }).click();
-        if (section === "general")
-          await page.locator(".workspace-rename input:enabled").waitFor();
+              json: {
+                error:
+                  attempts === 1 ? "Tests unavailable." : "Still unavailable.",
+              },
+            });
+          else await route.fallback();
+        });
       }
-      await page
-        .getByRole("heading", { name: "Members", exact: true })
-        .waitFor();
-      const pending = page
-        .getByRole("list", { name: "Pending invitations" })
-        .getByRole("listitem");
-      await pending.filter({ hasText: teammate.email }).waitFor();
-      assert.match(
-        await pending.innerText(),
-        new RegExp(`Invited by ${owner.email}`),
-      );
-      assert.match(await pending.innerText(), /Operator/);
-      await audit(page, `${state}-members`);
-
-      // If only some emails go out, name the people who still need a link.
-      if (emailed) {
-        refuse = `refused-${width}-${run}@example.test`;
-        await page.getByRole("button", { name: "Invite people" }).click();
-        await page
-          .getByLabel("Email 1", { exact: true })
-          .fill(`sent-${width}-${run}@example.test`);
-        // Removing a row by keyboard goes on to the button that adds one. A
-        // second Enter must not close the window or lose the addresses.
-        await page.getByRole("button", { name: "Add another" }).click();
-        await page.getByRole("button", { name: "Remove email 2" }).focus();
-        await page.keyboard.press("Enter");
-        const rows = page.locator("#invite-dialog .invite-row");
-        assert.equal(await rows.count(), 1);
+      await page.goto(`${app.origin}/#workspace/${section}`);
+      await page.getByText("Temporarily unavailable.").waitFor();
+      if (section === "general") {
+        const dialog = page.locator("#workspace-dialog");
+        await dialog.getByText("Tests unavailable.").waitFor();
         assert.equal(
-          await page.evaluate(() => document.activeElement?.textContent),
-          "Add another",
-        );
-        await page.keyboard.press("Enter");
-        assert.equal(await rows.count(), 2);
-        assert.equal(
-          await page.getByLabel("Email 1", { exact: true }).inputValue(),
-          `sent-${width}-${run}@example.test`,
-        );
-        await page.getByRole("button", { name: "Remove email 2" }).click();
-        await page.getByRole("button", { name: "Add another" }).click();
-        await page.getByLabel("Email 2", { exact: true }).fill(refuse);
-        await page.getByRole("button", { name: "Send 2 invitations" }).click();
-        await page
-          .getByRole("heading", { name: "Share invitation links" })
-          .waitFor();
-        const unsent = page
-          .getByRole("list", { name: "Invitation links" })
-          .getByRole("listitem")
-          .filter({ hasText: "Not emailed" });
-        assert.equal(await unsent.count(), 1);
-        assert.match(await unsent.innerText(), new RegExp(refuse));
-        await page.screenshot({ path: `${output}/${state}-partial.png` });
-        await page.getByRole("button", { name: "Done", exact: true }).click();
-        for (const email of [refuse, `sent-${width}-${run}@example.test`]) {
-          await page
-            .getByRole("button", { name: `Actions for ${email}` })
-            .click();
-          await page
-            .getByRole("menuitem", { name: "Cancel invitation" })
-            .click();
-          await pending
-            .filter({ hasText: email })
-            .waitFor({ state: "detached" });
-        }
-      }
-
-      // Someone signed in with another email sees why they can't join.
-      if (state === "1440-light") {
-        const other = await open(outsider, width, colorScheme);
-        await other.page.goto(inviteUrl);
-        await other.page
-          .getByText(`This invitation is for ${teammate.email}.`)
-          .waitFor();
-        assert.equal(
-          await other.page
-            .getByRole("button", { name: `Join ${name}` })
-            .count(),
+          await dialog.getByText("No customer test records.").count(),
           0,
         );
-        await other.context.close();
+        assert.equal(
+          await dialog.getByText("Loading usage limits…").count(),
+          0,
+        );
+        const retry = dialog.getByRole("button", { name: "Try again" });
+        await retry.focus();
+        const sent = page.waitForRequest("**/api/tests");
+        await page.keyboard.press("Enter");
+        await sent;
+        assert.equal(await retry.getAttribute("aria-busy"), "true");
+        await page.keyboard.press("Enter");
+        assert(
+          await retry.evaluate((button) => button === document.activeElement),
+        );
+        finish!();
+        await dialog.getByText("Still unavailable.").waitFor();
+        assert(
+          await retry.evaluate((button) => button === document.activeElement),
+        );
+        await page.keyboard.press("Enter");
+        await dialog.getByText("No customer test records.").waitFor();
+        await page.keyboard.press("Tab");
+        await dialog
+          .locator("input:enabled:focus, button:enabled:focus")
+          .waitFor();
+        assert.equal(attempts, 3);
+        await page.unroute("**/api/tests");
       }
-
-      // The teammate joins from the link and lands in the workspace.
-      const joined = await open(teammate, width, colorScheme);
-      await joined.page.goto(inviteUrl);
-      await joined.page
-        .getByRole("heading", { name: `Join ${name}` })
-        .waitFor();
-      await joined.page
-        .getByText(`${owner.email} invited you as an operator.`)
-        .waitFor();
-      await audit(joined.page, `${state}-join`);
-      const entered = joined.page.waitForNavigation({
-        waitUntil: "domcontentloaded",
-      });
-      await joined.page.getByRole("button", { name: `Join ${name}` }).click();
-      await entered;
-      await joined.page
-        .getByRole("heading", { name: "Findings", exact: true })
-        .waitFor();
-      await joined.page.waitForFunction(
-        (label) =>
-          [...document.querySelectorAll(".workspace-switcher")].some(
-            (node) => (node as HTMLElement).innerText.trim() === label,
+      const retryName = page.getByRole("button", { name: "Try again" });
+      await retryName.focus();
+      await page.keyboard.press("Enter");
+      if (section === "general") {
+        await page.getByText("Name unavailable.").waitFor();
+        assert(
+          await retryName.evaluate(
+            (button) => button === document.activeElement,
           ),
-        name,
-      );
+        );
+        await page.keyboard.press("Enter");
+        await page.locator(".workspace-rename input:enabled").waitFor();
+      }
+    }
+    await page.getByRole("heading", { name: "Members", exact: true }).waitFor();
+    const pending = page
+      .getByRole("list", { name: "Pending invitations" })
+      .getByRole("listitem");
+    await pending.filter({ hasText: teammate.email }).waitFor();
+    assert.match(
+      await pending.innerText(),
+      new RegExp(`Invited by ${owner.email}`),
+    );
+    assert.match(await pending.innerText(), /Operator/);
+    if (width === 390) {
+      for (const control of [
+        page.getByLabel("Settings section", { exact: true }),
+        page.getByRole("button", { name: "Invite people", exact: true }),
+        pending.getByRole("button", {
+          name: `Actions for ${teammate.email}`,
+        }),
+      ]) {
+        const box = await control.boundingBox();
+        assert(box && box.width >= 44 && box.height >= 44);
+      }
+    }
+    await audit(page, `${state}-members`);
 
-      // Switching workspaces keeps the page.
-      await joined.page.goto(`${app.origin}/#runs`);
-      await joined.page
-        .getByRole("heading", { name: "Runs", exact: true })
-        .waitFor();
-      await openWorkspaces(joined.page);
-      const switched = joined.page.waitForNavigation({
-        waitUntil: "domcontentloaded",
-      });
-      await joined.page
-        .getByRole("menuitemradio", { name: /^Personal/ })
-        .click();
-      await switched;
-      assert.equal(new URL(joined.page.url()).hash, "#runs");
-      await joined.page.waitForFunction(() =>
-        [...document.querySelectorAll(".workspace-switcher")].some(
-          (node) => (node as HTMLElement).innerText.trim() === "Personal",
-        ),
-      );
-      await joined.context.close();
-
-      // The owner sees the new member with the invited role.
-      await page.reload();
-      const members = page.getByRole("list", { name: "Members" });
-      await members.getByText(teammate.email).waitFor();
+    // If only some emails go out, name the people who still need a link.
+    if (emailed) {
+      refuse = `refused-${width}-${run}@example.test`;
+      await page.getByRole("button", { name: "Invite people" }).click();
+      await page
+        .getByLabel("Email 1", { exact: true })
+        .fill(`sent-${width}-${run}@example.test`);
+      // Removing a row by keyboard goes on to the button that adds one. A
+      // second Enter must not close the window or lose the addresses.
+      await page.getByRole("button", { name: "Add another" }).click();
+      await page.getByRole("button", { name: "Remove email 2" }).focus();
+      await page.keyboard.press("Enter");
+      const rows = page.locator("#invite-dialog .invite-row");
+      assert.equal(await rows.count(), 1);
       assert.equal(
-        await page.getByRole("list", { name: "Pending invitations" }).count(),
+        await page.evaluate(() => document.activeElement?.textContent),
+        "Add another",
+      );
+      await page.keyboard.press("Enter");
+      assert.equal(await rows.count(), 2);
+      assert.equal(
+        await page.getByLabel("Email 1", { exact: true }).inputValue(),
+        `sent-${width}-${run}@example.test`,
+      );
+      await page.getByRole("button", { name: "Remove email 2" }).click();
+      await page.getByRole("button", { name: "Add another" }).click();
+      await page.getByLabel("Email 2", { exact: true }).fill(refuse);
+      await page.getByRole("button", { name: "Send 2 invitations" }).click();
+      await page
+        .getByRole("heading", { name: "Share invitation links" })
+        .waitFor();
+      const unsent = page
+        .getByRole("list", { name: "Invitation links" })
+        .getByRole("listitem")
+        .filter({ hasText: "Not emailed" });
+      assert.equal(await unsent.count(), 1);
+      assert.match(await unsent.innerText(), new RegExp(refuse));
+      await page.screenshot({ path: `${output}/${state}-partial.png` });
+      await page.getByRole("button", { name: "Done", exact: true }).click();
+      for (const email of [refuse, `sent-${width}-${run}@example.test`]) {
+        await page
+          .getByRole("button", { name: `Actions for ${email}` })
+          .click();
+        await page.getByRole("menuitem", { name: "Cancel invitation" }).click();
+        await pending.filter({ hasText: email }).waitFor({ state: "detached" });
+      }
+    }
+
+    // Someone signed in with another email sees why they can't join.
+    if (state === "1440-light") {
+      const other = await open(outsider, width, colorScheme);
+      await other.page.goto(inviteUrl);
+      await other.page
+        .getByText(`This invitation is for ${teammate.email}.`)
+        .waitFor();
+      assert.equal(
+        await other.page.getByRole("button", { name: `Join ${name}` }).count(),
         0,
       );
-      await owned.context.close();
+      await other.context.close();
     }
+
+    // The teammate joins from the link and lands in the workspace.
+    const joined = await open(teammate, width, colorScheme);
+    await joined.page.goto(inviteUrl);
+    await joined.page.getByRole("heading", { name: `Join ${name}` }).waitFor();
+    await joined.page
+      .getByText(`${owner.email} invited you as an operator.`)
+      .waitFor();
+    await audit(joined.page, `${state}-join`);
+    const entered = joined.page.waitForNavigation({
+      waitUntil: "domcontentloaded",
+    });
+    await joined.page.getByRole("button", { name: `Join ${name}` }).click();
+    await entered;
+    await joined.page
+      .getByRole("heading", { name: "Findings", exact: true })
+      .waitFor();
+    await joined.page.waitForFunction(
+      (label) =>
+        [...document.querySelectorAll(".workspace-switcher")].some(
+          (node) => (node as HTMLElement).innerText.trim() === label,
+        ),
+      name,
+    );
+
+    // Switching workspaces keeps the page.
+    await joined.page.goto(`${app.origin}/#runs`);
+    await joined.page
+      .getByRole("heading", { name: "Runs", exact: true })
+      .waitFor();
+    await openWorkspaces(joined.page);
+    const switched = joined.page.waitForNavigation({
+      waitUntil: "domcontentloaded",
+    });
+    await joined.page.getByRole("menuitemradio", { name: /^Personal/ }).click();
+    await switched;
+    assert.equal(new URL(joined.page.url()).hash, "#runs");
+    await joined.page.waitForFunction(() =>
+      [...document.querySelectorAll(".workspace-switcher")].some(
+        (node) => (node as HTMLElement).innerText.trim() === "Personal",
+      ),
+    );
+    await joined.context.close();
+
+    // The owner sees the new member with the invited role.
+    await page.reload();
+    const members = page.getByRole("list", { name: "Members" });
+    await members.getByText(teammate.email).waitFor();
+    assert.equal(
+      await page.getByRole("list", { name: "Pending invitations" }).count(),
+      0,
+    );
+    await owned.context.close();
+  }
   await writeFile(
     `${output}/receipt.json`,
     JSON.stringify(

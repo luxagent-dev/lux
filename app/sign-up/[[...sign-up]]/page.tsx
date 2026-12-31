@@ -150,7 +150,7 @@ export default async function Page({
       </AuthPage>
     );
   return (
-    <AuthPage>
+    <AuthPage hostedFlow="sign-up" redirectUrl={redirectUrl}>
       <AuthCard flow="sign-up" switchUrl={switchUrl}>
         <SignUp
           appearance={authAppearance}

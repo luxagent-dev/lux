@@ -12,6 +12,14 @@
  *   (.landing.landing).
  */
 @import "tailwindcss/theme" theme(reference inline);
+/* The marks of a finding are the dashboard's own. */
+@import "../../web/finding-marks.css";
+@import "./features.css";
+@import "./connect.css";
+@import "./footer.css";
+
+@import "./nav.css";
+@import "./reading/legal.css";
 
 /*
  * What text shows in until its own font loads (typefaces.ts), scaled to the same width, so
@@ -50,6 +58,26 @@
   descent-override: 24.75%;
   line-gap-override: 0%;
 }
+/*
+ * Firefox doesn't load a stand-in while the font before it is on its way, and shows text in a font
+ * of another width instead. So a letter nobody sees asks for each stand-in by its own name.
+ */
+.landing::before,
+.landing::after,
+.landing .bar::after {
+  content: "a";
+  position: absolute;
+  visibility: hidden;
+}
+.landing::before {
+  font-family: "sans Fallback";
+}
+.landing::after {
+  font-family: "display Fallback";
+}
+.landing .bar::after {
+  font-family: "ui Fallback";
+}
 
 @theme reference inline {
   --font-sans:
@@ -86,16 +114,25 @@ html:has(.landing) {
 html:has(.landing) > body {
   background: #040404;
 }
-/* Set once the page has loaded, see nav.tsx. */
+/* Only while following a section link. */
 html[data-smooth]:has(.landing) {
   scroll-behavior: smooth;
+}
+/* On a page shorter than the window the footer stays at the bottom. */
+.landing:has(> .reading) {
+  display: flex;
+  min-height: 100svh;
+  flex-direction: column;
+}
+.landing > .reading {
+  flex: 1 0 auto;
 }
 /*
  * On desktop the root size follows the window, but only halfway and never
  * below 13px, so browser zoom still makes the text larger.
  */
 @media (min-width: 1024px) {
-  html:has(.landing) {
+  html:has(.landing):not(:has(.legal)) {
     font-size: clamp(81.25%, 40.625% + min(0.5556vw, 0.78125svh), 150%);
   }
 }
@@ -111,14 +148,8 @@ html:not([data-signed-in]) .landing .for-members {
   display: none;
 }
 
-html[data-signed-in] .landing .nav .for-members {
+html[data-signed-in] .landing .bar .for-members {
   display: flex;
-}
-
-/* Without the links in the middle, two pills have one gap to close. */
-html[data-signed-in] .landing .nav:has(.nav-links.for-visitors),
-html .landing .nav:not(:has(.nav-links)) {
-  --shift: calc(var(--gap) / 2);
 }
 
 .landing {
@@ -246,8 +277,19 @@ html .landing .nav:not(:has(.nav-links)) {
   }
 
   a:focus-visible,
-  button:focus-visible {
+  button:focus-visible,
+  summary:focus-visible {
     outline: 2px solid var(--color-accent);
+  }
+
+  /* The link of a card on the blog covers the card, so the outline goes around all of it. */
+  .post-link:focus-visible {
+    outline: none;
+  }
+
+  .post-link:focus-visible::after {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
   }
 
   /* Display voice: light, tightly tracked, small flared serifs. */
@@ -263,14 +305,19 @@ html .landing .nav:not(:has(.nav-links)) {
     text-wrap: balance;
   }
 
+  /* Firefox balances a headline on a phone with one word alone on the last line. */
+  @supports (-moz-appearance: none) {
+    @media (max-width: 639px) {
+      .lines-end {
+        white-space: nowrap;
+      }
+    }
+  }
+
   p,
   li,
   blockquote {
     text-wrap: pretty;
-  }
-
-  .hero-sub {
-    text-wrap: balance;
   }
 
   /* The small logo wordmark needs a touch more weight. */
@@ -285,326 +332,71 @@ html .landing .nav:not(:has(.nav-links)) {
   @media (min-width: 1024px) {
     /* The first screen fits exactly, with no floor: 1u is one design pixel. */
     .hero {
-      --u: min(100vw / 1440, 100svh / 1024);
-      --lift: calc((100svh - 1024 * var(--u)) * 0.42);
+      /* How far the headline with its buttons, and the drawing, are above their first places, in u. */
+      --text-up: 40;
+      --scene-up: 130;
+      --u: min(100vw / 1440, 100svh / 900);
+      --lift: calc((100svh - 900 * var(--u)) * 0.42);
       height: 100svh;
     }
-    .hero-stage {
-      top: var(--lift);
-      width: calc(1440 * var(--u));
-    }
+    /* It ends at the horizon of the drawing. */
     .hero-copy {
-      padding: calc(478 * var(--u) + var(--lift)) 0 0;
+      height: calc((505 - var(--scene-up)) * var(--u) + var(--lift));
+      padding: calc((194 - var(--text-up)) * var(--u) + var(--lift)) 0 0;
     }
     .hero-title {
-      font-size: calc(74.6 * var(--u));
-      line-height: calc(76.6 * var(--u));
+      font-size: calc(62.6 * var(--u));
+      line-height: calc(66.4 * var(--u));
       letter-spacing: -0.036em;
-      word-spacing: -0.025em;
+      word-spacing: -0.02em;
     }
-    .hero-sub {
-      margin-top: calc(18.5 * var(--u));
-      max-width: calc(680 * var(--u));
-      font-size: calc(20 * var(--u));
-      line-height: calc(27 * var(--u));
+    .hero-ctas {
+      margin-top: calc(37 * var(--u));
+      gap: calc(12 * var(--u));
     }
     .hero-cta {
-      margin-top: calc(35 * var(--u));
-      min-width: calc(196 * var(--u));
-      padding: 0 calc(34 * var(--u));
+      min-width: calc(172 * var(--u));
+      padding: 0 calc(30 * var(--u));
       white-space: nowrap;
-      height: calc(60 * var(--u));
+      height: calc(59 * var(--u));
       font-size: calc(18 * var(--u));
     }
   }
 
-  /* A phone on its side: the headline, the text and the button fit under the least the drawing needs. */
+  /* The same two on phones and tablets, in pixels. There the text decides where the drawing begins. */
+  @media (max-width: 1023px) and (min-height: 501px) {
+    .hero {
+      --text-up: 14;
+      --scene-up: 60;
+    }
+    .hero > .hero-copy {
+      margin-top: calc(var(--text-up) * -1px);
+    }
+    .hero > .hero-floor {
+      margin-top: calc((var(--text-up) - var(--scene-up)) * 1px);
+    }
+  }
+
+  /* On a phone it needs this much to show a whole bug, even when that is more than the first screen. */
+  .hero-floor {
+    flex: 1 0 24rem;
+  }
+  @media (min-width: 1024px) {
+    .hero-floor {
+      flex: 1 1 0;
+    }
+  }
+
+  /* A phone on its side. */
   @media (max-width: 1023px) and (max-height: 500px) {
     .hero > .hero-copy {
-      padding-top: 11.5rem;
-      padding-bottom: 0.75rem;
+      padding-top: 5.5rem;
     }
     .hero-copy > .hero-title {
       font-size: 2.25rem;
     }
-    .hero-copy > .hero-sub {
-      margin-top: 0.5rem;
-      max-width: 44rem;
-      font-size: 1rem;
-      line-height: 1.5rem;
-    }
-    .hero-copy > .hero-cta {
-      margin-top: 0.625rem;
-      height: 2.75rem;
-    }
-  }
-
-  /* ---------- Navigation ---------- */
-
-  /*
-   * Three pills that join into one bar. Nothing changes size between the two states: the pills
-   * only move toward each other and the bar behind them fades in, so the change can be
-   * interrupted at any point and text never reflows. Keep it to transform and opacity.
-   */
-  .nav {
-    --gap: 0.5rem;
-    /* how far the outer pills move to join */
-    --shift: var(--gap);
-    --move: 0.42s cubic-bezier(0.32, 0.72, 0.2, 1);
-    position: fixed;
-    inset: 1rem 0 auto;
-    z-index: 50;
-    display: flex;
-    justify-content: center;
-    padding: 0 0.75rem;
-    pointer-events: none;
-    transition: transform var(--move);
-  }
-
-  .nav-bar {
-    position: relative;
-    display: flex;
-    max-width: 100%;
-    align-items: center;
-    gap: var(--gap);
-    pointer-events: auto;
-  }
-
-  .nav-plate {
-    position: absolute;
-    inset: 0 var(--shift);
-    border-radius: 0.625rem;
-    background: #151515;
-    box-shadow:
-      inset 0 0 0 1px #262626,
-      0 0.75rem 2.5rem rgb(0 0 0 / 0.55);
-    opacity: 0;
-    transition: opacity var(--move);
-  }
-
-  .nav-pill {
-    position: relative;
-    display: flex;
-    height: 3rem;
-    align-items: center;
-    border-radius: 0.625rem;
-    transition: transform var(--move);
-  }
-
-  /* the pill's own background, on a layer that can fade */
-  .nav-pill::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border: 1px solid #1f1f1f;
-    border-radius: inherit;
-    background: #151515;
-    transition: opacity 0.1s linear;
-  }
-
-  .nav-logo {
-    flex-shrink: 0;
-    padding: 0 0.875rem;
-  }
-
-  .nav-logo > * {
-    position: relative;
-  }
-
-  .nav-word {
-    display: none;
-    padding-left: 0.5rem;
-    color: #ececea;
-    font-size: 1.1875rem;
-    line-height: 1.5;
-  }
-
-  .nav-word > .wordmark {
-    letter-spacing: -0.035em;
-  }
-
-  .nav-links {
-    min-width: 0;
-  }
-
-  .nav-account {
-    flex-shrink: 0;
-    padding: 0 0.375rem;
-  }
-
-  .nav-account > .nav-link:hover {
-    color: #fff;
-  }
-
-  .nav-start {
-    position: relative;
-    display: none;
-    height: 2.3125rem;
-    align-items: center;
-    border-radius: 0.4375rem;
-    background: var(--color-cream);
-    padding: 0 0.9375rem;
-    font: 500 1rem/1 var(--font-ui);
-    color: #141414;
-    transition: background-color 0.2s ease;
-  }
-
-  .nav-start:hover {
-    background: #fff;
-  }
-
-  .nav-track {
-    position: relative;
-    display: flex;
-    min-width: 0;
-    overflow-x: auto;
-    padding: 0 0.375rem;
-    scrollbar-width: none;
-  }
-
-  .nav-link {
-    position: relative;
-    display: flex;
-    height: 2.3125rem;
-    flex-shrink: 0;
-    align-items: center;
-    border-radius: 0.4375rem;
-    padding: 0 0.4375rem;
-    font: 500 0.78rem/1 var(--font-ui);
-    color: #b2b2b2;
-    transition: color 0.2s ease;
-  }
-
-  .nav-link[data-lit] {
-    color: #fff;
-  }
-
-  /* it fades in on the first section, and out again above it */
-  .nav-track[data-glide-ready]:not([data-glide-still]) > .glide {
-    transition-property: transform, width, height, opacity;
-  }
-
-  .nav-link:active {
-    color: #d8d8d8;
-  }
-
-  .nav-link:focus-visible {
-    outline-offset: -2px;
-  }
-
-  .nav[data-docked] .nav-plate {
-    opacity: 1;
-  }
-
-  .nav[data-docked] .nav-logo {
-    transform: translateX(var(--shift));
-  }
-
-  .nav[data-docked] .nav-account {
-    transform: translateX(calc(var(--shift) * -1));
-  }
-
-  /* leaves only once the bar is in, so the page never shows through */
-  .nav[data-docked] .nav-pill::before {
-    opacity: 0;
-    transition: opacity 0.15s linear 0.3s;
-  }
-
-  .nav-skip {
-    position: absolute;
-    top: -6rem;
-    border-radius: 0.5rem;
-    background: var(--color-cream);
-    padding: 0.75rem 1rem;
-    color: #141414;
-    font-weight: 500;
-    pointer-events: auto;
-  }
-
-  .nav-skip:focus {
-    top: 0;
-    z-index: 1;
-  }
-
-  /* on phones the first section is right below the hero, and Sign in takes its place */
-  @media (max-width: 639px) {
-    .nav-link[data-section="product"] {
-      display: none;
-    }
-  }
-
-  /* small phones: every link fits without scrolling the bar */
-  @media (max-width: 379px) {
-    .nav {
-      --gap: 0.25rem;
-      padding: 0 0.5rem;
-    }
-    .nav-logo {
-      padding: 0 0.5rem;
-    }
-    .nav-track {
-      padding: 0 0.125rem;
-    }
-    .nav-link {
-      padding: 0 0.3125rem;
-      font-size: 0.75rem;
-    }
-  }
-
-  @media (max-width: 339px) {
-    .nav-link {
-      padding: 0 0.1875rem;
-    }
-  }
-
-  @media (min-width: 380px) {
-    .nav-link {
-      padding: 0 0.375rem;
-      font-size: 0.8125rem;
-    }
-  }
-
-  @media (min-width: 640px) {
-    .nav-link {
-      padding: 0 0.75rem;
-      font-size: 1rem;
-    }
-    .nav-word {
-      display: block;
-    }
-  }
-
-  @media (min-width: 768px) {
-    .nav {
-      --gap: 1rem;
-      top: 2rem;
-    }
-    .nav-logo {
-      padding: 0 1.125rem 0 1.0625rem;
-    }
-    .nav[data-docked] {
-      transform: translateY(-1rem);
-    }
-  }
-
-  @media (min-width: 900px) {
-    .nav-link {
-      padding: 0 1.125rem;
-    }
-    .nav-start {
-      display: flex;
-    }
-  }
-
-  @media (min-width: 768px) and (max-width: 1023px) and (max-height: 500px) {
-    /* the headline is one line here */
-    .hero > .hero-copy {
-      padding-top: 15.5rem;
-    }
-    .nav,
-    .nav[data-docked] {
-      top: 0.75rem;
-      transform: none;
+    .hero-copy > .hero-ctas {
+      margin-top: 1.25rem;
     }
   }
 
@@ -652,6 +444,17 @@ html .landing .nav:not(:has(.nav-links)) {
     animation: landing-live-dot 2s ease-in-out infinite;
   }
 
+  /* The dashboard's marks, sized in rem like everything else here. */
+  .severity-mark,
+  .finding-workflow-mark {
+    --space-half: 0.125rem;
+    --space-3: 0.75rem;
+    --space-4: 1rem;
+  }
+  .severity-mark {
+    gap: 0.5rem;
+  }
+
   .spin {
     animation: landing-spin 0.7s linear infinite;
   }
@@ -667,7 +470,7 @@ html .landing .nav:not(:has(.nav-links)) {
   /* ---------- Light behind a panel ---------- */
 
   /*
-   * A lamp behind the top edge of the console and the replay: a pool of gray light, with grain so the
+   * A lamp behind the top edge of the console and the walkthrough: a pool of gray light, with grain so the
    * slow fade shows no bands. Everything here is still.
    * The section around it needs `isolate overflow-x-clip`: the light is wider than the page.
    */
@@ -726,11 +529,6 @@ html .landing .nav:not(:has(.nav-links)) {
       transparent
     );
     transition: opacity 0.3s ease;
-  }
-
-  /* the red edge of a failure has the top line to itself */
-  .lit:has(.fault)::after {
-    opacity: 0;
   }
 
   .lit .bg-card {
@@ -833,79 +631,69 @@ html .landing .nav:not(:has(.nav-links)) {
 
   /* ---------- Replay timeline ---------- */
 
-  .scrub {
-    appearance: none;
-    width: 100%;
-    height: 2.75rem;
-    margin: 0;
-    background: transparent;
-    cursor: pointer;
-    touch-action: pan-y;
-  }
-
-  .scrub:focus {
-    outline: none;
-  }
-
-  .scrub:focus-visible::-webkit-slider-thumb {
-    outline: 2px solid var(--color-accent);
-    outline-offset: 5px;
-  }
-
-  .scrub:focus-visible::-moz-range-thumb {
-    outline: 2px solid var(--color-accent);
-    outline-offset: 5px;
-  }
-
-  .scrub::-webkit-slider-runnable-track {
-    height: 0.25rem;
-    border-radius: 1rem;
-    background: linear-gradient(to right, #d6d6d4 var(--at), #2c2c2c var(--at));
-  }
-
-  .scrub::-moz-range-track {
-    height: 0.25rem;
-    border-radius: 1rem;
-    background: linear-gradient(to right, #d6d6d4 var(--at), #2c2c2c var(--at));
-  }
-
-  .scrub::-webkit-slider-thumb {
-    appearance: none;
-    width: 1rem;
-    height: 1rem;
-    margin-top: -0.375rem;
-    border-radius: 50%;
-    background: var(--color-cream);
-    box-shadow: 0 0 0 0.25rem #0c0c0c;
-  }
-
-  .scrub::-moz-range-thumb {
-    width: 1rem;
-    height: 1rem;
-    border: 0;
-    border-radius: 50%;
-    background: var(--color-cream);
-    box-shadow: 0 0 0 0.25rem #0c0c0c;
-  }
-
   @media (prefers-reduced-motion: reduce) {
     *,
     *::before,
     *::after {
       animation: none !important;
-      transition-duration: 0.01ms !important;
+      transition-duration: 0s !important;
       transition-delay: 0s !important;
     }
-  }
-
-  .cursor-tag {
-    animation: landing-tag-in 0.75s ease-out;
   }
 
   /* A field in a sign-in or account form (account-look.ts). */
   .account-field:focus {
     outline: 2px solid var(--color-accent);
     outline-offset: -1px;
+  }
+
+  /* Leave room between the icon and arrow for the address when enlarged
+     text makes the viewport narrower than 20rem. */
+  .account-method {
+    padding-inline: min(1rem, 16px);
+
+    @media (width < 20rem) {
+      padding-inline: 0.25rem;
+
+      &,
+      > span {
+        gap: 0.25rem;
+      }
+    }
+  }
+
+  /* Two lines and the two borders must fit the waiting button’s 3rem. */
+  @media (width < 20rem) {
+    .cl-socialButtonsBlockButtonText {
+      line-height: calc(1.5rem - 1px);
+    }
+  }
+
+  /* The widest word in Clerk’s headings, “compromised”, takes 5.62em
+     in Lux Display. Let it fit even when the browser enlarges text. */
+  @media (width < 64rem) {
+    .cl-header {
+      container-type: inline-size;
+    }
+
+    /* Both first screens use look.title, just like the waiting card. */
+    .cl-headerTitle:not(.cl-signIn-start *, .cl-signUp-start *) {
+      font-size: min(2.25rem, 17.75cqi);
+    }
+  }
+
+  /* Clerk sets a one-line height inline and stacks feedback with absolute
+     positioning. Share one grid cell so a second line pushes the button down. */
+  .cl-formField div:has(> .cl-formFieldErrorText) {
+    display: grid;
+    min-height: min-content;
+    padding-bottom: 0.25rem;
+
+    > p {
+      position: static;
+      grid-area: 1 / 1;
+      line-height: max(1.25rem, 1.25em);
+    }
   }
 
   /* Browsers paint a saved address blue. */
@@ -924,15 +712,6 @@ html .landing .nav:not(:has(.nav-links)) {
   .run-ring {
     stroke-dasharray: 65 100;
     animation: landing-run-ring 14s linear forwards;
-  }
-
-  .fault {
-    opacity: 0.55;
-    box-shadow:
-      inset 0 0 0 1px var(--color-danger, #f0565f),
-      inset 0 0 2.75rem -0.5rem
-        color-mix(in srgb, var(--color-danger, #f0565f) 60%, transparent);
-    animation: landing-fault 2.6s ease-in-out;
   }
 
   /* The console's menus grow out of the button that opened them. */
@@ -1064,36 +843,12 @@ html .landing .nav:not(:has(.nav-links)) {
   }
 }
 
-/* The name on the replay's pointer is gone while the pointer travels, and back where it rests. */
-@keyframes landing-tag-in {
-  0%,
-  80% {
-    opacity: 0;
-  }
-}
-
-/* A run under way: the ring fills until the run is done. */
 @keyframes landing-run-ring {
   from {
     stroke-dasharray: 15 100;
   }
   to {
     stroke-dasharray: 96 100;
-  }
-}
-
-/* The replay stopped on the problem: the edge of the stage glows red, twice, slowly, then stays faint. */
-@keyframes landing-fault {
-  0%,
-  50% {
-    opacity: 0.1;
-  }
-  25%,
-  75% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0.55;
   }
 }
 

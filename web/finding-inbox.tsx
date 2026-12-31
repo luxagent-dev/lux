@@ -1,7 +1,12 @@
-import { replaceAddress } from "./address.ts";
+import {
+  dashboardHash,
+  openedFindingQueue,
+  replaceAddress,
+} from "./address.ts";
 import { onPageReturn, pageAttended } from "./attention.ts";
 import { FindingDateFields } from "./finding-date-fields.tsx";
 import { useTypingDelay } from "./typing-delay.ts";
+import { readFindingTeam } from "./finding-team.ts";
 import {
   datePeriodLabels,
   findingDateInputSchema,
@@ -20,7 +25,6 @@ import {
   useEffect,
   useRef,
   useState,
-  lazy,
   type ReactNode,
 } from "react";
 import { Button, LinkButton } from "./arc/button.tsx";
@@ -42,6 +46,7 @@ import { findingHref, isFindingAddress } from "./finding-address.ts";
 import { pageKey } from "./page-keys.ts";
 import {
   historyPage,
+  listEntry,
   listShownAt,
   listPageAt,
   rememberListAt,
@@ -52,10 +57,9 @@ import {
   updateFindingView,
 } from "./finding-view-memory.ts";
 import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
-import { LockedFeature } from "./locked-feature.tsx";
 import { FindingRowsPlaceholder } from "./finding-list-placeholder.tsx";
 import { ControlTooltip, DialogFrame } from "./ui.tsx";
-import { DeferredContent } from "./deferred.tsx";
+import { DeferredContent, lazy } from "./deferred.tsx";
 const FindingQueueSettingsDialog = lazy(() =>
   import("./finding-queue-settings.tsx").then((m) => ({
     default: m.FindingQueueSettingsDialog,
@@ -207,11 +211,13 @@ const onFindings = () =>
 
 export function FindingInbox({
   request,
+  openWorkspace,
   search,
   setSearch,
   projectId,
   setProjectId,
   empty,
+  restartNotice,
   hasFindings,
   companyName,
   readOnly = false,
@@ -222,11 +228,14 @@ export function FindingInbox({
   /** The open company workspace, or nothing in a personal one. */
   companyName?: string;
   request: RequestFn;
+  /** The open workspace's owner, when it is known before the list loads. */
+  openWorkspace?: string;
   search: string;
   setSearch: (v: string) => void;
   projectId: string;
   setProjectId: (v: string) => void;
   empty: ReactNode;
+  restartNotice?: ReactNode;
   hasFindings: boolean;
   /** The person's role may read findings but not change them. */
   readOnly?: boolean;
@@ -357,7 +366,7 @@ export function FindingInbox({
       try {
         setLocationError("");
         const saved = savedFindingView();
-        let { hash } = window.location;
+        let hash = dashboardHash();
         if (!isFindingAddress(hash)) {
           listPage.current = historyPage();
           const left = savedListPage();
@@ -370,7 +379,7 @@ export function FindingInbox({
           // What another page left is of no use from here on.
           saveListPage({ page: listPage.current });
           listAddress.current = hash;
-          const entry = listPage.current + hash;
+          const entry = listEntry(listPage.current, hash);
           shownEntry.current = entry;
           // As this page last showed it: here before, or before a reload.
           hash =
@@ -378,13 +387,17 @@ export function FindingInbox({
           // Already on screen.
           if (event && hash && hash === shownHash.current) return;
         } else if (event) {
-          if (!isFindingAddress(event.oldURL))
+          // Back to a short finding path replays the route without an old
+          // fragment. It must not erase the edits left for the next Back.
+          if (event.oldURL && !isFindingAddress(event.oldURL))
             saveListPage({ page: listPage.current });
           return;
         }
         // Beside a finding opened by its own address, the list as it was left.
         if (isFindingAddress(hash)) {
-          hash = saved?.hash ?? "";
+          const queue = openedFindingQueue();
+          hash =
+            saved?.hash ?? (queue ? findingViewHash(usualView(), queue) : "");
           shownEntry.current = saved?.entry ?? "";
         }
         // An address without filters asks for the usual ones, not for those on
@@ -455,14 +468,14 @@ export function FindingInbox({
     shownHash.current = viewHash;
     // Opened beside a finding, the list still belongs to the page before it.
     if (listAddress.current)
-      shownEntry.current = listPage.current + listAddress.current;
+      shownEntry.current = listEntry(listPage.current, listAddress.current);
     if (!edited.current) {
       rememberListAt(shownEntry.current, viewHash, page);
       return;
     }
     edited.current = false;
     // An open finding keeps its own address.
-    if (isFindingAddress(window.location.hash)) {
+    if (isFindingAddress(dashboardHash())) {
       updateFindingView({ hash: viewHash, page: 1, top: 0 });
       const left = savedListPage();
       if (left) saveListPage({ page: left.page, hash: viewHash });
@@ -470,11 +483,11 @@ export function FindingInbox({
       return;
     }
     // Any other address belongs to a page someone just chose.
-    if (!onFindings() || window.location.hash !== listAddress.current) return;
+    if (!onFindings() || dashboardHash() !== listAddress.current) return;
     replaceAddress(viewHash);
     listAddress.current = viewHash;
     listPage.current = historyPage();
-    shownEntry.current = listPage.current + viewHash;
+    shownEntry.current = listEntry(listPage.current, viewHash);
     rememberListAt(shownEntry.current, viewHash, page);
   });
   // Remember the list for a reload, a return from a finding, and the steps
@@ -535,7 +548,7 @@ export function FindingInbox({
       // The open finding has moved on to another page, which is saved instead.
       if (split && openRow.current && !ids.includes(openRow.current)) return;
       // Leaving Findings has already forgotten the list; keep it that way.
-      if (/^#findings?([/?]|$)/.test(window.location.hash)) save();
+      if (/^#findings?([/?]|$)/.test(dashboardHash())) save();
     };
   }, [viewHash, page, queue, split, kept]);
   // The list follows the finding beside it, onto its next page too, and only
@@ -568,7 +581,6 @@ export function FindingInbox({
           ? page
           : Math.min(page, last);
     if (next !== page) {
-      if (!savingOrRetrying) setSelected([]);
       setPage(next);
       return;
     }
@@ -606,7 +618,6 @@ export function FindingInbox({
     openId,
     openFinding,
     arrivedWith,
-    savingOrRetrying,
     queue,
     viewHash,
     page,
@@ -650,6 +661,21 @@ export function FindingInbox({
     );
   }, [request]);
   useEffect(() => {
+    // A link or a queue chosen before may name another workspace. Otherwise
+    // the list opens on this one, so it need not wait for the others.
+    const chosen = localStorage.getItem("lux-finding-workspace");
+    if (
+      !openWorkspace ||
+      linkWorkspace.current ||
+      (chosen &&
+        chosen !== openWorkspace &&
+        !openWorkspace.startsWith("workspace:"))
+    )
+      return;
+    ownWorkspace.current ||= openWorkspace;
+    setWorkspaceOwner((current) => current || openWorkspace);
+  }, [openWorkspace]);
+  useEffect(() => {
     void loadWorkspaces().catch((cause) => {
       if (alive.current)
         setError(
@@ -664,9 +690,7 @@ export function FindingInbox({
     if (!workspaceOwner) return;
     let current = true;
     localStorage.setItem("lux-finding-workspace", workspaceOwner);
-    void request<{ members: typeof members }>(
-      `/api/findings/team?workspaceOwner=${encodeURIComponent(workspaceOwner)}`,
-    )
+    void readFindingTeam(request, workspaceOwner)
       .then((v) => {
         if (current) setMembers(v.members);
       })
@@ -1147,7 +1171,7 @@ export function FindingInbox({
   return (
     <section
       ref={inbox}
-      className="finding-inbox"
+      className="finding-inbox finding-queue"
       aria-label="Findings"
       data-inbox-ready={queue ? true : undefined}
     >
@@ -1389,6 +1413,9 @@ export function FindingInbox({
         aria-busy={loading || undefined}
         ref={rows}
       >
+        {restartNotice ? (
+          <div className="finding-inbox-empty">{restartNotice}</div>
+        ) : null}
         {error ? (
           <EmptyState
             role="alert"
@@ -1541,9 +1568,6 @@ export function FindingInbox({
             }}
             controls="simple"
           />
-        ) : null}
-        {queue || error ? (
-          <LockedFeature name="UI and UX findings" className="finding-locked" />
         ) : null}
       </div>
       {selecting && selected.length ? (

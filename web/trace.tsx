@@ -1,4 +1,5 @@
 "use client";
+import { workspaceApi } from "./workspace-api.ts";
 import { findingHref } from "./finding-address.ts";
 import { useEffect, useMemo, useState } from "react";
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
@@ -276,7 +277,7 @@ export function TraceView({
       <div className="trace-toolbar">
         <p role="status">{label}</p>
         <LinkButton
-          href={`/api/runs/${detail.run.id}/trace`}
+          href={workspaceApi(`/api/runs/${detail.run.id}/trace`)}
           download={`lux-trace-${detail.run.id}.json`}
           variant="ghost"
           size="sm"
@@ -425,7 +426,7 @@ export function TraceView({
               ) : null}
               {loaded.observation.hasScreenshot ? (
                 <Link
-                  href={`/api/evidence/${loaded.id}/screenshot`}
+                  href={workspaceApi(`/api/evidence/${loaded.id}/screenshot`)}
                   target="_blank"
                   rel="noopener"
                 >

@@ -20,10 +20,28 @@ export const stopOlderThan = (
   now = Date.now(),
 ) => !!run.stoppingAt && now - Date.parse(run.stoppingAt) >= ms;
 
+// The saved fields the rule below reads, besides the agent's mode.
+export const cleanupFields = [
+  "id",
+  "state",
+  "completedAt",
+  "execution",
+  "fixCheck",
+  "sessionId",
+  "explorerSessionId",
+  "verifierSessionIds",
+  "sessionCreating",
+  "cleanupUnconfirmedAt",
+  "apiVault",
+] as const;
+export type CleanupRun = Pick<Run, (typeof cleanupFields)[number]> & {
+  snapshot: { agent: Pick<Run["snapshot"]["agent"], "mode"> };
+};
+
 // Closing a run acknowledges it; it does not prove remote resources are gone.
 // Every surface uses these facts to determine whether cleanup is confirmed.
 export function evaluateRunCleanup(
-  run: Run,
+  run: CleanupRun,
   worker: { state: string } | null,
   sessions: { session_id: string; closed: boolean }[],
   resources: Pick<Resource, "state">[],

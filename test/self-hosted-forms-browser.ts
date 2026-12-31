@@ -49,11 +49,12 @@ try {
     "INSERT INTO lux_workspace_invitations(id,owner,email,token_hash,created_by,expires_at,role) VALUES($1,$2,$3,$4,'local:owner',now()+interval '1 day','operator')",
     [randomUUID(), workspace, email, digest(invitation)],
   );
+  const ownerPassword = randomBytes(18).toString("base64url");
   app = await startProductionApp(".", {
     DATABASE_URL: database.url,
     LUX_IDENTITY: "local",
     LUX_OWNER_EMAIL: "owner@forms.test",
-    LUX_OWNER_PASSWORD: randomBytes(18).toString("base64url"),
+    LUX_OWNER_PASSWORD: ownerPassword,
   });
   const { origin } = app;
   const invitePath = `/?workspaceInvite=${invitation}`;
@@ -197,10 +198,11 @@ try {
 
   // Give the reset and scripted forms their own account so the earlier
   // password checks cannot affect them.
+  const resetId = randomUUID();
   const resetEmail = "bea@forms.test";
   await pool.query(
     "INSERT INTO lux_local_people(id,email,sign_in_revision) VALUES($1,$2,$3)",
-    [randomUUID(), resetEmail, randomUUID()],
+    [resetId, resetEmail, randomUUID()],
   );
   await pool.query(
     "INSERT INTO lux_local_password_resets(id,person_id,token_hash,expires_at) SELECT $1,id,$2,now()+interval '1 hour' FROM lux_local_people WHERE email=$3",
@@ -211,6 +213,17 @@ try {
   // Browsers ask the page's own policy before telling a site where someone
   // came from. Follow a link and load a picture from each page with a token.
   const leaving = await browser.newPage();
+  for (const url of [signUp, `${origin}/sign-in`, resetPage]) {
+    await leaving.goto(url);
+    // Nothing leads to the hosted service's site from here.
+    assert.deepEqual(
+      await leaving
+        .locator("header a, footer a")
+        .evaluateAll((links) => links.map((link) => link.getAttribute("href"))),
+      ["#content", "/"],
+      url,
+    );
+  }
   for (const url of [signUp, resetPage]) {
     const before = referers.length;
     await leaving.goto(url);
@@ -223,7 +236,8 @@ try {
       const link = document.createElement("a");
       link.href = address;
       link.textContent = "Leave";
-      document.body.prepend(link);
+      // Under the page, where neither its bar nor React touches it.
+      document.body.append(link);
     }, other);
     await leaving.getByRole("link", { name: "Leave" }).click();
     await leaving.getByRole("heading", { name: "Elsewhere" }).waitFor();
@@ -233,33 +247,72 @@ try {
   assert.deepEqual([...new Set(referers)], [undefined]);
   checks.push("Another site never learns the address, or its token");
 
-  // The owner made this link before the server required single sign-on.
-  const required = await startProductionApp(".", {
-    DATABASE_URL: database.url,
-    LUX_IDENTITY: "local",
-    LUX_OWNER_EMAIL: "owner@forms.test",
-    LUX_OWNER_PASSWORD: randomUUID(),
-    LUX_REQUIRE_SSO: "true",
-    LUX_OIDC_ISSUER: "https://id.forms.test",
-    LUX_OIDC_CLIENT_ID: "forms",
-    LUX_OIDC_CLIENT_SECRET: randomUUID(),
-  });
-  try {
-    const page = await browser.newPage();
-    for (const token of [reset, randomUUID()]) {
-      await page.goto(`${required.origin}/reset-password?token=${token}`);
-      assert.equal(await page.getByLabel("New password").count(), 0);
-      assert.equal(await page.getByText(/Ask the server owner/).count(), 0);
-      assert.equal(
-        await page.getByRole("link", { name: "Sign in" }).getAttribute("href"),
-        "/sign-in",
+  for (const required of [false, true]) {
+    const server = await startProductionApp(".", {
+      DATABASE_URL: database.url,
+      LUX_IDENTITY: "local",
+      LUX_OWNER_EMAIL: "owner@forms.test",
+      LUX_OWNER_PASSWORD: randomUUID(),
+      LUX_OIDC_ISSUER: "https://id.forms.test",
+      LUX_OIDC_CLIENT_ID: "forms",
+      LUX_OIDC_CLIENT_SECRET: randomUUID(),
+      LUX_OIDC_NAME: "Harbor",
+      LUX_REQUIRE_SSO: String(required),
+    });
+    try {
+      const fragment = "#findings?severity=high";
+      const start = (path: string) =>
+        "/sso/start?redirect_url=" + encodeURIComponent(path);
+      const before = await early();
+      await before.page.goto(server.origin + "/" + fragment);
+      const link = (page: Page) =>
+        page.getByRole("link", { name: "Continue with Harbor" });
+      assert.equal(await link(before.page).getAttribute("href"), start("/"));
+      await before.context.close();
+
+      const page = await browser.newPage({
+        viewport: { width: required ? 390 : 1440, height: 844 },
+      });
+      const filtered = link(page).and(
+        page.locator(`[href="${start("/" + fragment)}"]`),
       );
+      await page.goto(server.origin + "/" + fragment + "&q=words&search=words");
+      await filtered.waitFor();
+      if (required) {
+        await page
+          .getByRole("link", { name: "Sign in with a password" })
+          .click();
+        await page.getByLabel("Password", { exact: true }).waitFor();
+        await filtered.waitFor();
+        await page.goto(server.origin + "/sign-in?password=owner" + fragment);
+        await filtered.waitFor();
+      }
+      await page.goto(signUp.replace(origin, server.origin) + fragment);
+      assert.equal(await link(page).getAttribute("href"), start(invitePath));
+
+      // The owner made this link before the server required single sign-on.
+      if (required) {
+        for (const token of [reset, randomUUID()]) {
+          await page.goto(`${server.origin}/reset-password?token=${token}`);
+          assert.equal(await page.getByLabel("New password").count(), 0);
+          assert.equal(await page.getByText(/Ask the server owner/).count(), 0);
+          assert.equal(
+            await page
+              .getByRole("main")
+              .getByRole("link", { name: "Sign in" })
+              .getAttribute("href"),
+            "/sign-in",
+          );
+        }
+        checks.push("Reset links offer sign-in when passwords are off");
+      }
+      await page.close();
+    } finally {
+      server.close();
     }
-    await page.close();
-    checks.push("Reset links offer sign-in when passwords are off");
-  } finally {
-    required.close();
   }
+
+  checks.push("Single sign-on keeps filters and honors explicit invitations");
 
   const forgot = await early();
   await submit(
@@ -307,6 +360,41 @@ try {
   // And once the scripts have loaded.
   const context = await browser.newContext();
   const page = await context.newPage();
+  const slug = (
+    await pool.query("SELECT lux_workspace_slug($1) AS slug", [
+      "local:" + resetId,
+    ])
+  ).rows[0].slug;
+  const filters = "?severity=high&snooze=all";
+  const destination = "/" + slug + "/findings" + filters;
+  const words = "search=coupon";
+  for (const [link, documentPath, landing] of [
+    [destination, destination, destination],
+    ["/#findings" + filters + "&" + words, "/", destination + "#?" + words],
+  ] as const) {
+    const filtered = await browser.newPage();
+    await filtered.goto(origin + link);
+    await filtered.getByLabel("Email", { exact: true }).fill(resetEmail);
+    await filtered.getByLabel("Password", { exact: true }).fill(third);
+    const documents: string[] = [];
+    filtered.on("request", (request) => {
+      if (
+        request.isNavigationRequest() &&
+        request.frame() === filtered.mainFrame()
+      )
+        documents.push(request.url());
+    });
+    await filtered.getByRole("button", { name: "Sign in" }).click();
+    await filtered.locator('[data-inbox-ready="true"]').waitFor();
+    await filtered.waitForURL(origin + landing);
+    assert.equal(filtered.url(), origin + landing);
+    assert.deepEqual(documents, [origin + documentPath]);
+    await filtered.close();
+  }
+  checks.push(
+    "Signing in with a password keeps the filters and search in one load",
+  );
+
   const signInAgain = async () => {
     await page.getByLabel("Email", { exact: true }).fill(resetEmail);
     await page.getByLabel("Password", { exact: true }).fill(third);
@@ -357,6 +445,61 @@ try {
   await page.getByRole("heading", { name: "Password changed" }).waitFor();
   assert.equal(page.url(), password);
   checks.push("Signing in and changing a password work with scripts too");
+
+  const people = `${origin}/admin/people`;
+  await page.goto(people);
+  await page.getByRole("heading", { name: "Admin access required" }).waitFor();
+  assert.equal(await page.getByRole("table").count(), 0);
+  await context.close();
+
+  // Keep both targets separate from the password checks above.
+  const resetTarget = "reset@forms.test";
+  const removeTarget = "remove@forms.test";
+  for (const address of [resetTarget, removeTarget]) {
+    await pool.query(
+      "INSERT INTO lux_local_people(id,email,sign_in_revision) VALUES($1,$2,$3)",
+      [randomUUID(), address, randomUUID()],
+    );
+  }
+  const owner = await browser.newPage();
+  await submit(
+    owner,
+    `${origin}/sign-in?redirect_url=${encodeURIComponent("/admin/people")}`,
+    { Email: "owner@forms.test", Password: ownerPassword },
+    "Sign in",
+  );
+  await owner.waitForURL(people);
+  const rows = owner.getByRole("row");
+  await rows
+    .filter({ hasText: resetTarget })
+    .getByRole("button", { name: "Create reset link" })
+    .click();
+  const link = await owner
+    .getByLabel(`Reset link for ${resetTarget}`)
+    .inputValue();
+  assert.equal(new URL(link).pathname, "/reset-password");
+  assert(new URL(link).searchParams.get("token"));
+
+  const removed = rows.filter({ hasText: removeTarget });
+  await removed.getByRole("button", { name: "Remove" }).click();
+  // Lose the response after removal so the page asks the server for the list.
+  await owner.route(
+    people,
+    async (route) => {
+      await route.fetch();
+      await route.abort();
+    },
+    { times: 1 },
+  );
+  await owner
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Remove", exact: true })
+    .click();
+  await removed.waitFor({ state: "detached" });
+  await rows.filter({ hasText: resetTarget }).waitFor();
+  checks.push(
+    "Only the owner can open People, create a reset link and remove a person",
+  );
   console.log(checks.map((check) => `ok - ${check}`).join("\n"));
 } catch (error) {
   console.error(`Passed before failing: ${checks.join("; ") || "none"}`);

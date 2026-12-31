@@ -1,6 +1,9 @@
 "use client";
 
+import { ReadError, useRead } from "./read-error.tsx";
+import { workspaceApi } from "./workspace-api.ts";
 import {
+  useCallback,
   useEffect,
   useImperativeHandle,
   useRef,
@@ -48,26 +51,23 @@ export function LinearConnection({
   const [status, setStatus] = useState<Status>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    setStatus(await request<Status>("/api/integrations/linear"));
+  }, [request]);
+  const readError = useRead(load, "Could not load Linear.");
+  const unavailable = !!readError;
   useEffect(() => {
     onSummary(
       status?.connected
         ? { state: "connected", detail: status.workspace ?? "Connected" }
         : status
           ? { state: "off", detail: "Not connected" }
-          : error
+          : unavailable
             ? { state: "unavailable" }
             : { state: "loading" },
     );
-  }, [status, error, onSummary]);
-  useEffect(() => {
-    void request<Status>("/api/integrations/linear")
-      .then(setStatus)
-      .catch((cause) =>
-        setError(
-          cause instanceof Error ? cause.message : "Could not load Linear.",
-        ),
-      );
-  }, [request]);
+  }, [status, unavailable, onSummary]);
+
   const disconnect = async () => {
     setBusy(true);
     setError("");
@@ -96,7 +96,7 @@ export function LinearConnection({
             icon={<LinearMark />}
             disabled={busy}
             onClick={() => {
-              leaveFor("/api/integrations/linear/start");
+              leaveFor(workspaceApi("/api/integrations/linear/start"));
             }}
           >
             Reconnect Linear
@@ -116,7 +116,7 @@ export function LinearConnection({
             icon={<LinearMark />}
             disabled={!status || busy}
             onClick={() => {
-              leaveFor("/api/integrations/linear/start");
+              leaveFor(workspaceApi("/api/integrations/linear/start"));
             }}
           >
             Connect Linear
@@ -129,6 +129,7 @@ export function LinearConnection({
           linked issues when a fix check settles, and comment with the result.
         </p>
       ) : null}
+      {readError && <ReadError {...readError} />}
       {error ? (
         <p className="form-error" role="alert">
           {error}
@@ -552,7 +553,9 @@ export function LinearFindingDialog({
                 icon={<LinearMark />}
                 onClick={() =>
                   leaveFor(
-                    `/api/integrations/linear/start?findingId=${encodeURIComponent(finding.id)}`,
+                    workspaceApi(
+                      `/api/integrations/linear/start?findingId=${encodeURIComponent(finding.id)}`,
+                    ),
                   )
                 }
               >

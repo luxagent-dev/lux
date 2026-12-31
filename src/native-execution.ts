@@ -1,11 +1,15 @@
-import { sourceTask, testDataRule } from "./agent-instructions.ts";
-import { agentReportJSON } from "./agent-report.ts";
+import {
+  investigationTask,
+  sourceTask,
+  testDataRule,
+} from "./agent-instructions.ts";
+import { agentReportJSON, redactReport } from "./agent-report.ts";
 import { verificationLimits } from "./verification-settings.ts";
 import { isCatalogPlan } from "./software-plan.ts";
 import { isDefaultScope } from "./scope.ts";
 import { repairCheckNames, repairWorkspaceConfig } from "./repair-plan.ts";
 import * as z from "zod";
-import { ensure, redact, selectedMcpConnections, UserError } from "./domain.ts";
+import { ensure, selectedMcpConnections, UserError } from "./domain.ts";
 import type { PullRequestCheck, Run, Snapshot } from "./domain.ts";
 import type { Storage } from "./storage.ts";
 import { runFinished } from "./run-transitions.ts";
@@ -29,7 +33,12 @@ export type PreviewPreparation = {
   pullRequest: PullRequestCheck;
 };
 export const nativeExecution = (
-  run: Pick<Run, "execution" | "snapshot"> & Partial<Pick<Run, "fixCheck">>,
+  run: Pick<Run, "execution"> &
+    Partial<Pick<Run, "fixCheck">> & {
+      snapshot:
+        | Run["snapshot"]
+        | { agent: Pick<Run["snapshot"]["agent"], "mode"> };
+    },
 ) =>
   run.execution === "openai_hosted" ||
   (run.execution !== "local_worker" &&
@@ -57,7 +66,29 @@ export const nativeCheckReportSchema = z
     "An access blocker cannot establish a fix result.",
   );
 
+const copyExpected = (expected: string) =>
+  `Copy the expected field exactly from ${JSON.stringify(expected)}. Do not explore for new bugs. Stop after checking the saved failure. Return the check report schema.`;
+
+function repositoryTask(run: Run, source: NonNullable<Run["investigation"]>) {
+  const { agent, project } = run.snapshot;
+  const check = run.nativeCheck;
+  return [
+    agent.task,
+    investigationTask(source),
+    `Finish within ${runLimits(run).minutes} minutes${check ? "" : `; report at most ${agent.maxFindings} findings`}. Save the final report promptly.`,
+    project.notes ? `What the team says about it: ${project.notes}` : "",
+    check
+      ? `Another agent reported this bug after reading an earlier version of the code: ${JSON.stringify(check)}. Read the code at this commit yourself and try to disprove the report. Answer still_failing only when the steps still lead to the wrong result, and name the file and lines in evidence. Answer fixed when the code gives the expected result, even if the report was never right. Answer inconclusive when reading cannot settle it. ${copyExpected(check.expected)}`
+      : "",
+    "Return only the supplied final report JSON.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 export function nativeTask(run: Run) {
+  if (run.investigation && !run.repair)
+    return repositoryTask(run, run.investigation);
   const { agent, project } = run.snapshot;
   const limits = runLimits(run);
   const reportTargets =
@@ -68,7 +99,7 @@ export function nativeTask(run: Run) {
     project.sourceRepository && reportsFindings(run) && !run.pullRequest
       ? sourceTask(project.sourceRepository)
       : "";
-  return `${agent.task}\nProject: ${project.origin}\nApproved additional origins: ${agent.additionalOrigins?.join(", ") || "none"}.\nFinish within ${limits.minutes} minutes; report at most ${agent.maxFindings} findings. A harmless defect does not count. Save the final report promptly.\nExpected behavior: ${project.notes || "Establish it from the product and its documentation."}\nAuthorized scope (paths, methods and purpose): ${JSON.stringify(agent.rules)}. These are user instructions; do not broaden them. ${agent.strictBrowserScope ? "Apply these rules to page dependencies too." : "Public page dependencies may load."}\n${agent.requireCleanup ? "Use register_cleanup before target writes, then delete each registered resource and use verify_cleanup before reporting completion. " : ""}${testDataRule(project, agent)}\n${agent.expectations.length ? `Expected contracts: ${JSON.stringify(agent.expectations)}` : ""}\n${agent.software && !isCatalogPlan(agent.software) ? `Approved software plan: ${JSON.stringify(agent.software)}. Install only its pinned packages and follow its approved commands. Saved software credentials are supplied under their variable names.` : ""}\nLux http_request adds selected API tokens as Bearer tokens for their listed hosts; never copy token values. Use {{login:username}} and {{login:password}} references as complete Lux browser fill values for saved sign-in. When the site asks for an authenticator code, fill {{login:totp}}; Lux types the current code.\n${run.continuation ? "This continues an earlier run. Inspect current target state and saved context; do not repeat uncertain writes." : ""}\n${run.nativeCheck || run.fixCheck ? `Check the saved bug using the native agent. This is an agent check, not a deterministic replay. Independently reproduce the saved steps and compare current behavior with the expected result. ${checkAnswers} Access failures or incomplete checks are inconclusive. List in blockers only what stopped you from finishing the check; Lux rejects fixed and still_failing answers that have blockers. Put any other note in actual. Saved check: ${JSON.stringify(run.nativeCheck || run.fixCheck)}. Copy the expected field exactly from ${JSON.stringify(run.nativeCheck?.expected || JSON.stringify(run.fixCheck?.assertion))}. Do not explore for new bugs. Stop after checking the saved failure. Return the check report schema.` : ""}\n${
+  return `${agent.task}\nProject: ${project.origin}\nApproved additional origins: ${agent.additionalOrigins?.join(", ") || "none"}.\nFinish within ${limits.minutes} minutes; report at most ${agent.maxFindings} findings. A harmless defect does not count. Save the final report promptly.\nExpected behavior: ${project.notes || "Establish it from the product and its documentation."}\nAuthorized scope (paths, methods and purpose): ${JSON.stringify(agent.rules)}. These are user instructions; do not broaden them. ${agent.strictBrowserScope ? "Apply these rules to page dependencies too." : "Public page dependencies may load."}\n${agent.requireCleanup ? "Use register_cleanup before target writes, then delete each registered resource and use verify_cleanup before reporting completion. " : ""}${testDataRule(project, agent)}\n${agent.expectations.length ? `Expected contracts: ${JSON.stringify(agent.expectations)}` : ""}\n${agent.software && !isCatalogPlan(agent.software) ? `Approved software plan: ${JSON.stringify(agent.software)}. Install only its pinned packages and follow its approved commands. Saved software credentials are supplied under their variable names.` : ""}\nLux http_request adds selected API tokens as Bearer tokens for their listed hosts; never copy token values. Use {{login:username}} and {{login:password}} references as complete Lux browser fill values for saved sign-in. When the site asks for an authenticator code, fill {{login:totp}}; Lux types the current code.\n${run.continuation ? "This continues an earlier run. Inspect current target state and saved context; do not repeat uncertain writes." : ""}\n${run.nativeCheck || run.fixCheck ? `Check the saved bug using the native agent. This is an agent check, not a deterministic replay. Independently reproduce the saved steps and compare current behavior with the expected result. ${checkAnswers} Access failures or incomplete checks are inconclusive. List in blockers only what stopped you from finishing the check; Lux rejects fixed and still_failing answers that have blockers. Put any other note in actual. Saved check: ${JSON.stringify(run.nativeCheck || run.fixCheck)}. ${copyExpected(run.nativeCheck?.expected || JSON.stringify(run.fixCheck?.assertion))}` : ""}\n${
     run.repair
       ? `Fix only the saved bug in this public repository: ${JSON.stringify(run.repair)}. Clone https://github.com/${run.repair.repository}.git and check out ${run.repair.startSha}${run.repair.baseBranch ? ` (base branch ${run.repair.baseBranch})` : ""}. Write scripts/lux-regression.mts first, prove it fails with an assertion before source edits, freeze it, then prove it passes after the fix. ${(() => {
           const w = repairWorkspaceConfig(run.repair.workspace);
@@ -143,7 +174,7 @@ export async function saveNativeCheck(
   secrets: string[],
 ) {
   const report = nativeCheckReportSchema.parse(
-    JSON.parse(agentReportJSON(redact(answer, secrets))),
+    JSON.parse(agentReportJSON(redactReport(answer, secrets))),
   );
   ensure(run.nativeCheck || run.fixCheck, "This run has no saved check.");
   ensure(

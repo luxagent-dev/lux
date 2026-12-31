@@ -43,7 +43,7 @@ export function FindingListPlaceholder({
   label?: string;
 }) {
   return (
-    <div className="finding-inbox">
+    <div className="finding-inbox finding-queue">
       <header className="page-top">
         <h1>Findings</h1>
         <span className="frame-action" aria-hidden="true">

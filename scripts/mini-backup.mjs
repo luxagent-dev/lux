@@ -161,6 +161,11 @@ export function ciCommands(directory, baseSha) {
       ["scripts/ci-feedback.mjs", "--base", baseSha],
     ]);
   }
+  if (workflow.includes("scripts/ci-pages.mjs")) {
+    if (!/^[a-f0-9]{40}$/.test(baseSha || ""))
+      throw new Error("Page checks need the exact merge base.");
+    commands.push(["node", ["scripts/ci-pages.mjs", "--base", baseSha]]);
+  }
   return commands;
 }
 
@@ -316,7 +321,9 @@ export function check(args) {
   return { passed: receipt.passed, receipt: file };
 }
 
-const BILLING = /payments have failed|spending limit|billing/i;
+// GitHub assigns a start time even when billing prevents runner assignment.
+const BILLING =
+  "The job was not started because recent account payments have failed or your spending limit needs to be increased.";
 const PASSED = new Set(["SUCCESS", "SKIPPED", "NEUTRAL"]);
 
 // GitHub CI may be bypassed only when billing stopped it, not when a check
@@ -326,7 +333,9 @@ export function billingBlock(checks) {
     (check) =>
       check.status === "COMPLETED" &&
       check.conclusion === "FAILURE" &&
-      check.annotations.some((message) => BILLING.test(message)),
+      check.job?.runner_id === 0 &&
+      check.job.steps?.length === 0 &&
+      check.annotations.some((message) => message.startsWith(BILLING)),
   );
   const other = checks.filter(
     (check) =>
@@ -371,7 +380,18 @@ function merge(pr) {
             ),
           ).map((annotation) => annotation.message)
         : [];
-      return { ...check, annotations };
+      const job =
+        id &&
+        check.conclusion === "FAILURE" &&
+        annotations.some((message) => message.startsWith(BILLING))
+          ? JSON.parse(
+              execFileSync("gh", ["api", `repos/${slug}/actions/jobs/${id}`], {
+                cwd: root,
+                encoding: "utf8",
+              }),
+            )
+          : undefined;
+      return { ...check, annotations, job };
     });
   const block = billingBlock(checks);
   if (!block.allowed)

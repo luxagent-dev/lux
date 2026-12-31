@@ -1,0 +1,299 @@
+/* The bar at the top of every public page, see nav.tsx. */
+.landing.landing {
+  .bar {
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: 50;
+    font-family: var(--font-ui);
+  }
+  /* Without a background it must not lie over what scrolls. */
+  .bar[data-still] {
+    position: absolute;
+  }
+  /* On a layer of its own, so it fades and nothing changes size. */
+  .bar::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-bottom: 1px solid #1f1f1f;
+    background: rgb(4 4 4 / 0.86);
+    backdrop-filter: blur(14px);
+    opacity: 0;
+    transition: opacity 0.2s ease;
+  }
+  .bar[data-solid]::before {
+    opacity: 1;
+  }
+  /* It is `wide` too, for the same edges on every page. Over an account form it ends with the panel. */
+  .bar-box {
+    position: relative;
+    display: flex;
+    height: 4rem;
+    align-items: center;
+    gap: 2rem;
+  }
+
+  .bar-logo {
+    display: flex;
+    min-height: 2.75rem;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 0.625rem;
+    border-radius: 0.25rem;
+    color: #ececea;
+  }
+  .bar-logo .wordmark {
+    font-size: 1.375rem;
+    line-height: 1.5;
+    letter-spacing: -0.035em;
+  }
+
+  .bar-links {
+    display: none;
+    align-items: center;
+  }
+  .bar-link {
+    position: relative;
+    display: flex;
+    height: 2.375rem;
+    cursor: pointer;
+    align-items: center;
+    gap: 0.5rem;
+    white-space: nowrap;
+    border-radius: 0.5rem;
+    padding: 0 0.875rem;
+    font: 500 max(1rem, 16px) / 1 var(--font-ui);
+    color: #b4b4b2;
+    transition: color 0.2s ease;
+  }
+  .bar-link:hover {
+    color: var(--color-ink);
+  }
+  .bar-link:focus-visible {
+    outline-offset: -2px;
+  }
+  .bar-mark {
+    width: max(1.25rem, 20px);
+    height: max(1.25rem, 20px);
+    flex-shrink: 0;
+  }
+
+  .bar-account {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-left: auto;
+  }
+  .bar-sign-in,
+  .bar-github {
+    display: none;
+  }
+  .bar-start {
+    display: flex;
+    height: 2.75rem;
+    align-items: center;
+    white-space: nowrap;
+    border-radius: 0.5rem;
+    background: var(--color-cream);
+    padding: 0 1rem;
+    font: 500 max(1rem, 16px) / 1 var(--font-ui);
+    color: #141414;
+    transition: background-color 0.2s ease;
+  }
+  .bar-start:hover {
+    background: #fff;
+  }
+
+  /* ---------- Phones and tablets ---------- */
+
+  .bar-burger {
+    position: relative;
+    width: 2.75rem;
+    height: 2.75rem;
+    flex-shrink: 0;
+    margin-right: -0.75rem;
+    cursor: pointer;
+    border-radius: 0.5rem;
+  }
+  .bar-burger > span {
+    position: absolute;
+    left: 0.75rem;
+    top: calc(50% - 0.75px);
+    width: 1.25rem;
+    height: 1.5px;
+    border-radius: 1px;
+    background: #ececea;
+    transform: translateY(-0.25rem);
+    transition: transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .bar-burger > span + span {
+    transform: translateY(0.25rem);
+  }
+  .bar-burger[aria-expanded="true"] > span {
+    transform: rotate(45deg);
+  }
+  .bar-burger[aria-expanded="true"] > span + span {
+    transform: rotate(-45deg);
+  }
+
+  .bar-list {
+    position: absolute;
+    inset: 100% 0 auto;
+    height: calc(100dvh - var(--bar-height) - env(safe-area-inset-top));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: #040404;
+    padding-block: 0.5rem max(2rem, env(safe-area-inset-bottom));
+    visibility: hidden;
+    opacity: 0;
+    transition:
+      opacity 0.15s ease,
+      visibility 0s 0.15s;
+  }
+  .bar[data-listed] .bar-list {
+    visibility: visible;
+    opacity: 1;
+    transition:
+      opacity 0.15s ease,
+      visibility 0s;
+  }
+  .bar-list > ul > li {
+    border-bottom: 1px solid #1b1b1b;
+    padding: 0.375rem 0;
+  }
+  .bar-list > ul > li:last-child {
+    border-bottom: 0;
+  }
+  .bar-list a {
+    display: flex;
+    min-height: 3rem;
+    align-items: center;
+    gap: 0.625rem;
+    border-radius: 0.25rem;
+    font-size: 1.25rem;
+    font-weight: 500;
+    color: #f2f2f0;
+  }
+
+  .bar-skip {
+    position: absolute;
+    left: 1.25rem;
+    top: -6rem;
+    z-index: 1;
+    border-radius: 0.5rem;
+    background: var(--color-cream);
+    padding: 0.75rem 1rem;
+    color: #141414;
+    font-weight: 500;
+  }
+  .bar-skip:focus {
+    top: 0.5rem;
+  }
+
+  @media (width < 19rem) {
+    .bar-box {
+      gap: 0.5rem;
+    }
+    .bar[data-still] .bar-box {
+      padding-inline: 5vw;
+    }
+    .bar[data-still] .wordmark {
+      display: none;
+    }
+  }
+  @media (width < 1024px) {
+    .bar:not([data-still]) {
+      --bar-height: calc(max(2.75rem, 44px) + 0.5rem);
+      --bar-edge: 1.25rem;
+      position: sticky;
+      background: #040404;
+      padding-top: env(safe-area-inset-top);
+      /* Each page already leaves room for the bar. */
+      margin-bottom: calc(-1 * var(--bar-height));
+      @media (min-width: 640px) {
+        --bar-edge: 1.5rem;
+      }
+    }
+    .bar::before {
+      display: none;
+    }
+    .bar:not([data-still]) .bar-box,
+    .bar-list {
+      padding-left: max(var(--bar-edge), env(safe-area-inset-left));
+      padding-right: max(var(--bar-edge), env(safe-area-inset-right));
+    }
+    .bar:not([data-still]) .bar-box {
+      height: var(--bar-height);
+    }
+    .bar-burger {
+      min-width: 44px;
+      min-height: 44px;
+    }
+    .bar .bar-account .bar-start {
+      display: none;
+    }
+    .reading #content {
+      scroll-margin-top: calc(6.5rem + env(safe-area-inset-top));
+    }
+    .bar-list .bar-more {
+      border-bottom: none;
+      padding-top: 1rem;
+    }
+    .bar-list .bar-more a {
+      width: 100%;
+      justify-content: center;
+      border-radius: 0.5rem;
+      background: var(--color-cream);
+      color: #141414;
+      font-size: max(1rem, 16px);
+    }
+  }
+  @media (min-width: 1024px) {
+    .bar-links,
+    .bar-sign-in,
+    .bar-github {
+      display: flex;
+    }
+    .bar-start {
+      height: 2.375rem;
+    }
+    .bar-burger,
+    .bar-list {
+      display: none;
+    }
+    &:has([data-account]) .bar-box {
+      width: 100%;
+      max-width: none;
+      padding-inline: max(1.5rem, 50vw - 46.5rem) 1rem;
+    }
+  }
+  @media (min-width: 1280px) {
+    &:has([data-account]) .bar-box {
+      padding-left: calc(50vw - min(47vw, 56rem));
+    }
+  }
+
+  /* A tablet on its side has the wide bar, where a rem can be small. */
+  @media (min-width: 1024px) and (pointer: coarse) {
+    .bar-logo {
+      min-height: max(2.75rem, 44px);
+    }
+    .bar-link,
+    .bar-start {
+      height: max(2.75rem, 44px);
+    }
+    .bar-github {
+      min-width: 44px;
+      justify-content: center;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .bar,
+    .bar::before,
+    .bar * {
+      transition-duration: 0s !important;
+      transition-delay: 0s !important;
+    }
+  }
+}

@@ -1,10 +1,11 @@
+import { nextReady } from "./next-ready.ts";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { spawn } from "node:child_process";
 import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
-import { freePort } from "../scripts/local.ts";
+import { testPort } from "./test-port.ts";
 import { verifyDeletionWebhook } from "./deletion-webhook.ts";
 
 const clerk = clerkBuildFixture();
@@ -15,7 +16,7 @@ assert(
 );
 const pool = new Pool({ connectionString: url });
 await migrate(pool);
-const port = await freePort(),
+const port = await testPort(),
   origin = `http://localhost:${port}`;
 const encryption = randomBytes(32).toString("base64");
 Object.assign(process.env, {
@@ -86,29 +87,11 @@ const server = spawn(
       CLERK_WEBHOOK_SIGNING_SECRET:
         "whsec_" + Buffer.alloc(32, 3).toString("base64"),
     },
-    stdio: ["ignore", "ignore", "inherit"],
+    stdio: ["ignore", "pipe", "pipe"],
   },
 );
 try {
-  let ready = false;
-  for (let index = 0; index < 100; index++) {
-    try {
-      if (
-        (
-          await fetch(origin + "/api/state", {
-            signal: AbortSignal.timeout(2000),
-          })
-        ).status === 401
-      ) {
-        ready = true;
-        break;
-      }
-    } catch {
-      // Not ready yet; poll again.
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  assert(ready, "The production Next server did not start.");
+  await nextReady(server, origin);
   await verifyDeletionWebhook(pool, origin, token);
   console.log("Signed account deletion passed in five lifecycle states.");
 } finally {

@@ -65,6 +65,8 @@ export function copyFindingReport(
     | "actual"
     | "surface"
     | "steps"
+    | "rootCause"
+    | "sourceCode"
     | "suggestedFix"
     | "verification"
   >,
@@ -78,6 +80,8 @@ export function copyFindingReport(
         `Expected: ${finding.expected}`,
         `Actual: ${finding.actual}`,
         `Surface: ${finding.surface}`,
+        finding.rootCause ? `Root cause: ${finding.rootCause}` : "",
+        ...(finding.sourceCode ?? []).map(({ url }) => `Code: ${url}`),
         `Steps: ${finding.steps}`,
         finding.suggestedFix ? `Suggested fix: ${finding.suggestedFix}` : "",
         `Verification: ${finding.verification || "Pending"}`,

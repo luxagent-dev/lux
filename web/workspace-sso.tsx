@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { ReadError, useRead } from "./read-error.tsx";
+import { useCallback, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import type { RequestFn } from "./model.ts";
@@ -15,34 +16,20 @@ export function WorkspaceSsoSettings({
   const [status, setStatus] = useState<Status>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    let live = true;
-    void request<Status>("/api/workspace/sso")
-      .then((value) => {
-        if (live) setStatus(value);
-      })
-      .catch((cause) => {
-        if (live) setError(cause.message);
-      });
-    return () => {
-      live = false;
-    };
-  }, [request, attempt]);
+  const load = useCallback(
+    (signal: AbortSignal) =>
+      request<Status>("/api/workspace/sso").then((value) => {
+        if (!signal.aborted) setStatus(value);
+      }),
+    [request],
+  );
+  const readError = useRead(load);
   return (
     <section aria-label="Company sign-in">
       <h3>Company sign-in</h3>
       {error ? <Banner variant="error">{error}</Banner> : null}
-      {error && !status ? (
-        <Button
-          variant="secondary"
-          onClick={() => {
-            setError("");
-            setAttempt((value) => value + 1);
-          }}
-        >
-          Try again
-        </Button>
+      {readError ? (
+        <ReadError {...readError} />
       ) : status?.configured ? (
         <>
           <p>

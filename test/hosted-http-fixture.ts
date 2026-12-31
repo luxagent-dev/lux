@@ -1,3 +1,4 @@
+import { nextReady } from "./next-ready.ts";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import assert from "node:assert/strict";
 import {
@@ -10,7 +11,7 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
-import { freePort } from "../scripts/local.ts";
+import { testPort } from "./test-port.ts";
 
 // Real production Next and Clerk JWT verification with an isolated disposable
 // database. Vendor transports are preloaded fixtures; no paid credentials enter it.
@@ -57,7 +58,7 @@ export async function createHostedHTTPFixture(
   };
   try {
     await migrate(pool);
-    const port = await freePort(),
+    const port = await testPort(),
       origin = `http://localhost:${port}`,
       encryption = randomBytes(32).toString("base64"),
       cronSecret = randomBytes(32).toString("hex"),
@@ -83,7 +84,9 @@ export async function createHostedHTTPFixture(
           sid: `sess_${sub}`,
           iss: clerk.issuer,
           azp: origin,
-          iat: now,
+          // Clerk refuses a token that is older than the sign-in time in the cookie.
+          // Tests read that time just after this, perhaps in the next second.
+          iat: now + 1,
           nbf: now - 5,
           exp: now + 300,
           sts: "active",
@@ -139,30 +142,12 @@ export async function createHostedHTTPFixture(
             ? settings(url.toString())
             : settings),
         },
-        stdio: ["ignore", "ignore", onLogLine ? "pipe" : "inherit"],
+        stdio: ["ignore", "pipe", "pipe"],
       },
     );
     if (onLogLine && child.stderr)
       createInterface({ input: child.stderr }).on("line", onLogLine);
-    let ready = false;
-    for (let index = 0; index < 100; index++) {
-      try {
-        if (
-          (
-            await fetch(origin + "/api/state", {
-              signal: AbortSignal.timeout(2000),
-            })
-          ).status === 401
-        ) {
-          ready = true;
-          break;
-        }
-      } catch {
-        // Not ready yet; poll again.
-      }
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    assert(ready, "The production Next server did not start.");
+    await nextReady(child, origin, "/api/state", undefined, !onLogLine);
     return {
       pool,
       origin,

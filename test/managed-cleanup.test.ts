@@ -14,6 +14,8 @@ import { Pool } from "pg";
 import { S3Client } from "@aws-sdk/client-s3";
 import { migrate } from "../scripts/migrate.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
+import { accountProvider } from "../src/account-openai.ts";
+import { seal } from "../src/secrets.ts";
 import { dispatch } from "../src/dispatch.ts";
 import type { WorkerHost } from "../src/worker-host.ts";
 
@@ -66,12 +68,22 @@ test(
     let deleted = false;
     let deletes = 0;
     let deliveries = 0;
+    let removeEnvironment: (id: string) => Response;
     t.mock.method(S3Client.prototype, "send", async () => ({}));
     t.mock.method(
       globalThis,
       "fetch",
       async (input: RequestInfo | URL, init?: RequestInit) => {
         const request = new Request(input, init);
+        if (
+          request.url.startsWith(
+            "https://api.anthropic.com/v1/environments/",
+          ) &&
+          request.method === "DELETE"
+        )
+          return removeEnvironment(
+            new URL(request.url).pathname.split("/").at(-1)!,
+          );
         if (request.url === "https://api.metronome.com/v1/ingest") {
           deliveries += (await request.json()).length;
           return Response.json({});
@@ -141,6 +153,145 @@ test(
     };
     try {
       await migrate(pool);
+      await store.query(
+        "INSERT INTO lux_provider_keys(owner,provider,value,validated) VALUES($1,'anthropic',$2,true)",
+        [store.owner, seal("synthetic-key", `${store.owner}:anthropic`)],
+      );
+      process.env.LUX_RUNTIME = "local";
+      for (const multiple of [false, true]) {
+        await t.test(
+          multiple
+            ? "retirement removes resources from both Claude attempts"
+            : "retirement deletes the Claude session before retrying its environment",
+          async () => {
+            const id = randomUUID();
+            const job = randomUUID();
+            const sessions = multiple
+              ? ["sesn_explore", "sesn_verify"]
+              : ["sesn_only"];
+            const latest = sessions.at(-1)!;
+            const run = {
+              id,
+              agentId: randomUUID(),
+              state: "stopped",
+              phase: "explore",
+              model: "claude-sonnet-5-5",
+              execution: "local_worker",
+              sessionId: latest,
+              explorerSessionId: sessions[0],
+              verifierSessionIds: sessions.slice(1),
+              sessionAttempt: latest,
+              sessionCreating: false,
+              createdAt: new Date().toISOString(),
+              completedAt: new Date().toISOString(),
+              snapshot: {
+                agent: {
+                  mcpTools: [],
+                  maxCostCents: 100,
+                  maxMinutes: 1,
+                  mode: "first",
+                },
+                project: {},
+              },
+            };
+            await store.query(
+              "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'run',$2,$3)",
+              [store.owner, id, run],
+            );
+            await store.query(
+              "INSERT INTO lux_jobs(run_id,owner,attempt_id,token_hash,token_box,state,machine_id,started_at,expires_at) VALUES($1,$2,$3,'test','test','retiring','removed',now()-interval '1 minute',now())",
+              [id, store.owner, job],
+            );
+            for (const session of sessions) {
+              await store.query(
+                "INSERT INTO lux_sessions(session_id,run_id,owner,attempt_id,phase) VALUES($1,$2,$3,$4,$5)",
+                [
+                  session,
+                  id,
+                  store.owner,
+                  job,
+                  session === sessions[0] ? "explore" : "verify",
+                ],
+              );
+              await store.query(
+                "INSERT INTO lux_provider_resources(owner,run_id,attempt_id,kind,resource_id) VALUES($1,$2,$3,'environment',$4)",
+                [store.owner, id, session, "env_" + session],
+              );
+            }
+            const api = await accountProvider(
+              store,
+              true,
+              await store.get("run", id),
+            );
+            api.observe = undefined;
+            const calls: string[] = [];
+            const cancelled: string[] = [];
+            let retry = true;
+            t.mock.method(api, "cancel", async (session: string) => {
+              cancelled.push(session);
+            });
+            t.mock.method(api, "retrieve", async (session: string) => ({
+              id: session,
+              status: "idle",
+            }));
+            api.delete = async (session) => {
+              if (multiple && retry && session === latest)
+                throw new Error("Session pending");
+              calls.push(session);
+            };
+            removeEnvironment = (env) => {
+              calls.push(env);
+              return retry
+                ? Response.json(
+                    { error: { message: "pending" } },
+                    { status: 503 },
+                  )
+                : Response.json({ id: env });
+            };
+            const worker = async () =>
+              (
+                await store.query(
+                  "SELECT state, compute_stopped_at FROM lux_jobs WHERE run_id=$1",
+                  [id],
+                )
+              ).rows[0];
+            await dispatch(host, api, false);
+            assert.deepEqual(cancelled, [...sessions].reverse());
+            const first = await worker();
+            assert.equal(first.state, "retiring");
+            assert(first.compute_stopped_at);
+            if (multiple) assert.deepEqual(calls, [sessions[0]]);
+            else assert.deepEqual(calls, [latest, "env_" + latest]);
+            retry = false;
+            await dispatch(host, api, false);
+            const retired = await worker();
+            assert.equal(retired.state, "retired");
+            assert.deepEqual(
+              retired.compute_stopped_at,
+              first.compute_stopped_at,
+            );
+            assert.deepEqual(calls.slice(0, sessions.length), sessions);
+            assert.deepEqual(
+              calls
+                .filter((id) => id.startsWith("env_"))
+                .slice(-sessions.length)
+                .sort(),
+              sessions.map((s) => "env_" + s).sort(),
+            );
+            assert.equal(
+              (
+                await store.query(
+                  "SELECT 1 FROM lux_provider_resources WHERE owner=$1 AND run_id=$2 AND NOT closed",
+                  [store.owner, id],
+                )
+              ).rowCount,
+              0,
+            );
+          },
+        );
+      }
+
+      process.env.LUX_RUNTIME = "hosted";
       await store.query(
         "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'run',$2,$3)",
         [

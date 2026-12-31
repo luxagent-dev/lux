@@ -120,20 +120,18 @@ try {
         button.evaluate((el) => el === document.activeElement);
       for (const width of [320, 390, 1440]) {
         await page.setViewportSize({ width, height: 844 });
-        await page.evaluate(async () => {
-          await document.fonts.ready;
-          // Let the change between phone and desktop padding finish.
-          await Promise.all(
-            document
-              .querySelector("main")!
-              .getAnimations()
-              .map((a) => a.finished),
-          );
+        await page.evaluate(() => document.fonts.ready.then(() => true));
+        // Read the width after the current phone or desktop padding settles.
+        const pageWidth = await page.waitForFunction(() => {
+          const main = document.querySelector("main");
+          if (
+            !main ||
+            main.getAnimations().some((move) => move.playState !== "finished")
+          )
+            return false;
+          return document.documentElement.scrollWidth;
         });
-        assert.equal(
-          await page.evaluate(() => document.documentElement.scrollWidth),
-          width,
-        );
+        assert.equal(await pageWidth.jsonValue(), width);
         const before = await button.boundingBox();
         assert(before && before.x >= 0 && before.x + before.width <= width);
         assert(await focused());

@@ -1,9 +1,10 @@
+import { modelInput } from "./model-input.ts";
 import { CLI_IDS, cliLabel } from "./cli-catalog.ts";
 import type { FileMetadata } from "./project-files.ts";
 import { COST_LIMIT_NOTICE } from "./run-cost-copy.ts";
 import {
-  DEFAULT_MODEL,
   MODEL_IDS,
+  runModel,
   MODELS,
   PROVIDERS,
   modelProvider,
@@ -115,7 +116,7 @@ export type CreateAgentOptions = {
   keys: { provider: string; id: string; name: string; isDefault: boolean }[];
 };
 const createOptionsSchema = z.object({
-  model: z.enum(MODEL_IDS).optional(),
+  model: modelInput.optional(),
   keys: z
     .array(
       z.object({
@@ -148,7 +149,7 @@ export async function createAgentModalOptions(
       model: defaults.model,
       keys: saved.keys,
     });
-    return { defaultModel: parsed.model || DEFAULT_MODEL, keys: parsed.keys };
+    return { defaultModel: parsed.model, keys: parsed.keys };
   } catch {
     return undefined;
   } finally {
@@ -191,16 +192,16 @@ export function createAgentModal(options?: CreateAgentOptions) {
   ];
   return new ModalBuilder()
     .setCustomId("lux:form-create-v4")
-    .setTitle("Create agent")
+    .setTitle("New investigation")
     .addLabelComponents(
-      discordField("url", "Target URL", "", 500),
+      discordField("url", "GitHub repository or app address", "", 500),
       discordField(
         "instructions",
-        "What should Lux test?",
+        "What to test in an app",
         "",
         4000,
         false,
-        "Optional. Leave blank to look for any bug.",
+        "Optional. Leave blank for a repository. Lux decides what to look for.",
       ),
       select("model", "Model", models.choices, [models.selected]),
       select("key", "Billing key", keys, ["default"]),
@@ -261,7 +262,7 @@ export function agentForm(
           ],
           ["unchanged"],
           false,
-          `Current: ${MODELS[agent.model || DEFAULT_MODEL].name}. Choose a model in one provider only.`,
+          `Current: ${MODELS[runModel(agent.model)].name}. Choose a model in one provider only.`,
         ),
       ),
       ...(executions.length > 1 || agent.execution === "local_worker"
@@ -504,6 +505,15 @@ export function agentForm(
           ["true", "Yes"],
         ],
         [String(agent.stopOnFinding ?? false)],
+      ),
+      select(
+        "schedulePayment",
+        "Pay with",
+        [
+          ["customer_key", "Your AI key"],
+          ["prepaid", "Lux credits (Claude models only)"],
+        ],
+        [agent.schedulePaymentMethod ?? "customer_key"],
       ),
     );
   } else if (section === "clis") {
@@ -755,6 +765,10 @@ export function agentFormCommand(
                           10000000,
                         ),
                         stopOnFinding: one("stopOnFinding") === "true",
+                        // A form that opened before this choice existed.
+                        ...(selections("schedulePayment").length
+                          ? { schedulePaymentMethod: one("schedulePayment") }
+                          : {}),
                       }
                     : section === "notifications"
                       ? {

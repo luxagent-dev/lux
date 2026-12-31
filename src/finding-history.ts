@@ -10,7 +10,9 @@ import {
 import type { Finding, Run } from "./domain.ts";
 import type { Storage } from "./storage.ts";
 import { findingResolutions } from "./fix-check.ts";
+import type { ResolutionRun } from "./fix-check.ts";
 import { softwareSurface } from "./software-plan.ts";
+import { projectRepository, repositoryUrl } from "./repository-address.ts";
 
 import {
   knownFindingsSchema,
@@ -24,7 +26,11 @@ export {
   groupingSchema,
 } from "./finding-inputs.ts";
 export type { KnownFindingsQuery, FindingVerdict } from "./finding-inputs.ts";
-export type FindingHistory = { findings: Finding[]; runs: Run[] };
+// The runs that found or checked a bug, with only the fields its history needs.
+export type HistoryRun = ResolutionRun & {
+  snapshot: { agent: Pick<Run["snapshot"]["agent"], "role"> };
+};
+export type FindingHistory = { findings: Finding[]; runs: HistoryRun[] };
 export interface KnownFinding {
   status: Finding["status"];
   id: string;
@@ -60,6 +66,9 @@ export async function bumpFindingRevision(store: Storage, projectId: string) {
   });
 }
 function visible(run: Run, finding: Finding) {
+  const repository = projectRepository(run.snapshot.project);
+  if (repository)
+    return finding.surface.startsWith(`${repositoryUrl(repository)}/`);
   if (finding.surface.startsWith("command://"))
     return Boolean(
       run.snapshot.agent.software?.commands.some(

@@ -40,6 +40,10 @@ export const overviewQuery = z
   })
   .strict();
 
+export const ciRunsQuery = z
+  .object({ limit: z.coerce.number().int().min(1).max(500).default(200) })
+  .strict();
+
 export const operatorRunsQuery = z
   .object({
     state: z

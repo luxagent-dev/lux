@@ -30,7 +30,12 @@ import {
 import { initialScheduleTime } from "../../src/schedule.ts";
 import { siteOrigins } from "../../src/site.ts";
 import { verificationSettingsSchema } from "../../src/verification-settings.ts";
-import { MODELS, MODEL_IDS, modelProvider } from "../../src/models.ts";
+import {
+  MODELS,
+  MODEL_IDS,
+  currentModel,
+  modelProvider,
+} from "../../src/models.ts";
 import { runFinished } from "../../src/run-transitions.ts";
 import { runLogPage } from "../../src/run-logs.ts";
 import { newBugFinding, repeatBugFinding } from "../../src/bug-suggestions.ts";
@@ -62,7 +67,19 @@ import {
 import { screenshotSvg, type DemoPage } from "./demo-pages.ts";
 import { ACTIVE, demoUsage } from "./demo-usage.ts";
 import type { RepairSettings } from "../../src/repair-plan.ts";
-import { DEFAULT_TEST } from "../../src/test-defaults.ts";
+import {
+  DEFAULT_AGENT_NAME,
+  DEFAULT_TEST,
+  INVESTIGATION_TASK,
+} from "../../src/test-defaults.ts";
+import {
+  projectRepository,
+  editedAgent,
+  repositoryAgent,
+  repositoryAt,
+  repositoryUrl,
+  sameProjectOrigin,
+} from "../../src/repository-address.ts";
 
 // The demo's stand-in for the hosted API. It answers the same routes
 // with the same shapes, from memory. Nothing here reaches a network.
@@ -1023,6 +1040,19 @@ export function createServer(db: Db, onChange: () => void) {
       db.agents.find((value) => value.id === source.agentId) ??
       source.snapshot.agent;
     return newRun(db, owned, {
+      // Reading the code replays no steps, so the bug itself says what to expect.
+      ...(item.sourceCode
+        ? {
+            nativeCheck: {
+              findingId: item.duplicateOf || item.id,
+              sourceRunId: source.id,
+              expected: item.expected,
+              actual: item.actual,
+              steps: item.steps,
+              surface: item.surface,
+            },
+          }
+        : {}),
       fixCheck: {
         findingId: item.duplicateOf || item.id,
         sourceRunId: source.id,
@@ -1212,10 +1242,20 @@ export function createServer(db: Db, onChange: () => void) {
     }));
   }
   const repositories = [
-    { id: 7001, full_name: "acme/storefront" },
-    { id: 7002, full_name: "acme/docs" },
-    { id: 7003, full_name: "acme/account" },
+    { id: 7001, full_name: "acme/storefront", private: false },
+    { id: 7002, full_name: "acme/docs", private: false },
+    { id: 7003, full_name: "acme/account", private: false },
+    { id: 7004, full_name: "acme/billing", private: true },
   ];
+  /** A repository's own address, or an app's origin. */
+  function projectOrigin(value: unknown) {
+    const address = String(value || "");
+    if (!URL.canParse(address)) return "";
+    const repository = repositoryAt(address);
+    return repository ? repositoryUrl(repository) : new URL(address).origin;
+  }
+  const projectAt = (origin: string) =>
+    db.projects.find((item) => sameProjectOrigin(item.origin, origin));
   function connectGithub() {
     if (!db.github.installations.length)
       db.github.installations.push({
@@ -1258,17 +1298,31 @@ export function createServer(db: Db, onChange: () => void) {
       updatedAt: _updated,
       ...fields
     } = input;
+    const named = {
+      name: String(input.name || current?.name || DEFAULT_AGENT_NAME),
+      task: String(input.task || current?.task || DEFAULT_TEST.task),
+      branch: input.branch as Agent["branch"],
+    };
+    const { name, task } = current
+      ? editedAgent(
+          named,
+          project(projectId),
+          { ...current, project: project(current.projectId) },
+          db.agents.filter((item) => item !== current),
+        )
+      : repositoryAgent(named, project(projectId), db.agents);
     const next = agentRecord(
       {
         ...current,
         ...(fields as Partial<Agent>),
         projectId,
-        name: String(input.name || current?.name || "Find any bug"),
-        task: String(input.task || current?.task || DEFAULT_TEST.task),
-        model:
+        name,
+        task,
+        model: currentModel(
           (input.model as Agent["model"]) ||
-          current?.model ||
-          db.launchDefaults.model,
+            current?.model ||
+            db.launchDefaults.model,
+        ),
       },
       current?.createdAt,
     );
@@ -1295,14 +1349,15 @@ export function createServer(db: Db, onChange: () => void) {
         ["http:", "https:"].includes(url.protocol),
         "origin: Use HTTP or HTTPS without credentials.",
       );
-      origin = url.origin;
+      origin = projectOrigin(input.origin);
     } catch (error) {
       if (error instanceof DemoError) throw error;
       throw new DemoError("origin: Invalid URL");
     }
+    const source = projectRepository({ origin });
     ensure(
-      !db.projects.some((item) => item.origin === origin),
-      "A project already exists for this application URL.",
+      !projectAt(origin),
+      `A project already exists for this ${source ? "repository" : "application URL"}.`,
       409,
     );
     const now = new Date().toISOString();
@@ -1310,23 +1365,28 @@ export function createServer(db: Db, onChange: () => void) {
       id: uid(),
       createdAt: now,
       updatedAt: now,
-      name: String(input.name || "").trim() || new URL(origin).host,
+      name: String(input.name || "").trim() || (source ?? new URL(origin).host),
       origin,
       notes: String(input.notes || ""),
       references: Array.isArray(input.references)
         ? (input.references as string[])
         : [],
       allowLocal: false,
+      ...(input.sourceRepository
+        ? { sourceRepository: String(input.sourceRepository) }
+        : {}),
       mcps: [],
     };
     db.projects.push(track(db, created));
     // New demo projects start ready: draft fixes on, with a repository and
     // Linear team, like the seeded ones.
-    const repository = `acme/${new URL(origin).hostname.split(".")[0]}`;
-    if (!repositories.some((item) => item.full_name === repository))
+    const repository =
+      source ?? `acme/${new URL(origin).hostname.split(".")[0]}`;
+    if (!source && !repositories.some((item) => item.full_name === repository))
       repositories.push({
         id: 7000 + repositories.length + 1,
         full_name: repository,
+        private: false,
       });
     db.repairs[created.id] = {
       ...repairDefaults(),
@@ -1589,15 +1649,8 @@ export function createServer(db: Db, onChange: () => void) {
       return json(saveAgent(undefined, input), 201);
     if (path === "/api/setup" && method === "POST") {
       const projectInput = (input.project ?? {}) as Record<string, unknown>;
-      const origin = (() => {
-        try {
-          return new URL(String(projectInput.origin)).origin;
-        } catch {
-          return "";
-        }
-      })();
       const existing = input.reuseProject
-        ? db.projects.find((item) => item.origin === origin)
+        ? projectAt(projectOrigin(projectInput.origin))
         : undefined;
       const owned = existing ?? createProject(projectInput);
       const saved = saveAgent(undefined, {
@@ -2259,6 +2312,39 @@ export function createServer(db: Db, onChange: () => void) {
     // The demo has no GitHub deployments, so no pull request was checked yet.
     if (path === "/api/deployments/github/preview-checks")
       return json({ checks: [] });
+    if (path === "/api/repositories/branches") {
+      const repository = repositoryAt(
+        `https://github.com/${url.searchParams.get("repository")}`,
+      );
+      ensure(repository, "Use owner/repository or a GitHub repository URL.");
+      const known = repositories.find(
+        (item) => item.full_name.toLowerCase() === repository.toLowerCase(),
+      );
+      ensure(
+        !known?.private,
+        `Lux can't read ${repository}. Check its name. If it is private, it must be added from your connected GitHub account.`,
+        409,
+      );
+      // The demo asks GitHub nothing, so it can't name another repository's
+      // branches. The form then has a field for one.
+      const branches = known ? ["main", "next"] : [];
+      const link = url.searchParams.get("link");
+      return json({
+        repository,
+        defaultBranch: known ? "main" : null,
+        branches,
+        more: false,
+        ...(link
+          ? {
+              linked: known
+                ? (branches.find(
+                    (name) => link === name || link.startsWith(`${name}/`),
+                  ) ?? null)
+                : link,
+            }
+          : {}),
+      });
+    }
     if (path === "/api/deployments/github/repositories")
       return json({ repositories, hasMore: false });
     if (path === "/api/deployments/github/rules" && method === "POST") {
@@ -2347,14 +2433,19 @@ export function createServer(db: Db, onChange: () => void) {
       return json({ requested: true });
     if (path === "/api/account/launch-defaults") {
       if (method === "PATCH" || method === "PUT") {
+        ensure(
+          !input.applyToExistingAgents &&
+            input.confirmScheduleChanges === undefined,
+          "This action isn’t available in the demo.",
+          404,
+        );
         if (typeof input.model === "string")
-          db.launchDefaults.model =
-            input.model as typeof db.launchDefaults.model;
+          db.launchDefaults.model = currentModel(
+            input.model as typeof db.launchDefaults.model,
+          );
         if (typeof input.verificationMaxMinutes === "number")
           db.launchDefaults.verificationMaxMinutes =
             input.verificationMaxMinutes;
-        if (input.applyToExistingAgents)
-          for (const item of db.agents) item.model = db.launchDefaults.model;
         bump();
       }
       return json(db.launchDefaults);
@@ -2420,6 +2511,8 @@ export function createServer(db: Db, onChange: () => void) {
           .sort((x, y) => x.kind.localeCompare(y.kind))
           .map((hook) => webhookStatus(hook.kind)),
       );
+    if (path === "/api/account/webhook/recipients" && method === "GET")
+      return json({ recipients: [] });
     if (path === "/api/account/webhook") {
       if (method === "GET")
         return json(webhookStatus(db.webhooks[0]?.kind ?? ""));
@@ -2533,7 +2626,8 @@ export function createServer(db: Db, onChange: () => void) {
         references.length,
         "Include the URL of the app or software documentation to test.",
       );
-      const origin = new URL(references[0]!).origin;
+      const origin = projectOrigin(references[0]);
+      const source = projectRepository({ origin });
       const {
         id: _id,
         createdAt: _created,
@@ -2542,8 +2636,13 @@ export function createServer(db: Db, onChange: () => void) {
         ...agent
       } = agentRecord({
         projectId: "",
-        name: new URL(origin).host,
-        task: prompt === references[0] ? DEFAULT_TEST.task : prompt,
+        name: source ?? new URL(origin).host,
+        task:
+          prompt !== references[0]
+            ? prompt
+            : source
+              ? INVESTIGATION_TASK
+              : DEFAULT_TEST.task,
         maxFindings: 1,
       });
       return json({
@@ -2561,11 +2660,8 @@ export function createServer(db: Db, onChange: () => void) {
     }
     if (path === "/api/quickstart/approve" && method === "POST") {
       const projectInput = (input.project ?? {}) as Record<string, unknown>;
-      const origin = URL.canParse(String(projectInput.origin))
-        ? new URL(String(projectInput.origin)).origin
-        : "";
       const owned =
-        db.projects.find((item) => item.origin === origin) ??
+        projectAt(projectOrigin(projectInput.origin)) ??
         createProject(projectInput);
       const saved = saveAgent(undefined, {
         ...((input.agent ?? {}) as Record<string, unknown>),
@@ -2673,6 +2769,14 @@ export function createServer(db: Db, onChange: () => void) {
       const returnTo = target.searchParams.get("returnTo");
       if (!agentId && (returnTo === "reviews" || returnTo === "checks"))
         return { search: "", hash: returnTo };
+      if (
+        !agentId &&
+        (returnTo === "repositories" || returnTo === "repositories-agents")
+      )
+        return {
+          search: "?github=repositories",
+          hash: returnTo === "repositories-agents" ? "agents" : "findings",
+        };
       const search = new URLSearchParams({ github: "connected" });
       if (agentId) search.set("agentId", agentId);
       return {

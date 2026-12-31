@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { ReadError, useRead } from "./read-error.tsx";
+import { useCallback, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Link } from "@cloudflare/kumo/components/link";
 import { Input, InputArea } from "@cloudflare/kumo/components/input";
@@ -30,11 +31,7 @@ export function ConnectorsDialog({
       setItems(await request<ConnectorView[]>("/api/workspace/connectors")),
     [request],
   );
-  const start = useCallback(() => {
-    setError("");
-    void load().catch((cause) => setError(cause.message));
-  }, [load]);
-  useEffect(start, [start]);
+  const readError = useRead(load);
   const act = async (work: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
@@ -58,13 +55,8 @@ export function ConnectorsDialog({
         title="Private connectors"
         close={close}
       >
-        {error ? (
-          <>
-            <Banner variant="error">{error}</Banner>
-            <Button variant="secondary" onClick={start}>
-              Try again
-            </Button>
-          </>
+        {readError ? (
+          <ReadError {...readError} />
         ) : (
           <p role="status">Loading connectors…</p>
         )}

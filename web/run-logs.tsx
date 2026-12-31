@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { sharedLogPath } from "../src/page-address.ts";
 import { Button } from "./arc/button.tsx";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { SearchField } from "./arc/field.tsx";
@@ -302,7 +303,12 @@ export function RunLogs({
                   ? () =>
                       void navigator.clipboard
                         .writeText(
-                          `${location.origin}${location.pathname}${runLogHref(runId, findingId, log.id)}`,
+                          location.origin +
+                            sharedLogPath(
+                              new URL(location.href),
+                              runLogHref(runId, findingId, log.id),
+                              log.id,
+                            ),
                         )
                         .then(
                           () => notify("Link copied."),

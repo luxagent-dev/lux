@@ -20,7 +20,7 @@
       "sizes": [14]
     },
     {
-      "selector": ".review-source h1, .check-layout[data-pictures] h1",
+      "selector": ".check-layout[data-pictures] h1",
       "sizes": [18]
     },
     {
@@ -90,6 +90,11 @@
   ],
   "exceptions": [
     {
+      "selector": ".checks-pulls .checks-title > strong",
+      "rules": ["content-clipping"],
+      "reason": "Pull request titles in the list use an ellipsis after two lines. Opening a row shows its full title in the check header. Browser tests measure both views."
+    },
+    {
       "selector": ".lux-sidebar .workspace-switcher-name",
       "rules": ["content-clipping"],
       "reason": "Long workspace names use an ellipsis so the switcher stays one nav-height row and keeps its layout while the sidebar opens and closes. The collapsed sidebar clips the faded name. The button's accessible name and the workspace menu keep the full name. The sidebar motion browser test checks both with a long name."
@@ -133,6 +138,16 @@
       "selector": ".workspace-settings-more > button",
       "rules": ["control-gap"],
       "reason": "These entries continue the settings list above them, whose rows touch. Each row is a full 32px target, and a gap here would break the list's rhythm."
+    },
+    {
+      "selector": ".editor-setting",
+      "rules": ["control-gap"],
+      "reason": "The settings in the agent window are a list whose rows touch, with a line between them. Each row is a full 40px target, and 44px on touch screens."
+    },
+    {
+      "selector": ".editor-setting-value",
+      "rules": ["content-clipping"],
+      "reason": "A setting's value stays on one line, so a long name or address can't push the other settings away. The row's accessible name and tooltip hold all of it, and opening the row shows it in its field."
     },
     {
       "selector": "#openai-form > .hint",

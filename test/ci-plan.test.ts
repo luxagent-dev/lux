@@ -18,6 +18,7 @@ import { pathToFileURL } from "node:url";
 import { execFileSync, spawnSync } from "node:child_process";
 import { parse } from "yaml";
 import { fullInventory, partitionPlan } from "../scripts/ci-partitions.mjs";
+import { dependencyPlan } from "../scripts/ci-plan.mjs";
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "lux-ci-plan-"));
@@ -94,6 +95,20 @@ async function fixture() {
     close: () => rm(root, { recursive: true, force: true }),
   };
 }
+test("schedule timing changes keep runtime tests and validation changes also select domain consumers", () => {
+  const timing = dependencyPlan({ changed: ["src/schedule.ts"] });
+  const validation = dependencyPlan({
+    changed: ["src/schedule-validation.ts"],
+  });
+
+  assert.equal(timing.full, false);
+  assert.equal(validation.full, false);
+  assert(timing.unit.includes("test/schedule.test.ts"));
+  assert(!timing.unit.includes("test/agent-brief.test.ts"));
+  assert(validation.unit.includes("test/schedule.test.ts"));
+  assert(validation.unit.includes("test/agent-brief.test.ts"));
+});
+
 test("PR selection follows transitive imports and includes browser runtime consumers", async () => {
   const f = await fixture();
   try {
@@ -121,6 +136,33 @@ test("configuration, deleted sources, and unknown inputs select the full feedbac
       assert.equal(plan.unit.length, 2);
       assert.equal(plan.browser.length, 1);
     }
+  } finally {
+    await f.close();
+  }
+});
+
+test("a change only in the docs runs no other test, and hides no other change", async () => {
+  const f = await fixture();
+  try {
+    const docs = [
+      "docs/content/index.mdx",
+      "docs/lib/gone.ts",
+      "docs/bun.lock",
+    ];
+    // Any other change selects a file whose imports are unknown.
+    await writeFile(
+      join(f.root, "test/unrelated.test.ts"),
+      "await import(process.env.MODULE);\n",
+    );
+    assert.deepEqual(f.plan("README.md").unit, ["test/unrelated.test.ts"]);
+    const plan = f.plan(...docs);
+    assert.equal(plan.full, false);
+    assert.deepEqual([plan.unit, plan.browser, plan.ui], [[], [], []]);
+    assert.deepEqual(
+      f.plan(...docs, "src/value.ts").unit,
+      f.plan("src/value.ts").unit,
+    );
+    assert.equal(f.plan(...docs, "bun.lock").full, true);
   } finally {
     await f.close();
   }
@@ -472,6 +514,7 @@ test("the previous dependency-free workflow can compute its complete UI inventor
       "ci-store.mjs",
       "checked-source.mjs",
       "ci-test-durations.json",
+      "site-release.mjs",
     ])
       await copyFile(resolve("scripts", name), join(f.root, "scripts", name));
     const child = spawnSync(
@@ -495,7 +538,7 @@ test("the previous dependency-free workflow can compute its complete UI inventor
 
 // Failure cases: the unit job's receipt never arrives, says its tests failed,
 // comes from another run, or lists fewer tests, and the release still passes.
-test("the gate needs every unit, service and image receipt from this run", async () => {
+test("the gate needs every unit and service receipt from this run", async () => {
   const f = await fixture();
   try {
     const sha = execFileSync("git", ["rev-parse", "HEAD"], {
@@ -552,15 +595,10 @@ test("the gate needs every unit, service and image receipt from this run", async
       receipts.filter(({ suite }) => suite === name);
     const [firstService, secondService, thirdService] = group("hosted");
     const checks = receipts.filter(
-      ({ suite }) =>
-        !["unit", "images", "local", "hosted", "worker"].includes(suite),
+      ({ suite }) => !["unit", "local", "hosted", "worker"].includes(suite),
     );
     const jobsByName = {
       CHECKS: JSON.stringify({ "receipt-1": await output(checks, 1) }),
-      IMAGES: JSON.stringify({
-        "receipt-1": await output(group("images"), 1),
-        worker: "{}",
-      }),
       WORKER_SERVICES: JSON.stringify({
         "receipt-1": await output(
           [firstService, ...group("worker"), ...group("local")],
@@ -619,7 +657,7 @@ test("the gate needs every unit, service and image receipt from this run", async
       return receipt;
     };
     assert.equal((await verify(unit)).partitions.length, receipts.length);
-    for (const key of ["IMAGES", "WORKER_SERVICES", "SERVICES"])
+    for (const key of ["WORKER_SERVICES", "SERVICES"])
       assert.equal(await verify(unit, { [key]: "{}" }), null);
     for (const shard of [2, 3]) {
       const services = JSON.parse(jobsByName.SERVICES);

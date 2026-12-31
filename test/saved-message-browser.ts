@@ -32,15 +32,19 @@ try {
     viewport: { width: 1280, height: 800 },
   });
   const message = page.getByText("Project saved.", { exact: true });
-  const save = async () => {
+  await page.clock.install();
+  const save = async (immediate = false) => {
     await page.goto(`${app.origin}/#workspace/general`);
     await page.getByRole("button", { name: /^Edit/ }).first().click();
+    // Keep the save and immediate move within the same second, even if
+    // the test process stops running between browser calls.
+    if (immediate) await page.clock.pauseAt(Date.now() + 5000);
     await page.getByRole("button", { name: "Save project" }).click();
     await message.waitFor();
   };
 
   await save();
-  await page.waitForTimeout(1500);
+  await page.clock.runFor(1500);
   assert(await message.isVisible(), "It stays while the customer is there");
   checks.push("stays-on-the-page");
   await page.evaluate(() => {
@@ -57,18 +61,22 @@ try {
   checks.push("does-not-return");
 
   // Lux shows some messages and then opens the page they are about.
-  await save();
+  await save(true);
   await page.evaluate(() => {
     location.hash = "agents";
   });
   await page.getByRole("heading", { name: "Agents", level: 1 }).waitFor();
   assert(await message.isVisible(), "A new message survives the first move");
   checks.push("survives-an-immediate-move");
-  await page.waitForTimeout(1500);
-  await page.evaluate(() => {
+  await page.clock.runFor(1500);
+  await page.evaluate(async () => {
+    const changed = new Promise<void>((resolve) =>
+      window.addEventListener("hashchange", () => resolve(), { once: true }),
+    );
     location.hash = "agents?query=shop";
+    await changed;
   });
-  await page.waitForTimeout(300);
+  await page.clock.runFor(300);
   assert(await message.isVisible(), "Filtering keeps it");
   checks.push("kept-while-filtering");
   await writeFile(

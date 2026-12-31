@@ -50,6 +50,11 @@ export async function reviewUnmeasuredContrast(
           rect.left + Math.min(40, rect.width / 2),
           rect.top + Math.min(10, rect.height / 2),
         );
+        // A pointer-transparent label passes the hit to its nearest
+        // interactive ancestor. A sibling overlay inside it still fails.
+        let receiver: Element | null = el;
+        while (receiver && getComputedStyle(receiver).pointerEvents === "none")
+          receiver = receiver.parentElement;
         const backgrounds = [];
         for (let node: Element | null = el; node; node = node.parentElement) {
           const color = getComputedStyle(node).backgroundColor;
@@ -101,7 +106,10 @@ export async function reviewUnmeasuredContrast(
           background,
           opaque,
           normal,
-          unobstructed: top === boxed || (!!top && boxed.contains(top)),
+          unobstructed:
+            receiver === el
+              ? boxed.contains(top)
+              : !!receiver && top === receiver,
           ratio: (Math.max(a!, b!) + 0.05) / (Math.min(a!, b!) + 0.05),
         };
       });

@@ -1,5 +1,6 @@
 ---
 title: Use Lux in Claude Code and Codex
+summary: Ask your coding agent to run a Lux test and fix the bugs it finds.
 description: Connect Lux with one command, then ask your agent to test your app, read what broke, and fix it. Includes a real session.
 ---
 
@@ -41,7 +42,7 @@ What did Lux find about St. Petersburg in Dailyo?
 { "search": "St. Petersburg", "includeClosed": true, "pageSize": 5 }
 ```
 
-One finding, medium severity: Cities asks “Find St. Petersburg” without a country and scores a correct pin in Russia as 8,407 km off.
+One finding, medium severity: Cities asks “Find St. Petersburg” without a country and scores a correct pin in Russia as more than 8,400 km off.
 
 ### lux_get_findings_by_id_report
 
@@ -55,7 +56,7 @@ Five steps to repeat it, what Lux expected, what it saw, and this suggested fix:
 
 ### The result
 
-Claude Code wrote the fix, and it was merged in [pull request 248](https://github.com/gholtzap/Dailyo/pull/248). Eight city names had the same problem. [Watch the bug and the fix](/bugs#dailyo).
+Claude Code wrote the fix, and it was merged in [pull request 248](https://github.com/gholtzap/Dailyo/pull/248). Eight city names had the same problem. [Watch the bug and the fix](/blog/bugs-lux-found#dailyo).
 
 ## What to ask for
 
@@ -71,11 +72,21 @@ Use Lux to test the sign-up flow on https://staging.example.com. Set a cost limi
 Read the newest Lux findings for this project. Repeat each bug yourself, fix the ones that are real, and tell me which ones you don't agree with.
 ```
 
+**Let Lux read your code first**
+
+```text
+Set the source repository of my Lux project to https://github.com/example/app.
+```
+
+In the API, this is the project's `sourceRepository`. Lux uses the code to choose what to test, and still proves each bug in the running app. The repository must be public.
+
 **Check a fix**
 
 ```text
 Ask Lux to check that the last bug is fixed on the live site.
 ```
+
+You can also [turn the steps in a finding into a Playwright test](/guides/keep-bugs-fixed).
 
 ## Before you start a test
 

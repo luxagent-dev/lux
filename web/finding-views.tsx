@@ -5,6 +5,8 @@ import {
   useState,
   type Ref,
 } from "react";
+import { sharedViewPath } from "../src/page-address.ts";
+import { dashboardHash } from "./address.ts";
 import { Button } from "./arc/button.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "./arc/field.tsx";
@@ -176,8 +178,15 @@ export function FindingViews({
       });
     },
     copyLink: () => {
-      const link = new URL(window.location.pathname, window.location.origin);
-      link.hash = findingViewHash(query, workspaceOwner);
+      const here = new URL(window.location.href);
+      const link = new URL(
+        sharedViewPath(
+          here,
+          dashboardHash(),
+          findingViewHash(query, workspaceOwner),
+        ),
+        here.origin,
+      );
       void navigator.clipboard.writeText(link.href).then(
         () => say("View link copied."),
         () =>
@@ -217,7 +226,9 @@ export function FindingViews({
                     variant="primary"
                     type="submit"
                     form="finding-view-form"
-                    disabled={busy || !panel.name.trim()}
+                    loading={busy}
+                    spinner={null}
+                    disabled={!panel.name.trim()}
                   >
                     {busy
                       ? "Saving…"
@@ -237,7 +248,8 @@ export function FindingViews({
                   </Button>
                   <Button
                     variant="danger"
-                    disabled={busy}
+                    loading={busy}
+                    spinner={null}
                     onClick={() => void remove()}
                   >
                     {busy ? "Deleting…" : "Delete view"}
@@ -326,7 +338,7 @@ export function FindingViews({
                   maxLength={80}
                   required
                   autoFocus
-                  disabled={busy}
+                  busy={busy}
                 />
                 {panel.error ? (
                   <p role="alert" className="form-error">

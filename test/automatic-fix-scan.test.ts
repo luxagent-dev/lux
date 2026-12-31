@@ -1,0 +1,172 @@
+// Failures: choosing an automatic fix reads the account's run history once for
+// each waiting bug; a bug that already has a fix run starts another; the daily
+// limit of three counts another project's or an older fix, or misses a recent
+// one; another account's fix counts; the project is read again for each waiting
+// bug; a bug whose project was deleted stops every later automatic fix; a bug is
+// fixed though its project has automatic fixes off, or had when it was found.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID } from "node:crypto";
+import { performanceDatabase } from "./performance-database.ts";
+import { database, PostgresStore } from "../src/postgres.ts";
+import { enqueueAutomaticRepairs } from "../src/repair-dispatch.ts";
+
+test(
+  "automatic fixes read run history once, however many bugs wait",
+  { timeout: 120000 },
+  async () => {
+    const db = await performanceDatabase();
+    process.env.DATABASE_URL = db.url;
+    const pool = database();
+    const owner = `clerk:user_${randomUUID()}`;
+    const store = new PostgresStore(owner, pool);
+    const hours = (count: number) =>
+      new Date(Date.now() - count * 3600000).toISOString();
+    const save = (
+      kind: string,
+      data: Record<string, unknown>,
+      recordOwner = owner,
+    ) =>
+      pool.query(
+        "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,$2,$3,$4)",
+        [recordOwner, kind, data.id, data],
+      );
+    const project = async (changes: Record<string, unknown> = {}) => {
+      const id = randomUUID();
+      await save("project", {
+        id,
+        createdAt: hours(100),
+        origin: "https://shop.test",
+        repairSettings: { enabled: true },
+        repairEnabledAt: hours(90),
+        ...changes,
+      });
+      return id;
+    };
+    const bug = async (projectId: string, state = "completed") => {
+      const id = randomUUID(),
+        runId = randomUUID();
+      await save("run", {
+        id: runId,
+        createdAt: hours(80),
+        agentId: randomUUID(),
+        state,
+        snapshot: { project: { id: projectId } },
+      });
+      await save("finding", {
+        id,
+        runId,
+        projectId,
+        createdAt: hours(80),
+        status: "confirmed",
+      });
+      return id;
+    };
+    const fix = (
+      projectId: string,
+      createdAt: string,
+      findingId: string = randomUUID(),
+      recordOwner = owner,
+    ) =>
+      save(
+        "run",
+        {
+          id: randomUUID(),
+          createdAt,
+          state: "completed",
+          repair: { findingId, revision: 1 },
+          snapshot: { project: { id: projectId } },
+        },
+        recordOwner,
+      );
+    // The bugs a check tried to fix. No agent exists, so a try starts nothing.
+    const tried = async () => {
+      await enqueueAutomaticRepairs(store);
+      const { rows } = await pool.query(
+        "SELECT id::text FROM lux_records WHERE owner=$1 AND kind='finding' AND data ? 'repairAutoAttemptedAt'",
+        [owner],
+      );
+      await pool.query(
+        "DELETE FROM lux_records WHERE owner=$1 AND kind='finding'",
+        [owner],
+      );
+      return rows.map((row) => row.id as string);
+    };
+    try {
+      const shop = await project();
+      const attempted = await bug(shop);
+      await fix(shop, hours(50), attempted);
+      assert.deepEqual(await tried(), [], "a bug with a fix run is left alone");
+
+      const busy = await project();
+      for (const age of [1, 2, 23]) await fix(busy, hours(age));
+      await bug(busy);
+      assert.deepEqual(await tried(), [], "three fixes in a day is the limit");
+
+      const quiet = await project();
+      for (const age of [1, 23, 25, 48]) await fix(quiet, hours(age));
+      const other = `clerk:user_${randomUUID()}`;
+      const waiting = await bug(quiet);
+      await fix(quiet, hours(1), waiting, other);
+      await fix(quiet, hours(1), randomUUID(), other);
+      assert.deepEqual(await tried(), [waiting], "two fixes in a day is not");
+
+      await bug(await project({ repairSettings: { enabled: false } }));
+      await bug(await project({ repairEnabledAt: hours(70) }));
+      assert.deepEqual(await tried(), [], "automatic fixes were off");
+
+      const calm = await project();
+      const next = await bug(calm);
+      await bug(randomUUID());
+      assert.deepEqual(await tried(), [next], "a deleted project is skipped");
+
+      // Runs as large as real ones, which Postgres stores out of line.
+      await pool.query(
+        `INSERT INTO lux_records(owner,kind,id,data)
+         SELECT $1,'run',id,jsonb_build_object('id',id,'state','completed','createdAt',$2::text,'report',$3::text)
+         FROM (SELECT gen_random_uuid() id FROM generate_series(1,500)) runs`,
+        [owner, hours(200), randomBytes(6000).toString("base64")],
+      );
+      // Blocks read by the check's statements, with this many bugs waiting.
+      const blocks = async (count: number) => {
+        for (let index = 0; index < count; index++) await bug(shop, "failed");
+        await pool.query("ANALYZE lux_records");
+        const statements: [string, unknown[] | undefined][] = [];
+        const query = store.query.bind(store);
+        store.query = async (...args: Parameters<typeof query>) => {
+          statements.push(args as [string, unknown[] | undefined]);
+          return query(...args);
+        };
+        try {
+          assert.deepEqual(await tried(), []);
+        } finally {
+          store.query = query;
+        }
+        assert(statements.length >= 3);
+        assert(
+          statements.length <= 6,
+          `${count} waiting bugs took ${statements.length} statements`,
+        );
+        let total = 0;
+        for (const [sql, values] of statements) {
+          const { rows } = await pool.query(
+            "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql,
+            values,
+          );
+          const plan = rows[0]["QUERY PLAN"][0].Plan;
+          total += plan["Shared Hit Blocks"] + plan["Shared Read Blocks"];
+        }
+        return total;
+      };
+      const one = await blocks(1),
+        twenty = await blocks(20);
+      assert(
+        twenty < one * 2,
+        `One waiting bug reads ${one} blocks; twenty read ${twenty}`,
+      );
+    } finally {
+      await pool.end();
+      await db.close();
+    }
+  },
+);
