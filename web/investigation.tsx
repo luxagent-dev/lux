@@ -6,6 +6,14 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import { Button as Action } from "./arc/button.tsx";
+import {
+  investigationDraft,
+  settings,
+  type Pending,
+  type Investigation,
+} from "./investigation-draft.ts";
+import { InvestigationRecovery } from "./investigation-recovery.tsx";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
@@ -124,9 +132,18 @@ export function InvestigationDialog({
   const [error, setError] = useState("");
   // What the link named when that is no branch of the repository.
   const [missing, setMissing] = useState("");
-  // One key for the whole form: a save whose answer was lost is not repeated.
+  const [draft, setDraft] =
+    useState<Awaited<ReturnType<typeof investigationDraft>>>();
+  const [recovery, setRecovery] = useState<{
+    pending: Pending;
+    agent?: Agent;
+  }>();
+  const [retry, setRetry] = useState<Pending>();
+  const addressChanged = useRef(false);
+  const primary = useRef<HTMLButtonElement>(null);
   const key = useRef("");
-  const names = useRef<Record<string, string>>({});
+  const secret = state.investigationDraftKey;
+  useEffect(() => draft?.watch(), [draft]);
   const repositoryName = useRef<HTMLDivElement>(null);
 
   const choose = useCallback(
@@ -147,6 +164,38 @@ export function InvestigationDialog({
         const { linked } = found;
         setBranch(linked && linked !== found.defaultBranch ? linked : "");
         setMissing(choice.branch && !linked ? choice.branch : "");
+        const storage =
+          secret &&
+          !choice.add &&
+          !state.projects.some(
+            (p) =>
+              p.privateRepository &&
+              projectRepository(p)?.toLowerCase() ===
+                found.repository.toLowerCase(),
+          )
+            ? await investigationDraft(secret, found.repository)
+            : undefined;
+        setDraft(storage);
+        setRetry(undefined);
+        const pending = await storage?.read();
+        if (pending) {
+          const old = settings(pending);
+          if (!choice.branch) setBranch(old.branch);
+          if (
+            !choice.branch &&
+            runningApps(state.projects, found.repository).some(
+              (p) => p.origin === old.app,
+            )
+          )
+            setApp(old.app);
+          setCost(old.cost);
+          setMinutes(old.minutes);
+          setModel(old.model);
+          setPayment(old.payment);
+          setWhen(old.schedule ? "schedule" : "now");
+          if (old.schedule) setSchedule(old.schedule);
+          if (old.zone) setZone(old.zone);
+        }
         setChosen(found);
       } catch (cause) {
         setError(
@@ -158,15 +207,16 @@ export function InvestigationDialog({
         setChecking(false);
       }
     },
-    [request],
+    [request, secret, state.projects],
   );
   useEffect(() => {
-    if (initial) void choose(initial);
-  }, [initial, choose]);
+    if (initial && !chosen && !addressChanged.current) void choose(initial);
+  }, [initial, choose, chosen]);
   // The form replaces the field or row that had the focus.
   useEffect(() => {
-    if (chosen) repositoryName.current?.focus();
-  }, [chosen]);
+    if (recovery) primary.current?.focus();
+    else if (chosen) repositoryName.current?.focus();
+  }, [chosen, recovery]);
 
   // GitHub ignores capitals, so a known repository keeps its saved name.
   const known =
@@ -192,27 +242,21 @@ export function InvestigationDialog({
   const scheduled = when === "schedule";
   const runsPerMonth = monthlyRunLimit(schedule);
 
-  async function save(event: FormEvent) {
-    event.preventDefault();
-    if (!chosen || saving) return;
-    if (!costPattern.test(cost.trim()) || Number(cost) <= 0)
-      return setError("Enter a cost limit above $0 with at most two decimals.");
-    setSaving(true);
-    setError("");
-    key.current ||= crypto.randomUUID();
-    // The first attempt may have saved this name, so a second one must not see
-    // it as taken.
-    if (app)
-      names.current[app] ??= freeName(
-        `${(known && projectRepository(known)) ?? chosen.repository} (${targetName(app)})`,
-        state.agents.map((agent) => agent.name),
-      );
+  function values(): Investigation {
+    const repository = chosen!.repository;
     const input = {
-      project: { origin: app || repositoryUrl(chosen.repository) },
+      project: { origin: app || repositoryUrl(repository) },
       reuseProject: true,
       agent: {
         // Lux names the agent of a repository after it, and decides where to look.
-        ...(app ? { name: names.current[app] } : {}),
+        ...(app
+          ? {
+              name: freeName(
+                `${(known && projectRepository(known)) ?? repository} (${targetName(app)})`,
+                state.agents.map((agent) => agent.name),
+              ),
+            }
+          : {}),
         ...(branch.trim() && !app ? { branch: branch.trim() } : {}),
         ...(model !== defaultModel ? { model } : {}),
         maxFindings: DEFAULT_TEST.maxFindings,
@@ -235,24 +279,103 @@ export function InvestigationDialog({
           : {}),
       },
     };
+    return { input, repository, model, defaultBranch: chosen!.defaultBranch };
+  }
+
+  function open(agent: Agent) {
+    close();
+    window.location.hash = `agent/${agent.id}`;
+  }
+
+  async function check(pending: Pending) {
+    setSaving(true);
+    try {
+      const { agent } = await request<{ agent: Agent | null }>(
+        "/api/setup",
+        "POST",
+        { check: pending.input },
+        { "Idempotency-Key": pending.key, "X-Lux-Draft": draft!.scope },
+      );
+      if (agent === null) {
+        setRetry(pending);
+        setRecovery(undefined);
+      } else if (agent?.id) {
+        await draft!.clear(pending);
+        setRetry(undefined);
+        setRecovery({ pending, agent });
+        void refresh();
+      } else setRecovery({ pending });
+    } catch (cause) {
+      const status = (cause as { status?: number })?.status;
+      if (status === 403) {
+        setRecovery(undefined);
+        setError((cause as Error).message);
+        void refresh();
+      } else setRecovery({ pending });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (!chosen || saving) return;
+    if (!costPattern.test(cost.trim()) || Number(cost) <= 0)
+      return setError("Enter a cost limit above $0 with at most two decimals.");
+    setSaving(true);
+    setError("");
+    const current = values();
+    let sent: Pending | undefined;
     try {
       if (adding) {
         await request("/api/repositories/private", "POST", adding);
         setAdding(undefined);
         await refresh();
       }
+      if (draft) {
+        const claim = await draft.claim(current, retry);
+        if (claim.check) return await check(claim.pending);
+        sent = claim.pending;
+      }
+      key.current ||= crypto.randomUUID();
       const { agent } = await request<{ agent: Agent }>(
         "/api/setup",
         "POST",
-        input,
-        { "Idempotency-Key": key.current },
+        current.input,
+        {
+          "Idempotency-Key": sent?.key ?? key.current,
+          ...(draft ? { "X-Lux-Draft": draft.scope } : {}),
+        },
       );
+      if (!agent?.id) throw new TypeError();
+      if (sent) await draft!.clear(sent);
+      sent = undefined;
       await refresh();
-      close();
-      window.location.hash = `agent/${agent.id}`;
+      open(agent);
       if (!scheduled) start(agent);
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : "";
+      if (sent) {
+        const status = (cause as { status?: number })?.status;
+        if (
+          !status ||
+          status < 400 ||
+          status >= 500 ||
+          status === 408 ||
+          status === 401
+        ) {
+          setRecovery({ pending: sent });
+          return;
+        }
+        if (
+          retry &&
+          status === 409 &&
+          /Idempotency-Key was already used/.test(message)
+        )
+          return await check(retry);
+        await draft!.clear(sent);
+        setRetry(undefined);
+      }
       // The browser's own words for a lost connection help nobody.
       if (!message || cause instanceof TypeError)
         setError("Lux did not answer. Try again.");
@@ -278,12 +401,36 @@ export function InvestigationDialog({
     >
       <DialogFrame
         id="new-investigation"
-        title="New investigation"
+        title={recovery?.agent ? "Investigation saved" : "New investigation"}
         onClose={close}
         closeDisabled={saving}
         wide
         footer={
-          chosen ? (
+          recovery ? (
+            recovery.agent ? (
+              <>
+                <Action variant="ghost" onClick={() => setRecovery(undefined)}>
+                  Create another
+                </Action>
+                <Action
+                  variant="primary"
+                  ref={primary}
+                  onClick={() => open(recovery.agent!)}
+                >
+                  Open investigation
+                </Action>
+              </>
+            ) : (
+              <Action
+                ref={primary}
+                variant="primary"
+                loading={saving}
+                onClick={() => void check(recovery.pending)}
+              >
+                {saving ? "Checking…" : "Try again"}
+              </Action>
+            )
+          ) : chosen ? (
             <>
               <Button
                 type="button"
@@ -332,7 +479,13 @@ export function InvestigationDialog({
           )
         }
       >
-        {chosen ? (
+        {recovery ? (
+          <InvestigationRecovery
+            original={recovery.pending}
+            current={values()}
+            saved={!!recovery.agent}
+          />
+        ) : chosen ? (
           <form
             id="investigation-form"
             className="investigation-form"
@@ -349,6 +502,7 @@ export function InvestigationDialog({
                 size="sm"
                 disabled={saving}
                 onClick={() => {
+                  addressChanged.current = true;
                   setChosen(undefined);
                   setMissing("");
                   setError("");
