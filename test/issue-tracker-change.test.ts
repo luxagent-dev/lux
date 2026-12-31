@@ -270,7 +270,12 @@ test(
         const key = await file(withKey, actor, { jiraKey: "FW-43" });
         assert.equal(key.status, 200, JSON.stringify(key.data));
         assert.equal(key.data.key, "FW-43");
-        assert.equal((await file(nowhere)).status, 409);
+        const both = await file(nowhere);
+        assert.equal(both.status, 409);
+        assert.equal(
+          both.data.error,
+          "Jira has not confirmed this request. Check Jira and link the issue by key.",
+        );
         assert.deepEqual(counts(), before);
         await choose("linear");
       },
@@ -526,7 +531,13 @@ test(
       "a pending Jira issue is found after moving to Linear",
       async () => {
         const created = linear.created.length;
-        assert.equal((await file(timedOut)).status, 409);
+        const waiting = await file(timedOut);
+        assert.equal(waiting.status, 409);
+        // This dialog has no place for a key.
+        assert.equal(
+          waiting.data.error,
+          "Jira has not confirmed this request. Check again, or choose Jira in Issue tracking to link it by key.",
+        );
         const shown = await call(base + "-preview", "POST", {
           findingId: timedOut,
         });
