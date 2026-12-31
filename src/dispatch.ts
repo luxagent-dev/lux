@@ -234,15 +234,15 @@ export async function dueSchedules(tick: number) {
          AND p.kind='project' AND p.id=d.project_id::uuid
          AND p.data->>'origin' ~ '^https://github[.]com/[^/]+/[^/]+$'
          AND NOT p.data ? 'privateRepository'
-     ), reading AS (
-       SELECT owner,repository,array_agg(coalesce(
+     ), reading AS MATERIALIZED (
+       -- Read each active snapshot once. Joining targets here can make
+       -- PostgreSQL unpack every snapshot again for every due repository.
+       SELECT owner,lower(r.data#>>'{snapshot,project,origin}') AS repository,array_agg(coalesce(
          r.data#>>'{snapshot,agent,branch}',nullif(r.data#>>'{investigation,branch}','HEAD'),''
        )) AS names
-       FROM (SELECT DISTINCT owner,repository FROM targets WHERE repository IS NOT NULL) t
-       JOIN unfinished r USING(owner)
+       FROM unfinished r
        WHERE r.data->>'state'=ANY($7::text[])
          AND NOT (r.data->>'state'='blocked' AND r.data->>'completedAt' IS NOT NULL)
-         AND lower(r.data#>>'{snapshot,project,origin}')=t.repository
          AND r.data#>'{snapshot,project,privateRepository}' IS NULL
          AND NOT r.data ?| array['nativeCheck','fixCheck','repair']
          AND NOT (r.data#>'{snapshot,agent}') ?| array['nativeRegression','regression']

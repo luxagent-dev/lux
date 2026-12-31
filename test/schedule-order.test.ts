@@ -284,7 +284,7 @@ test(
           [store.owner],
         );
 
-        const waiting = [];
+        const waiting: string[] = [];
         for (let i = 0; i < 4; i++) {
           const agent = await create(i + 30, due);
           await store.update("agent", agent.id, {
