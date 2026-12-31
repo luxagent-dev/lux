@@ -1239,7 +1239,7 @@ export default function AdminOverview({
     window: OverviewWindow;
   } | null>(null);
   const data = feed.data;
-  const switching = data !== null && data.window !== window;
+  const switching = data !== null && data.window !== window && feed.fetching;
   const axis = useMemo<TimeAxis | null>(() => {
     if (!data) return null;
     const bucketMs = data.bucketSeconds * 1000;
@@ -1467,7 +1467,14 @@ export default function AdminOverview({
           </Hover.Provider>
         )}
       </header>
-      {feed.error && <p role="alert">{feed.error}</p>}
+      {feed.error && (
+        <p role="alert">
+          {feed.error}
+          {data && data.window !== window && !feed.fetching
+            ? ` Showing ${WINDOW_NAMES[data.window]}.`
+            : ""}
+        </p>
+      )}
       {data && axis && (
         <Hover.Provider value={hoverValue}>
           <div
