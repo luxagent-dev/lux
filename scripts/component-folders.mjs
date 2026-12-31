@@ -23,7 +23,8 @@ const NOT = /:not\((?:[^()]|\([^()]*\))*\)/g;
 // element, a tag, such as h2 or :is(h2, p), or a class of the shared controls
 // that the close button is made of.
 const TAG = "(?:h2|p|div|span|button|svg|path)";
-const SHARED = "\\.(?:arc-(?:button|ghost|square)|control-tooltip)(?![\\w-])";
+const SHARED =
+  "\\.(?:arc-(?:button|ghost|square)|control-tooltip|lux-icon)(?![\\w-])";
 const BARE = new RegExp(
   `^(?:${TAG}|\\*|:(?:is|where)\\([^)]*(?:(?<![\\w.#-])${TAG}\\b|${SHARED})[^)]*\\))?(?:${SHARED})*(?::(?!is|where)[\\w-]+(?:\\([^)]*\\))?)*$`,
 );

@@ -332,6 +332,7 @@ test("only the dialog's folder can style the dialog", () => {
     "#activity .control-tooltip { display: none; }",
     "#activity .control-tooltip > button { opacity: 1; }",
     "#activity .arc-button > svg { opacity: 1; }",
+    "#activity .lux-icon { opacity: 1; }",
     "main [role=dialog] { border: 0; }",
     "main { .dialog-footer { gap: 0; } }",
     "@media (width < 600px) { .dialog-close { opacity: 1; } }",
