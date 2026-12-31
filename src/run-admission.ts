@@ -501,7 +501,7 @@ export async function startQueuedRun(
         row,
         `This run did not start: ${error instanceof UserError && error.status < 500 ? error.message : "Lux could not admit it after five attempts. Request a new start."}`,
       );
-      if (!(error instanceof UserError))
+      if (transient)
         log.error("Run admission needs review.", {
           requestId: row.id,
           error: retryFailure(step, error),

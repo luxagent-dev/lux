@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import {
+  AutomationLookupError,
   runScheduleBatch,
   withAutomationDispatch,
 } from "../src/automation-grants.ts";
@@ -145,9 +146,21 @@ test(
       data: [{ code: "unexpected_error", message: privateText }],
     });
     failure.stack = `Error: ${privateText}\n    at ${privateText}`;
-    for (const error of [failure, null, undefined])
+    for (const [error, expected] of [
+      [
+        failure,
+        {
+          reason: "Clerk request failed",
+          code: "unexpected_error",
+          status: 503,
+        },
+      ],
+      [new AutomationLookupError(), { reason: "Request failed", status: 503 }],
+      [null, { reason: "Unexpected error", status: 500 }],
+      [undefined, { reason: "Unexpected error", status: 500 }],
+    ] as const)
       await t.test(
-        `the final failure logs the same step and reason as retries (${error?.name ?? String(error)})`,
+        `the final failure logs the same step and reason as retries (${error?.constructor.name ?? String(error)})`,
         async (t) => {
           const { store, create, start, release } = await workspace();
           t.after(release);
@@ -186,20 +199,15 @@ test(
           );
           assert.equal(retries.length, 4);
           assert.equal(final.length, 1);
-          const expected = error
-            ? {
-                step: "check access",
-                reason: "Clerk request failed",
-                code: "unexpected_error",
-                status: 503,
-              }
-            : { step: "check access", reason: "Unexpected error", status: 500 };
           for (const line of [...retries, ...final]) {
             assert.doesNotMatch(
               line,
               /private-project|alice@example|secret-value/,
             );
-            assert.deepEqual(JSON.parse(line).error, expected);
+            assert.deepEqual(JSON.parse(line).error, {
+              step: "check access",
+              ...expected,
+            });
           }
           assert.equal(JSON.parse(final[0]!).detail.requestId, queued.data.id);
         },
