@@ -10001,6 +10001,129 @@ code.run-log-address {
   border-top: 0;
 }
 
+
+.run-logs-tab {
+  grid-template-columns: minmax(0, 1fr);
+  font-size: var(--text-menu);
+}
+.run-logs-tab .run-logs-count {
+  margin: 0 auto 0 0;
+  flex-basis: auto;
+  color: inherit;
+  font-weight: var(--font-weight-medium);
+}
+.run-logs-tab .arc-select {
+  min-width: 0;
+  max-width: calc(12 * var(--u));
+}
+.request-ticks {
+  width: 100%;
+  height: var(--space-10);
+  overflow: visible;
+  color: var(--arc-text-muted);
+  border-bottom: 1px solid var(--arc-border);
+}
+.request-ticks g {
+  cursor: pointer;
+}
+.request-ticks g:is(:hover, :focus-visible, [aria-pressed="true"]) line:last-child {
+  stroke-width: 4;
+}
+.request-ticks g:focus-visible {
+  outline: 2px solid var(--color-kumo-brand);
+}
+.run-logs-tab .run-logs-list,
+.run-logs-tab .run-logs-message {
+  border: 0;
+  border-radius: 0;
+}
+.run-logs-tab .run-log[data-linked] {
+  box-shadow: none;
+}
+.run-logs-tab .run-log-row {
+  grid-template-columns: 14ch 12ch minmax(0, 1fr) 14ch var(--space-4);
+  gap: var(--space-2);
+  padding-inline: var(--space-1);
+  font-variant-numeric: tabular-nums;
+}
+.run-logs-tab .request-head {
+  min-height: 0;
+  padding-block: 0;
+  color: var(--arc-text-muted);
+  font-size: inherit;
+  background: none;
+  cursor: default;
+}
+.request-head span:last-child {
+  text-align: right;
+}
+.run-logs-tab .run-log-verb,
+.request-method {
+  flex-shrink: 1;
+  overflow-wrap: anywhere;
+  font-weight: var(--font-weight-medium);
+}
+.run-logs-tab .run-log-status {
+  background: none;
+  padding: 0;
+  min-width: 0;
+}
+.run-logs-tab [data-status="4xx"] {
+  color: var(--text-color-kumo-warning);
+}
+.run-logs-tab [data-status="5xx"] {
+  color: var(--text-color-kumo-danger);
+}
+.request-body {
+  width: 100%;
+}
+.request-body pre {
+  border: 0;
+  background: none;
+  padding: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--text-xs);
+  margin: var(--space-3) 0 0;
+}
+@media (max-width: 1023px) {
+  .run-logs-tab .request-head {
+    display: none;
+  }
+  .run-logs-tab .run-log-row {
+    grid-template-columns: auto minmax(0, 1fr) auto var(--space-4);
+    grid-template-areas: "time method marks arrow" "what what what what";
+    gap: var(--space-1) var(--space-2);
+    padding-block: var(--space-3);
+  }
+  .request-method {
+    grid-area: method;
+  }
+  .run-logs-tab .run-log-time {
+    grid-area: time;
+  }
+  .run-logs-tab .run-log-marks {
+    grid-area: marks;
+  }
+  .run-logs-tab .run-log-what {
+    grid-area: what;
+  }
+  .run-logs-tab .run-log-row > svg {
+    grid-area: arrow;
+  }
+}
+@media (max-width: 639px) {
+  .run-logs-tab .run-logs-search {
+    flex-basis: 100%;
+  }
+  .run-logs-tab .arc-select {
+    gap: var(--space-1);
+    flex: 1 1 0;
+    padding-inline: var(--space-1);
+    font-size: var(--text-xs);
+  }
+}
+
 /* The last 30 days, in a dialog from Settings. */
 .activity-ledger {
   display: grid;

@@ -213,6 +213,48 @@ try {
       await page.locator('.run-log-row[aria-expanded="true"]').count(),
       1,
     );
+    // The run itself includes all records. Each request tick opens its own
+    // row, and only the fields saved with that record can be inspected.
+    await page.goto(`${app.origin}/#run/${finding.runId}`);
+    await page.getByRole("tab", { name: "Logs", exact: true }).press("Enter");
+    await settled(`${TOTAL} records`);
+    const requests = page.locator(".run-logs-tab");
+    const ticks = requests.locator(".request-ticks [role=button]");
+    await ticks.first().press("Enter");
+    await requests
+      .getByText("Saved address was rejected.", { exact: true })
+      .first()
+      .waitFor();
+    assert.equal(
+      await requests.getByRole("tab", { name: "Headers" }).count(),
+      0,
+    );
+    await requests.getByRole("tab", { name: "Request", exact: true }).click();
+    assert.match(
+      await requests.locator(".request-body pre").innerText(),
+      /POST fieldwork.example\/checkout/,
+    );
+    await requests.getByRole("button", { name: "Errors only" }).click();
+    await settled(`9 of ${TOTAL} records`);
+    assert.equal(await ticks.count(), 9);
+    for (const [label, option] of [
+      ["Method", "GET"],
+      ["Status", "5xx"],
+      ["Domain", "cdn.example.net"],
+    ] as const) {
+      await requests.getByRole("combobox", { name: label }).click();
+      await page.getByRole("option", { name: option, exact: true }).click();
+    }
+    await settled(`1 of ${TOTAL} records`);
+    assert.match(
+      await requests.locator("button.run-log-row").innerText(),
+      /item-3/,
+    );
+    await page.goBack();
+    await page
+      .getByRole("button", { name: "Technical details", exact: true })
+      .waitFor();
+    assert.equal(page.url(), link);
     assert.deepEqual(errors, []);
     checks.push(
       `${width}px ${theme}: finding page lists cited records, record contents, paging, search, full logs page filters, record link, UI policy.`,

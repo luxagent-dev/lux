@@ -8248,15 +8248,10 @@ function RunView(
                 ),
               },
               { value: "activity", label: "Activity" },
+              { value: "logs", label: "Logs" },
               { value: "details", label: "Details" },
             ]}
-            value={
-              runTab === "details"
-                ? "details"
-                : runTab === "overview"
-                  ? "overview"
-                  : "activity"
-            }
+            value={["trace", "evidence"].includes(runTab) ? "activity" : runTab}
             onValueChange={setRunTab}
           />
           {["activity", "trace", "evidence"].includes(runTab) ? (
@@ -8300,6 +8295,15 @@ function RunView(
             ) : null}
             {runTab === "evidence" ? (
               <RunEvidenceView detail={detail} request={request} />
+            ) : null}
+            {runTab === "logs" ? (
+              <RunLogs
+                key={run.id}
+                embedded
+                runId={run.id}
+                request={request}
+                notify={notify}
+              />
             ) : null}
             {runTab === "details" ? <RunDetails detail={detail} /> : null}
           </div>
