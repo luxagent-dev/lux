@@ -348,12 +348,15 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "DELETE /account/webhook": { roles: ["admin"], policy: "credentials" },
   "PUT /account/webhook/mention": { roles: ["admin"], policy: "credentials" },
   "PUT /account": { roles: ["admin", "billing"], policy: "spending" },
+  // Only signed-in writers receive their own workspace draft key.
   "GET /state": { roles: ["admin", "operator", "viewer", "billing"] },
   "GET /summary": { roles: ["admin", "operator", "viewer"] },
   "POST /history/search": { roles: ["admin", "operator", "viewer"] },
   "GET /projects": { roles: ["admin", "operator", "viewer"] },
   "GET /projects/{id}": { roles: ["admin", "operator", "viewer"] },
   "POST /projects": { roles: ["admin", "operator"] },
+  // Checking a setup receipt requires the same open-workspace role as saving,
+  // scoped to the original person. No extra workspace policy applies.
   "POST /setup": { roles: ["admin", "operator"] },
   "PATCH /projects/{id}": { roles: ["admin", "operator"] },
   "DELETE /projects/{id}": { roles: ["admin", "operator"] },

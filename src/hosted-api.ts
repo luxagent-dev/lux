@@ -482,6 +482,20 @@ export function csrf(owner: string) {
     .update(owner)
     .digest("hex");
 }
+
+// Only a signed-in writer gets the key for their drafts in this workspace.
+// Keep it separate from the workspace-wide CSRF token and stable across sign-in.
+export function investigationDraftKey(owner: string) {
+  return createHmac("sha256", process.env.LUX_CSRF_SECRET!)
+    .update(
+      JSON.stringify([
+        "investigation",
+        currentWorkspaceRequest()!.actor,
+        owner,
+      ]),
+    )
+    .digest("base64");
+}
 function webhookKind(request: Request) {
   return z
     .enum(["automation", "github", "slack", "discord", "email"])
@@ -2155,6 +2169,10 @@ async function handleHostedAPI(
         [owner],
       )
     ).rows[0]!;
+    const draftKey =
+      !access && currentWorkspaceRequest()?.scopes.includes("write")
+        ? investigationDraftKey(owner)
+        : undefined;
     const revision = JSON.stringify([
       version.value,
       version.month,
@@ -2167,6 +2185,7 @@ async function handleHostedAPI(
       localRuntime(),
       missingServices(),
       access ? null : digest(csrf(owner)),
+      draftKey && digest(draftKey),
     ]);
     if (new URL(request.url).searchParams.get("revision") === revision)
       return send({ revision, unchanged: true });
@@ -2221,6 +2240,7 @@ async function handleHostedAPI(
       (savedCredentials[row.project_id] ||= []).push(row.name);
     const payload = {
       revision,
+      investigationDraftKey: draftKey,
       allowedModels: allowedWorkspaceModels(policy),
       permissions: currentWorkspaceRequest()?.company
         ? [...currentWorkspaceRequest()!.scopes]

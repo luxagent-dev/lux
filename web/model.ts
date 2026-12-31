@@ -87,6 +87,7 @@ export type FindingSummary = Pick<
   };
 
 export interface State {
+  investigationDraftKey?: string;
   permissions?: string[];
   role?: string;
   bounded?: boolean;

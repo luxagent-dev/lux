@@ -21,6 +21,7 @@ import type { Page } from "playwright";
 import { enterpriseBrowser } from "./enterprise-browser.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { publicGithub } from "./public-github.ts";
+import { checkInvestigationReceipt } from "./investigation-recovery.ts";
 import { INVESTIGATION_TASK } from "../src/test-defaults.ts";
 import { testMatrix } from "../scripts/test-cases.mjs";
 
@@ -124,6 +125,8 @@ const setup = (page: Page) =>
   );
 
 try {
+  const operator = await account("operator");
+  await checkInvestigationReceipt(f, operator.user, operator.workspace);
   await Promise.all(
     (
       [
