@@ -208,6 +208,12 @@ test(
       (await preview(fresh)).data.issue.body,
     );
     assert.equal(await deliverProjectIssue(f.pool), false);
+    // The older GitHub shortcut would skip the project's own rules.
+    for (const method of ["GET", "POST"])
+      assert.equal(
+        (await call(`/findings/${old}/github-issue`, method)).status,
+        409,
+      );
     const action = { findingId: old, preview: before.data.preview };
     assert.equal((await call(base, "POST", action, viewer)).status, 403);
     assert.equal(

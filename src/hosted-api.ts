@@ -1927,12 +1927,13 @@ async function handleHostedAPI(
       githubIssueId,
       { readsFinding: true },
     );
-    const finding = await workspace.get("finding", githubIssueId);
     ensure(
       !(
         await workspace.query(
-          "SELECT FROM lux_issue_routes WHERE owner=$1 AND project_id=$2",
-          [workspace.owner, finding.projectId],
+          `SELECT FROM lux_records f JOIN lux_issue_routes r
+             ON r.owner=f.owner AND r.project_id::text=f.data->>'projectId'
+           WHERE f.owner=$1 AND f.kind='finding' AND f.id=$2`,
+          [workspace.owner, githubIssueId],
         )
       ).rowCount,
       "Use the project's issue preview.",
