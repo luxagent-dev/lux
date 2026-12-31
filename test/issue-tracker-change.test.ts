@@ -4,6 +4,8 @@ import { createServer } from "node:http";
 import test from "node:test";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { installLinearFixture } from "./linear-fixture.ts";
+import { runIssueAction } from "../src/issue-tracking.ts";
+import { PostgresStore } from "../src/postgres.ts";
 
 test(
   "personal projects keep issue access and pending requests across trackers",
@@ -120,10 +122,20 @@ test(
       });
     const base = "/projects/" + project + "/issue";
     let revision: string | null = null;
-    const choose = async (tracker: "linear" | "jira") => {
-      const [option] = (
-        await call("/issue-tracking/destinations?tracker=" + tracker)
-      ).data;
+    const choose = async (
+      tracker: "linear" | "jira",
+      team: { id: string } = linear.team,
+    ) => {
+      const { data: options } = await call(
+        "/issue-tracking/destinations?tracker=" + tracker,
+      );
+      const option =
+        tracker === "jira"
+          ? options[0]
+          : options.find(
+              ({ destination }: { destination: string }) =>
+                destination === team.id,
+            );
       const saved = await call(base + "-tracking", "PUT", {
         revision,
         tracker,
@@ -170,7 +182,162 @@ test(
       member,
     );
     assert.equal(joined.status, 200, JSON.stringify(joined.data));
+    // Both requests time out before the project saves a tracker.
+    const both = async () => {
+      const id = await finding();
+      linear.loseNextResponse();
+      const teamId = linear.team.id;
+      const first = await call(`/findings/${id}/linear`, "POST", { teamId });
+      assert.equal(first.status, 409, JSON.stringify(first.data));
+      outage = true;
+      assert.equal(
+        (await call(`/findings/${id}/jira`, "POST", {})).status,
+        502,
+      );
+      outage = false;
+      return id;
+    };
+    // Linear has the issue, but its text no longer names the finding.
+    const hideIssue = () => {
+      const issue = linear.created.at(-1)!;
+      issue.description = "";
+      return issue;
+    };
+    const inLinear = await both(),
+      linearIssue = linear.created.at(-1)!;
+    const inJira = await both();
+    hideIssue();
+    const underJira = await both();
+    hideIssue();
+    const withKey = await both();
+    hideIssue();
+    const nowhere = await both();
+    hideIssue();
+    const counts = () => [linear.created.length, sent.length];
+    Object.assign(linear.otherTeam, { private: true });
+    await t.test(
+      "a queue member finds an issue sent before the default team changed",
+      async () => {
+        const id = await finding(),
+          path = "/findings/" + id + "/linear";
+        const setTeam = async ({ id: teamId }: { id: string }) =>
+          assert.equal(
+            (await call(`/projects/${project}/linear`, "PUT", { teamId }))
+              .status,
+            200,
+          );
+        await setTeam(linear.team);
+        linear.loseNextResponse();
+        assert.equal((await call(path, "POST", {}, member)).status, 409);
+        await setTeam(linear.otherTeam);
+        const before = counts();
+        const result = await call(path, "POST", {}, member);
+        assert.equal(result.status, 201, JSON.stringify(result.data));
+        assert.equal(result.data.id, linear.created.at(-1)!.id);
+        assert.deepEqual(counts(), before);
+      },
+    );
     await choose("linear");
+    await t.test(
+      "two unconfirmed requests are each checked in their own tracker",
+      async () => {
+        const before = counts();
+        const linked = await file(inLinear);
+        assert.equal(linked.status, 200, JSON.stringify(linked.data));
+        assert.equal(linked.data.id, linearIssue.id);
+        const none = await file(nowhere);
+        assert.equal(none.status, 409);
+        assert.match(none.data.error, /^Linear has not confirmed/);
+        const source = async (findingId: string) =>
+          (await call(base + "-preview", "POST", { findingId })).data.issue
+            .sourceUrl;
+        found = { key: "FW-41", href: await source(inJira) };
+        const other = await file(inJira);
+        assert.equal(other.status, 200, JSON.stringify(other.data));
+        assert.equal(other.data.key, "FW-41");
+        await choose("jira");
+        found = { key: "FW-42", href: await source(underJira) };
+        const jira = await file(underJira);
+        assert.equal(jira.status, 200, JSON.stringify(jira.data));
+        assert.equal(jira.data.key, "FW-42");
+        found = undefined;
+        const key = await file(withKey, actor, { jiraKey: "FW-43" });
+        assert.equal(key.status, 200, JSON.stringify(key.data));
+        assert.equal(key.data.key, "FW-43");
+        assert.equal((await file(nowhere)).status, 409);
+        assert.deepEqual(counts(), before);
+        await choose("linear");
+      },
+    );
+    await t.test(
+      "a pending Linear issue is checked and linked after the team changes",
+      async () => {
+        const pend = async () => {
+          const id = await finding();
+          linear.loseNextResponse();
+          assert.equal((await file(id)).status, 409);
+          return [id, linear.created.at(-1)!] as const;
+        };
+        const [checked, checkedIssue] = await pend();
+        const [byMember, memberIssue] = await pend();
+        const [hidden, hiddenIssue] = await pend();
+        hideIssue();
+        const fresh = await finding();
+        await choose("linear", linear.otherTeam);
+        const before = counts();
+        const store = new PostgresStore(owner, f.pool);
+        const search = async (id: string, who = actor) =>
+          (
+            await call(
+              `/findings/${id}/linear/search`,
+              "POST",
+              { query: "Lux finding" },
+              who,
+            )
+          ).data.map((issue: { id: string }) => issue.id) as string[];
+
+        // An agent keeps to the project's current team.
+        const { preview } = (
+          await call(base + "-preview", "POST", { findingId: checked })
+        ).data;
+        for (const more of [{}, { issueId: checkedIssue.id }])
+          await assert.rejects(
+            runIssueAction(
+              store,
+              project,
+              { findingId: checked, preview, ...more },
+              async () => {},
+            ),
+            { status: 403 },
+          );
+        const result = await file(checked);
+        assert.equal(result.status, 200, JSON.stringify(result.data));
+        assert.equal(result.data.id, checkedIssue.id);
+
+        // A queue member can check, but can't browse the team the project left.
+        const issueId = memberIssue.id;
+        assert.equal((await file(byMember, member, { issueId })).status, 403);
+        assert(!(await search(byMember, member)).includes(issueId));
+        const shared = await file(byMember, member);
+        assert.equal(shared.status, 200, JSON.stringify(shared.data));
+        assert.equal(shared.data.id, issueId);
+
+        assert.equal((await file(hidden)).status, 409);
+        assert((await search(hidden)).includes(hiddenIssue.id));
+        const linked = await file(hidden, actor, { issueId: hiddenIssue.id });
+        assert.equal(linked.status, 200, JSON.stringify(linked.data));
+        assert.equal(linked.data.id, hiddenIssue.id);
+
+        // Without an unconfirmed request, the team the project left is closed.
+        assert(!(await search(fresh)).includes(hiddenIssue.id));
+        assert.equal(
+          (await file(fresh, actor, { issueId: hiddenIssue.id })).status,
+          403,
+        );
+        assert.deepEqual(counts(), before);
+        await choose("linear");
+      },
+    );
     await t.test(
       "a queue member files in the tracker the owner chose",
       async () => {

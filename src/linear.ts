@@ -319,7 +319,7 @@ export async function linearTeams(
 export async function linearIssues(
   store: PostgresStore,
   query: string,
-  allowedTeamId?: string,
+  allowedTeamIds?: string[],
 ) {
   const text = z.string().trim().min(3).max(100).parse(query);
   const data = await graphQL<{ issues: { nodes: unknown[] } }>(
@@ -330,7 +330,7 @@ export async function linearIssues(
     {
       filter: {
         title: { containsIgnoreCase: text },
-        ...(allowedTeamId ? { team: { id: { eq: allowedTeamId } } } : {}),
+        ...(allowedTeamIds ? { team: { id: { in: allowedTeamIds } } } : {}),
       },
     },
   );
@@ -341,6 +341,19 @@ async function originalFinding(store: PostgresStore, id: string) {
   return finding.duplicateOf
     ? store.get("finding", finding.duplicateOf)
     : finding;
+}
+
+// The team that holds an unconfirmed request, which the project may have left.
+export async function pendingLinearTeam(
+  store: PostgresStore,
+  findingId: string,
+) {
+  const { rows } = await store.query(
+    `SELECT a.team_id::text AS team FROM lux_linear_creations a JOIN lux_linear_connections c
+     ON c.owner=a.owner AND c.workspace_id=a.workspace_id WHERE a.owner=$1 AND a.finding_id=$2`,
+    [store.owner, findingId],
+  );
+  return rows[0]?.team as string | undefined;
 }
 
 export async function linearLink(store: PostgresStore, findingId: string) {
@@ -404,7 +417,7 @@ export async function linkLinearIssue(
   store: PostgresStore,
   findingId: string,
   input: unknown,
-  allowedTeamId?: string,
+  allowedTeamIds?: string[],
   // Checks who is asking, and keeps the link as it is while the work runs.
   hold: Hold = (work) => store.transaction(work),
   payload?: IssuePayload,
@@ -446,12 +459,12 @@ export async function linkLinearIssue(
     { id: issueId },
   );
   ensure(data.issue, "Linear issue not found.", 404);
-  if (allowedTeamId) {
+  if (allowedTeamIds) {
     const selected = issue
       .extend({ team: z.object({ id: z.string().uuid() }) })
       .parse(data.issue);
     ensure(
-      selected.team.id === allowedTeamId,
+      allowedTeamIds.includes(selected.team.id),
       "Choose an issue in this project's configured Linear team.",
       403,
     );
@@ -550,7 +563,8 @@ export async function createLinearIssue(
   // Checks access in the transaction that reserves the issue.
   checkAccess?: () => Promise<void>,
   payload?: IssuePayload,
-  // Looks for an earlier unconfirmed issue and never sends another.
+  // Looks for an earlier unconfirmed issue, in the team it was sent to, and
+  // never sends another.
   recoverOnly = false,
 ) {
   const data = linearCreateSchema.parse(input);
@@ -569,23 +583,15 @@ export async function createLinearIssue(
   const existing = await linearLink(store, findingId);
   if (existing) return existing;
   await openPrivateRepository(store, finding.projectId);
-  const previousAttempt = await store.query(
-    `SELECT a.team_id FROM lux_linear_creations a JOIN lux_linear_connections c
-     ON c.owner=a.owner AND c.workspace_id=a.workspace_id WHERE a.owner=$1 AND a.finding_id=$2`,
-    [store.owner, findingId],
-  );
-  ensure(
-    !recoverOnly || previousAttempt.rowCount,
-    "Connect Linear in Settings first.",
-    409,
-  );
+  const pendingTeam = await pendingLinearTeam(store, findingId);
+  ensure(!recoverOnly || pendingTeam, "Connect Linear in Settings first.", 409);
   const teamId =
-    previousAttempt.rows[0]?.team_id ||
+    pendingTeam ||
     data.teamId ||
     (await projectLinearSettings(store, finding.projectId))?.id;
   ensure(teamId, "Choose a Linear team for this project.", 409);
   ensure(
-    !allowedTeamId || teamId === allowedTeamId,
+    recoverOnly || !allowedTeamId || teamId === allowedTeamId,
     "Use this project's configured Linear team.",
     403,
   );
@@ -633,11 +639,10 @@ export async function createLinearIssue(
   // Recover older creations as well as a provider success whose response was lost.
   const recovered = await recover();
   if (recovered) return recovered;
-  ensure(
-    !recoverOnly,
-    "Linear has not confirmed this issue yet. Check again or link the issue from Linear.",
-    409,
-  );
+  const unconfirmed = allowedTeamId
+    ? "Linear has not confirmed this issue yet. Check again or ask the findings queue owner to link it."
+    : "Linear has not confirmed this issue yet. Check again or link the issue from Linear.";
+  ensure(!recoverOnly, unconfirmed, 409);
   const reservation = await store.transaction(async () => {
     await requireAccountNotDeleted(store);
     await checkAccess?.();
@@ -656,12 +661,7 @@ export async function createLinearIssue(
     if (linked) return linked;
     const recovered = await recover();
     if (recovered) return recovered;
-    throw new UserError(
-      allowedTeamId
-        ? "Linear has not confirmed this issue yet. Check again or ask the findings queue owner to link it."
-        : "Linear has not confirmed this issue yet. Check again or link the issue from Linear.",
-      409,
-    );
+    throw new UserError(unconfirmed, 409);
   }
   const description = payload?.body ?? linearIssueText(finding, marker);
   try {

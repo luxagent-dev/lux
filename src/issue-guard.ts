@@ -11,6 +11,8 @@ export type IssuePayload = {
 
 // Both providers reserve under the same workspace transaction lock. An intent
 // with no link may already have succeeded remotely and blocks the other writer.
+// If both have one, neither blocks finding or linking the other: a tracker with
+// an intent never sends again.
 // Until a project saves a tracker, each existing shortcut works on its own.
 export async function guardIssue(
   store: PostgresStore,
@@ -22,7 +24,8 @@ export async function guardIssue(
   const { rows } = await store.query(
     `SELECT (SELECT revision FROM lux_issue_routes WHERE owner=$1 AND project_id=$3) AS revision,
       EXISTS(SELECT FROM lux_${other}_links WHERE owner=$1 AND finding_id=$2
-        UNION ALL SELECT FROM lux_${other}_creations WHERE owner=$1 AND finding_id=$2) AS taken`,
+        UNION ALL SELECT FROM lux_${other}_creations WHERE owner=$1 AND finding_id=$2
+          AND NOT EXISTS(SELECT FROM lux_${tracker}_creations WHERE owner=$1 AND finding_id=$2)) AS taken`,
     [store.owner, finding.id, finding.projectId],
   );
   ensure(

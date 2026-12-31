@@ -91,10 +91,10 @@ export async function installLinearFixture(
                     ),
                 )
                 .slice(0, 1)
-            : [existing, privateIssue].filter(
+            : [existing, privateIssue, ...created].filter(
                 (item) =>
-                  !variables.filter?.team?.id?.eq ||
-                  item.team.id === variables.filter.team.id.eq,
+                  !variables.filter?.team ||
+                  variables.filter.team.id.in.includes(item.team.id),
               ),
         },
       };

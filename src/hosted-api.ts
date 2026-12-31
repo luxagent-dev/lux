@@ -413,6 +413,7 @@ import {
   linearStatus,
   linearTeams,
   linkLinearIssue,
+  pendingLinearTeam,
 } from "./linear.ts";
 import {
   acceptFindingTeamInvite,
@@ -1885,6 +1886,7 @@ async function handleHostedAPI(
           access
             ? undefined
             : () => asQueueMember(workspace, userId, async () => {}),
+          !access && workspace.owner === owner,
         ),
       );
     }
@@ -2035,6 +2037,13 @@ async function handleHostedAPI(
       );
       allowedTeamId = route.destination;
     }
+    // A team the project has left that still holds an unconfirmed request.
+    // People can look there. Agents keep to the project's team.
+    const leftTeam = async () => {
+      if (access || !allowedTeamId) return;
+      const team = await pendingLinearTeam(workspace, id);
+      return team === allowedTeamId ? undefined : team;
+    };
     if (suffix === "context" && method === "GET")
       return send({
         ...(await findingLinearContext(workspace, id)),
@@ -2047,7 +2056,17 @@ async function handleHostedAPI(
       return send(await linearTeams(workspace, allowedTeamId));
     if (suffix === "search" && method === "POST") {
       const input = linearSearchSchema.parse(await jsonBody(request, 1024));
-      return send(await linearIssues(workspace, input.query, allowedTeamId));
+      const pendingTeam =
+        route && workspace.owner === owner ? await leftTeam() : undefined;
+      return send(
+        await linearIssues(
+          workspace,
+          input.query,
+          allowedTeamId
+            ? [allowedTeamId, ...(pendingTeam ? [pendingTeam] : [])]
+            : undefined,
+        ),
+      );
     }
     if (!suffix && method === "GET")
       return send(await linearLink(workspace, id));
@@ -2066,11 +2085,21 @@ async function handleHostedAPI(
       );
       return send(
         "issueId" in input
-          ? await linkLinearIssue(workspace, id, input, allowedTeamId, (work) =>
-              asQueueMember(workspace, userId, work),
+          ? await linkLinearIssue(
+              workspace,
+              id,
+              input,
+              allowedTeamId ? [allowedTeamId] : undefined,
+              (work) => asQueueMember(workspace, userId, work),
             )
-          : await createLinearIssue(workspace, id, input, allowedTeamId, () =>
-              asQueueMember(workspace, userId, async () => {}),
+          : await createLinearIssue(
+              workspace,
+              id,
+              input,
+              allowedTeamId,
+              () => asQueueMember(workspace, userId, async () => {}),
+              undefined,
+              !!(await leftTeam()),
             ),
         201,
       );
