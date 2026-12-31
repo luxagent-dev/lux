@@ -48,7 +48,7 @@ import { DEFAULT_ACCOUNT_LIMITS, DEFAULT_PLATFORM_LIMITS } from "./pricing.ts";
 import { PLATFORM_OWNER } from "./platform-limits.ts";
 import { HOSTED_RUN_COUNT_SQL } from "./hosted-capacity.ts";
 import { processRunAdmissions } from "./run-admission.ts";
-import { ensure, UserError, type Run } from "./domain.ts";
+import { ACTIVE, ensure, UserError, type Run } from "./domain.ts";
 import { APIError } from "openai";
 import { cleanupTest } from "./customer-lifecycle.ts";
 import { removeOldRequestReceipts } from "./customer-requests.ts";
@@ -195,6 +195,8 @@ export async function dueSchedules(tick: number) {
   }>(
     `WITH due AS (
        SELECT owner,id,sequence,data->>'projectId' AS project_id,
+         data->>'branch' AS branch,
+         NOT data ?| array['nativeRegression','regression'] AS investigation,
          data->>'execution' IS DISTINCT FROM 'local_worker' AS hosted,
          (data->>'nextRunAt')::bigint AS due,
          (data->>'scheduleWaitingSince')::bigint AS waiting,
@@ -216,23 +218,53 @@ export async function dueSchedules(tick: number) {
          ON a.owner=p.owner AND a.project_id=p.project_id AND r.settled_at IS NULL
        WHERE p.concurrent_runs IS NOT NULL
        GROUP BY p.owner,p.project_id,p.concurrent_runs
+     ), targets AS (
+       SELECT d.*,lower(p.data->>'origin') AS repository
+       FROM due d LEFT JOIN lux_records p ON d.investigation AND p.owner=d.owner
+         AND p.kind='project' AND p.id=d.project_id::uuid
+         AND p.data->>'origin' ~ '^https://github[.]com/[^/]+/[^/]+$'
+         AND NOT p.data ? 'privateRepository'
+     ), reading AS (
+       SELECT owner,repository,array_agg(coalesce(
+         r.data#>>'{snapshot,agent,branch}',nullif(r.data#>>'{investigation,branch}','HEAD'),''
+       )) AS names
+       FROM (SELECT DISTINCT owner,repository FROM targets WHERE repository IS NOT NULL) t
+       JOIN lux_records r USING(owner)
+       WHERE r.kind='run' AND r.data->>'state'=ANY($6::text[])
+         AND NOT (r.data->>'state'='blocked' AND r.data->>'completedAt' IS NOT NULL)
+         AND lower(r.data#>>'{snapshot,project,origin}')=t.repository
+         AND r.data#>'{snapshot,project,privateRepository}' IS NULL
+         AND NOT r.data ?| array['nativeCheck','fixCheck','repair']
+         AND NOT (r.data#>'{snapshot,agent}') ?| array['nativeRegression','regression']
+       GROUP BY owner,repository
+     ), branches AS (
+       -- Keep one candidate per branch. A default may have changed, so
+       -- check it in due order without counting on it to use a free slot.
+       SELECT t.*,branch IS NULL AND names IS NOT NULL AS uncertain,
+         repository IS NOT NULL AND (
+           row_number() OVER (PARTITION BY owner,repository,branch ORDER BY coalesce(waiting,due),sequence)>1
+           OR coalesce(''=ANY(names) OR branch=ANY(names),false)
+         ) AS branch_busy
+       FROM targets t LEFT JOIN reading USING(owner,repository)
      ), candidates AS (
-       SELECT due.*,coalesce(row_number() OVER (
-         PARTITION BY owner,project_id,hosted ORDER BY coalesce(waiting,due),sequence
-       )>free,false) AS project_full
-       FROM due LEFT JOIN projects USING(owner,project_id)
+       SELECT branches.*,branch_busy OR coalesce(count(*) FILTER (WHERE NOT uncertain) OVER (
+         PARTITION BY owner,project_id,hosted ORDER BY branch_busy,coalesce(waiting,due),sequence
+       )+uncertain::int>free,false) AS project_full
+       FROM branches LEFT JOIN projects USING(owner,project_id)
      ), capacity AS (
        SELECT candidates.*,slots,
-         project_full OR (hosted AND row_number() OVER (
+         project_full OR (hosted AND count(*) FILTER (WHERE NOT uncertain) OVER (
            PARTITION BY owner,hosted ORDER BY project_full,coalesce(waiting,due),sequence
-         )>coalesce((SELECT concurrent_runs FROM lux_platform_limits WHERE owner=$5),$3)
+         )+uncertain::int>coalesce((SELECT concurrent_runs FROM lux_platform_limits WHERE owner=$5),$3)
            - (${HOSTED_RUN_COUNT_SQL})) AS blocked
        FROM candidates JOIN workspaces USING(owner)
      ), queues AS (
-       SELECT *,row_number() OVER (PARTITION BY owner ORDER BY blocked,coalesce(waiting,due),sequence) AS place
+       SELECT *,row_number() OVER queue AS place,
+         count(*) FILTER (WHERE NOT uncertain) OVER queue + uncertain::int AS slot
        FROM capacity
+       WINDOW queue AS (PARTITION BY owner ORDER BY blocked,coalesce(waiting,due),sequence)
      ), ranked AS (
-       SELECT *, (NOT blocked AND place<=slots) OR
+       SELECT *, (NOT blocked AND slot<=slots) OR
          (waiting IS NULL AND place=min(place) FILTER (WHERE waiting IS NULL) OVER (PARTITION BY owner)) AS priority
        FROM queues
      ), rotation AS (
@@ -260,6 +292,7 @@ export async function dueSchedules(tick: number) {
       DEFAULT_PLATFORM_LIMITS.concurrentRuns,
       DEFAULT_ACCOUNT_LIMITS.concurrentRuns,
       PLATFORM_OWNER,
+      ACTIVE,
     ],
   );
   // Rotate first use of the directory budget without changing admission order.

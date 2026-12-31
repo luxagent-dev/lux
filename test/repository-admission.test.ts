@@ -1,8 +1,15 @@
 // Count admitted runs separately from saved investigations and waiting starts.
 // Only local Git and model metadata are available. No worker starts.
+import "./clerk-accounts.ts";
+import { settleReservation } from "../src/account-allowances.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import {
+  runScheduleBatch,
+  withAutomationDispatch,
+} from "../src/automation-grants.ts";
+import { dueSchedules } from "../src/dispatch.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { enqueueScheduled, startQueuedRun } from "../src/hosted-runs.ts";
 import { seal } from "../src/secrets.ts";
@@ -337,6 +344,93 @@ test(
         assert.equal(saved.skippedScheduledRuns, undefined);
         assert.equal(saved.scheduledRunsTotal, 1);
         assert.equal((await store.active())[0]?.agentId, b);
+      },
+    );
+    await t.test(
+      "more than a batch of branch waits leaves the first free slot for the oldest runnable schedule",
+      async (t) => {
+        const { store, create, start, release } = await workspace();
+        const other = await workspace();
+        t.after(release);
+        t.after(other.release);
+        const blocker = await start(await create("main"));
+        assert.equal(blocker.status, 201);
+        await store.query(
+          "INSERT INTO lux_project_limits(owner,project_id,concurrent_runs) VALUES($1,$2,2)",
+          [store.owner, blocker.data.snapshot.agent.projectId],
+        );
+        const due = Date.now() - 1000;
+        const waiting = [];
+        for (let i = 0; i < 24; i++) {
+          const id = await create(i % 2 ? "main" : undefined);
+          waiting.push(id);
+          await store.update("agent", id, {
+            intervalMinutes: 1440,
+            nextRunAt: due - 120000 - i,
+          });
+          await enqueueScheduled(store, id);
+          assert.equal(
+            (await store.get("agent", id)).scheduleWaitingSince,
+            due - 120000 - i,
+          );
+          await store.update("agent", id, { nextRunAt: due });
+        }
+        const later = await create("main", "other");
+        const earlier = await create("next");
+        const independent = await other.create("main");
+        await store.update("agent", later, {
+          intervalMinutes: 1440,
+          nextRunAt: due - 500,
+        });
+        await store.update("agent", earlier, {
+          intervalMinutes: 1440,
+          nextRunAt: due,
+          scheduleWaitingSince: due - 60000,
+        });
+        await other.store.update("agent", independent, {
+          intervalMinutes: 1440,
+          nextRunAt: due,
+        });
+        const dispatch = async (tick: number) => {
+          const rows = await dueSchedules(tick);
+          assert.equal(rows.length, 20);
+          await withAutomationDispatch(() =>
+            runScheduleBatch(rows, Date.now() + 9000, (row) =>
+              enqueueScheduled(new PostgresStore(row.owner), row.id, row.defer),
+            ),
+          );
+        };
+        await dispatch(0);
+        assert.deepEqual(
+          (await other.store.active()).map((r) => r.agentId),
+          [independent],
+        );
+        assert.deepEqual(
+          (await store.active()).map((r) => r.agentId),
+          [earlier, blocker.data.agentId],
+        );
+        await store.update("run", blocker.data.id, {
+          state: "completed",
+          completedAt: new Date().toISOString(),
+        });
+        await settleReservation(
+          store,
+          blocker.data.id,
+          blocker.data.sessionAttempt,
+        );
+        await store.query(
+          "UPDATE lux_records SET data=data||jsonb_build_object('nextRunAt',$2::bigint) WHERE owner=$1 AND kind='agent' AND data ? 'scheduleWaitingSince'",
+          [store.owner, due],
+        );
+        await dispatch(1);
+        assert.deepEqual(
+          (await store.active()).map((r) => r.agentId),
+          [waiting.at(-1), earlier],
+        );
+        assert.equal(
+          (await store.get("agent", later)).scheduledRunsTotal,
+          undefined,
+        );
       },
     );
   },
