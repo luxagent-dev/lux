@@ -155,9 +155,20 @@ export async function directorySchedules(
       [owners],
     );
     const first = new Set<string>();
-    for (let tick = 0; tick < 40; tick++)
-      first.add((await dueSchedules(tick))[0]!.id);
-    assert.equal(first.size, 40);
+    const served = new Map<string, Set<string>>();
+    for (let tick = 0; tick < 20; tick++) {
+      const rows = await dueSchedules(tick);
+      assert.equal(rows.length, 20);
+      first.add(rows[0]!.owner);
+      if (tick >= 2) continue;
+      for (const { owner, id } of rows) {
+        const ids = served.get(owner) ?? new Set<string>();
+        ids.add(id);
+        served.set(owner, ids);
+      }
+    }
+    assert.deepEqual(first, new Set(owners));
+    for (const owner of owners) assert.equal(served.get(owner)?.size, 2);
     await personal.query(
       "DELETE FROM lux_records WHERE owner=ANY($1) AND kind='agent' AND id<>(data->>'id')::uuid",
       [owners],
@@ -257,8 +268,11 @@ export async function directorySchedules(
           agents.add(await seedSchedule(store, data.automationId, i, 1));
         directory.clerkDelayMs = ms;
         const before = directory.clerkRequests;
+        const start = Date.now();
         await tick();
         const first: number = started.size;
+        const elapsed = Date.now() - start;
+        const reads = directory.clerkRequests - before;
         for (const { data: agent } of await schedules()) {
           if (agent.scheduledRuns === 1) {
             assert.ok(agent.nextRunAt <= Date.now());
@@ -275,7 +289,11 @@ export async function directorySchedules(
         );
         // Each start needs four 200 ms requests. One at a time, no more than
         // eleven starts fit in the nine seconds, so twelve show an overlap.
-        if (ms === 200) assert.ok(first >= 12, `Only ${first} runs started.`);
+        if (ms === 200)
+          assert.ok(
+            first >= 12,
+            `${first} starts, ${reads} directory requests in ${elapsed} ms at ${ms} ms per request`,
+          );
         // At most one schedule can hit the deadline mid-check and retry.
         const requests = directory.clerkRequests - before;
         assert.ok(requests >= 80 && requests <= 84, `${requests} requests.`);

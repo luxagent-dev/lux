@@ -170,6 +170,7 @@ function scheduleRetry(agent: Agent, now: number) {
     ? { nextRunAt: retry, scheduleWaitingSince: since }
     : undefined;
 }
+const scheduleMissed = "The scheduled time was missed.";
 // Keep internal errors out of the schedule history.
 function scheduleFailure(error: unknown) {
   if (error instanceof AdmissionCapacityError)
@@ -185,7 +186,11 @@ function scheduleFailure(error: unknown) {
     : scheduleStartFailed;
 }
 
-export async function enqueueScheduled(store: PostgresStore, agentId: string) {
+export async function enqueueScheduled(
+  store: PostgresStore,
+  agentId: string,
+  defer = false,
+) {
   return store.transaction(async () => {
     const agent = await store.get("agent", agentId);
     if (!scheduleEnabled(agent)) {
@@ -296,10 +301,17 @@ export async function enqueueScheduled(store: PostgresStore, agentId: string) {
     ) {
       await advance(
         Date.now(),
-        conflict
-          ? "A matching run was still active."
-          : "The scheduled time was missed.",
+        conflict ? "A matching run was still active." : scheduleMissed,
       );
+      return;
+    }
+    // A full batch left an earlier schedule out. Keep this time eligible
+    // under the same wait limits without reserving a slot ahead of it.
+    if (defer) {
+      const retry = scheduleRetry(agent, Date.now());
+      if (retry) await store.update("agent", agentId, retry);
+      // No reservation was attempted, so we don't know that capacity ran out.
+      else await advance(Date.now(), scheduleMissed);
       return;
     }
     // Keep the account lock while rolling back a rejected reservation.
@@ -397,15 +409,16 @@ export function hostedServiceCheck() {
   };
 }
 
+export function activeRunCountSql(owner: "$1" | "w.owner") {
+  return `SELECT (SELECT count(*) FROM lux_jobs WHERE owner=${owner} AND state NOT IN ('retired','blocked'))
+        + (SELECT count(*) FROM lux_records WHERE owner=${owner} AND kind='run'
+          AND ${NATIVE_RUN_SQL}
+          AND data->>'state' NOT IN ('completed','stopped','failed') AND NOT (data->>'state'='blocked' AND data->>'completedAt' IS NOT NULL))`;
+}
+
 export async function activeRunCount(store: PostgresStore) {
   return (
-    await store.query(
-      `SELECT (SELECT count(*) FROM lux_jobs WHERE owner=$1 AND state NOT IN ('retired','blocked'))
-        + (SELECT count(*) FROM lux_records WHERE owner=$1 AND kind='run'
-          AND ${NATIVE_RUN_SQL}
-          AND data->>'state' NOT IN ('completed','stopped','failed') AND NOT (data->>'state'='blocked' AND data->>'completedAt' IS NOT NULL)) AS count`,
-      [store.owner],
-    )
+    await store.query(`${activeRunCountSql("$1")} AS count`, [store.owner])
   ).rows[0]!.count as number;
 }
 
