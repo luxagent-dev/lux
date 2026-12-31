@@ -545,6 +545,22 @@ try {
     await page
       .getByRole("button", { name: /^After deployment\s*acme\/shop$/ })
       .waitFor();
+    await page.getByRole("button", { name: /^Schedule/ }).click();
+    await page
+      .getByRole("heading", { name: "Triggers", exact: true })
+      .first()
+      .waitFor();
+    assert.equal(
+      await page
+        .getByRole("combobox", { name: "Agent", exact: true })
+        .inputValue(),
+      scoped.id,
+    );
+    await page
+      .getByRole("button", { name: /^After deployment\s*acme\/shop$/ })
+      .waitFor();
+    await page.goBack();
+    await page.locator(".agent-detail-view").waitFor();
     await page.goto(`${app.origin}/#agent/${other.id}`);
     await page
       .getByRole("button", { name: /^After deployment\s*Off$/ })

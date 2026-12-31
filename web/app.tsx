@@ -47,7 +47,7 @@ import {
   WorkspaceMenu,
 } from "./workspace-switcher.tsx";
 import { PersonalMenu } from "./personal-menu.tsx";
-import { SettingsScope, scopedPages } from "./settings-scope.tsx";
+import { SettingsScope, scopedPages, scopeRoute } from "./settings-scope.tsx";
 import { WorkspaceSettingsPage } from "./workspace-settings.tsx";
 import { isNotABugState } from "../src/finding-decision.ts";
 import { runDuration } from "../src/run-cost-copy.ts";
@@ -5929,7 +5929,14 @@ function AgentView({
                 label="Schedule"
                 value={accessLost ? "Off" : scheduleText(agent)}
                 onClick={
-                  canEdit ? () => openEditor({ type: "agent", id }) : undefined
+                  canEdit
+                    ? () =>
+                        state.hosted && !agent.archivedAt
+                          ? navigate(
+                              scopeRoute("triggers", agent.projectId, id),
+                            )
+                          : openEditor({ type: "agent", id })
+                    : undefined
                 }
               />
               {state.hosted ? (
@@ -5984,7 +5991,13 @@ function AgentView({
                     projectId={agent.projectId}
                     request={request}
                     readOnly={!canEdit}
-                    configure={() => openProjectFixSettings(agent.projectId)}
+                    configure={() =>
+                      state.hosted
+                        ? navigate(
+                            scopeRoute("automatic-fixes", agent.projectId),
+                          )
+                        : openProjectFixSettings(agent.projectId)
+                    }
                   />
                 </DeferredContent>
               )}
@@ -6160,6 +6173,27 @@ function RunsEmpty(props: Parameters<typeof WorkspaceView>[0]) {
     >
       Run an agent to see its results here.
     </EmptyState>
+  );
+}
+
+function DeploymentRow({
+  agentId,
+  request,
+  revision,
+  open,
+}: {
+  agentId: string;
+  request: RequestFn;
+  revision?: string;
+  open?: () => void;
+}) {
+  const deployments = useAgentDeployments(request, true, revision);
+  return (
+    <SettingsRow
+      label="After deployment"
+      value={deployments ? (deployments.get(agentId) ?? "Off") : undefined}
+      onClick={open}
+    />
   );
 }
 
