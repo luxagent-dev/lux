@@ -132,11 +132,12 @@ test("run titles and outcomes filter before paging in each workspace", async () 
       const save = async (kind: string, id: string, data: object) => {
         await db.pool.query(
           "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,$2,$3,$4)",
-          [owner, kind, id, { id, createdAt: "2026-03-01", ...data }],
+          [owner, kind, id, { id, createdAt: "2026-03-01T00:00:00Z", ...data }],
         );
       };
       await save("finding", findingId, { title });
       const fixtures = [
+        [{}, "Scan", "No bugs found"],
         [
           { nativeCheck: { findingId }, fixResult: { status: "fixed" } },
           "Verify",
@@ -165,6 +166,16 @@ test("run titles and outcomes filter before paging in each workspace", async () 
       ] as const;
       const ids = [];
       for (const [fields, type, result] of fixtures) {
+        if (ids.length === fixtures.length - 1) {
+          // A matching check outside the date range sits between the two pages.
+          const outside = randomUUID();
+          await save("run", outside, {
+            ...fields,
+            state: "completed",
+            createdAt: "2026-03-02T00:00:00Z",
+            snapshot: { agent: { name: "Other agent" } },
+          });
+        }
         const id = randomUUID();
         ids.push(id);
         await save("run", id, {
@@ -177,13 +188,15 @@ test("run titles and outcomes filter before paging in each workspace", async () 
           runType: type,
           runResult: result,
           runState: "completed",
-          search: title.toUpperCase(),
+          startedFrom: "2026-03-01T00:00:00Z",
+          startedBefore: "2026-03-02T00:00:00Z",
+          search: type === "Scan" ? "Shop monitor" : title.toUpperCase(),
           pageSize: 1,
         };
         const page = await workspaceHistory(store, filters);
         const row = page.items[0];
         assert.equal(row?.id, id, `${type} by title`);
-        assert.equal(row.findingTitle, title);
+        assert.equal(row.findingTitle, type === "Scan" ? undefined : title);
         assert.ok(
           row.state === "completed" && typeof row.createdAt === "string",
         );
@@ -202,9 +215,10 @@ test("run titles and outcomes filter before paging in each workspace", async () 
           });
           assert.deepEqual(
             second.items.map((item) => item.id),
-            [ids[0]],
+            [ids[1]],
           );
           assert.equal(second.nextCursor, null);
+          assert.ok(second.previousCursor);
           const back = await workspaceHistory(store, {
             ...filters,
             cursor: second.previousCursor,

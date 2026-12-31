@@ -5877,7 +5877,7 @@ function RunFilters({
   change: (value: RunHistoryFilters) => void;
 }) {
   const [draft, setDraft] = useState<RunHistoryFilters>();
-  const count = Object.values(value).filter(Boolean).length;
+  const count = Object.values(runBounds(value)).filter(Boolean).length;
   const close = () => setDraft(undefined);
   const select = (
     label: string,

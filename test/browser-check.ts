@@ -352,6 +352,21 @@ try {
       .waitFor();
     await page.keyboard.press("Escape");
     await page.getByRole("dialog").waitFor({ state: "hidden" });
+    await filter.click();
+    const from = page.getByLabel("From", { exact: true });
+    // A year typed directly into the field can exceed the picker maximum.
+    await from.evaluate((input: HTMLInputElement) => {
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!;
+      setter.call(input, "12026-01-01");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    assert.equal(await from.inputValue(), "12026-01-01");
+    await page.getByRole("button", { name: "Apply", exact: true }).click();
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    assert.equal(await filter.count(), 1);
     receipts.push({ check: "run-columns", edges });
     await page.close();
   }
