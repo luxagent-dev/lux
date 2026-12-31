@@ -5950,7 +5950,7 @@ function RunFilters({
                 label="From"
                 type="date"
                 value={draft.startedFrom || ""}
-                max={draft.startedBefore}
+                max={draft.startedBefore || "9999-12-31"}
                 onValueChange={(v) =>
                   setDraft({ ...draft, startedFrom: v || undefined })
                 }
@@ -5960,6 +5960,7 @@ function RunFilters({
                 type="date"
                 value={draft.startedBefore || ""}
                 min={draft.startedFrom}
+                max="9999-12-31"
                 onValueChange={(v) =>
                   setDraft({ ...draft, startedBefore: v || undefined })
                 }

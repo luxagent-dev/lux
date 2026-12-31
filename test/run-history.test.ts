@@ -87,3 +87,33 @@ test("Through includes the whole local day", () => {
   assert.equal(bounds.startedFrom, new Date(2026, 2, 8).toISOString());
   assert.equal(bounds.startedBefore, new Date(2026, 2, 9).toISOString());
 });
+
+test("unreadable days leave the other local boundary intact", () => {
+  const valid = "2026-03-08";
+  for (const invalid of [
+    "12026-01-01",
+    "2026-02-31",
+    "2026-13-01",
+    "0000-01-01",
+    "bad",
+  ]) {
+    assert.deepEqual(
+      runBounds({ startedFrom: invalid, startedBefore: valid }),
+      {
+        startedFrom: undefined,
+        startedBefore: new Date(2026, 2, 9).toISOString(),
+      },
+    );
+    assert.deepEqual(
+      runBounds({ startedFrom: valid, startedBefore: invalid }),
+      {
+        startedFrom: new Date(2026, 2, 8).toISOString(),
+        startedBefore: undefined,
+      },
+    );
+  }
+  historySelection("a", {
+    kind: "run",
+    ...runBounds({ startedBefore: "9999-12-31" }),
+  });
+});

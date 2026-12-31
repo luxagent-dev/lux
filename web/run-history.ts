@@ -3,9 +3,17 @@ import type { RunHistoryFilters } from "../src/run-history.ts";
 
 export function runBounds(filters: RunHistoryFilters) {
   const midnight = (day: string, offset: number) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day.startsWith("0000")) return;
     const date = new Date(day + "T00:00:00");
+    const [, month, dayOfMonth] = day.split("-");
+    if (
+      date.getMonth() + 1 !== Number(month) ||
+      date.getDate() !== Number(dayOfMonth)
+    )
+      return;
     date.setDate(date.getDate() + offset);
-    return date.toISOString();
+    // The history API accepts four-digit UTC years.
+    if (date.getUTCFullYear() <= 9999) return date.toISOString();
   };
   return {
     ...filters,
