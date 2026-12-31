@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { JiraRecovery } from "./jira-recovery.tsx";
+import { Banner } from "@cloudflare/kumo/components/banner";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import type { previewIssue } from "../src/issue-tracking.ts";
 import type { RequestFn } from "./model.ts";
@@ -160,6 +161,16 @@ export function RoutedIssue({
                   <p role="status">
                     Automatic filing failed. You can file this issue manually.
                   </p>
+                ) : preview.delivery === "skipped" && !preview.pending ? (
+                  <Banner
+                    role="status"
+                    title={
+                      "Lux skipped automatic filing." +
+                      (preview.skippedForSso
+                        ? " This workspace requires single sign-on."
+                        : "")
+                    }
+                  />
                 ) : null}
                 {preview.pending && tracker !== "jira" ? (
                   <p className="hint">

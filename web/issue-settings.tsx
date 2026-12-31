@@ -13,6 +13,7 @@ import { ItemContent, ItemDescription, ItemTitle } from "./shadcn/item.tsx";
 import { PreviousIcon } from "./icons.tsx";
 import { readFailure } from "./read-error.tsx";
 import type { RequestFn } from "./model.ts";
+import { Banner } from "@cloudflare/kumo/components/banner";
 import type { issueSettings, projectIssues } from "../src/issue-tracking.ts";
 import type {
   Destination,
@@ -152,6 +153,7 @@ export function IssueSettings({
         request={request}
         edit={edit}
         project={selected}
+        paused={data.automaticPaused}
         connect={connect}
         connecting={connecting}
         key={selected.id}
@@ -235,6 +237,7 @@ function ProjectForm({
   request,
   edit,
   project,
+  paused,
   back,
   saved,
   connecting,
@@ -243,6 +246,7 @@ function ProjectForm({
   request: RequestFn;
   edit: boolean;
   project: Project;
+  paused: boolean;
   connect: () => void;
   back: () => void;
   saved: (p: Project) => void;
@@ -491,6 +495,11 @@ function ProjectForm({
                   ) : (
                     modes[mode]
                   )}
+                  {paused &&
+                  project.mode !== "manual" &&
+                  mode === project.mode ? (
+                    <Banner title="Automatic filing is paused because this workspace requires single sign-on." />
+                  ) : null}
                 </div>
               )}
             </>

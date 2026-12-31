@@ -141,8 +141,16 @@ export async function issueRoute(store: PostgresStore, id: string) {
 }
 export async function issueSettings(store: PostgresStore) {
   const c = await connections(store);
+  const [sso] = (
+    await store.query(
+      "SELECT required_since IS NOT NULL AS required FROM lux_workspace_sso WHERE owner=$1",
+      [store.owner],
+    )
+  ).rows;
   return {
     projects: await routes(store),
+    // Automatic filing has no signed-in person, so company sign-in stops it.
+    automaticPaused: sso?.required === true,
     connected: {
       linear: c.linear?.name,
       jira: c.jira?.name,
@@ -350,7 +358,8 @@ export async function previewIssue(
   );
   const { rows } = await store.query(
     `SELECT ${findingIsFixedSql} AS fixed,${confirmed} AS confirmed,l.issue_identifier AS linear,l.issue_url AS "linearUrl",j.issue_key AS jira,j.issue_url AS "jiraUrl",
-    a.team_id AS "pendingTeam",b.project_key AS "pendingSpace",b.site_url AS "pendingSite",d.state AS delivery
+    a.team_id AS "pendingTeam",b.project_key AS "pendingSpace",b.site_url AS "pendingSite",d.state AS delivery,
+    d.skipped_for='sso' AND EXISTS(SELECT FROM lux_workspace_sso WHERE owner=f.owner AND required_since IS NOT NULL) AS "skippedForSso"
     FROM lux_records f ${joins} LEFT JOIN lux_issue_deliveries d ON d.owner=f.owner AND d.finding_id=f.id
     WHERE f.kind='finding' AND f.owner=$1 AND f.id=$2`,
     [store.owner, f.id],
@@ -375,6 +384,7 @@ export async function previewIssue(
     link,
     pending: !link && !!(row.pendingTeam || row.pendingSpace),
     delivery: row.delivery as string | null,
+    skippedForSso: row.skippedForSso === true,
   };
 }
 
