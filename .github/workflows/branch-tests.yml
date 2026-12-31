@@ -1,0 +1,38 @@
+name: Branch unit tests
+on:
+  push:
+    branches: [ci/tests-unit-read-request-counting-ids]
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    env:
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
+      LUX_RELEASE_TESTS: "true"
+      LUX_CI_CASES: "true"
+      LUX_TEST_SHARD: ${{ matrix.shard }}
+      LUX_TEST_SHARDS: "2"
+      LUX_TEST_CONCURRENCY: "6"
+      CANDIDATE: 5b916d3c2b2575919ded8214b9f4b91eaec993a9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 5b916d3c2b2575919ded8214b9f4b91eaec993a9
+          persist-credentials: false
+          fetch-depth: 2
+      - run: test "$(git rev-parse HEAD)" = 5b916d3c2b2575919ded8214b9f4b91eaec993a9
+      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+        with:
+          mode: full
+      - run: node scripts/local.ts test-unit
+      - run: cat test-results/suite-unit.json
+        if: always()
+      - run: bun run local:stop
+        if: always()
