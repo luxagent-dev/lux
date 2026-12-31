@@ -250,5 +250,117 @@ test(
         await store.update("agent", last, { nextRunAt: undefined });
       }
     }
+
+    await t.test(
+      "waiting schedules keep their turn alongside ready workspaces",
+      async (t) => {
+        await store.query(
+          "DELETE FROM lux_records WHERE kind='agent' AND owner=ANY($1)",
+          [[...owners]],
+        );
+        const due = Math.floor(Date.now() / 60000) * 60000 - 600000;
+        let now = due;
+        t.mock.method(Date, "now", () => now);
+        const time = new Date(due);
+        const schedule = {
+          cronExpression: `${time.getUTCMinutes()} ${time.getUTCHours()} * * *`,
+          nextRunAt: due,
+        };
+        await store.query(
+          `WITH projects AS (
+               INSERT INTO lux_records(owner,kind,id,data)
+               SELECT 'clerk:'||gen_random_uuid(),'project',gen_random_uuid(),
+                 '{"origin":"https://github.com/acme/shop"}' FROM generate_series(1,40)
+               RETURNING owner,id
+             )
+             INSERT INTO lux_records(owner,kind,id,data)
+             SELECT owner,'agent',gen_random_uuid(),$1::jsonb||jsonb_build_object('projectId',id)
+             FROM projects`,
+          [schedule],
+        );
+        await store.query(
+          `INSERT INTO lux_jobs(owner,run_id,token_hash,token_box,attempt_id,expires_at)
+             VALUES ($1,gen_random_uuid(),'offline','offline',gen_random_uuid(),now()+interval '1 hour')`,
+          [store.owner],
+        );
+
+        const waiting: string[] = [];
+        for (let i = 0; i < 4; i++) {
+          const agent = await create(i + 30, due);
+          await store.update("agent", agent.id, {
+            ...schedule,
+            intervalMinutes: 0,
+          });
+          waiting.push(agent.id);
+        }
+        // Retire ready rows as each batch selects them. Run admission for
+        // the waiting workspace so the test checks the saved times.
+        const ready = new Set<string>();
+        for (let tick = 0; tick < 3; tick++) {
+          now = due + tick * 60000 + 5000;
+          const rows = await dueSchedules(tick);
+          await withAutomationDispatch(() =>
+            runScheduleBatch(rows, now + 9000, async (row) => {
+              if (row.standby) assert.ok(row.defer);
+              if (row.owner === store.owner)
+                return enqueueScheduled(store, row.id, row.defer);
+              if (!row.defer) ready.add(row.id);
+            }),
+          );
+          await store.query(
+            "DELETE FROM lux_records WHERE kind='agent' AND id=ANY($1)",
+            [[...ready]],
+          );
+        }
+        assert.equal(ready.size, 40);
+        const agents = await Promise.all(
+          waiting.map((id) => store.get("agent", id)),
+        );
+        assert.equal(agents.filter((a) => a.skippedScheduledRuns).length, 0);
+        assert.deepEqual(
+          agents.map((a) => a.scheduleWaitingSince),
+          Array(4).fill(due),
+        );
+        // Once the slot opens, a retry on its last timely check must get
+        // a turn before expired times and times that can wait another tick.
+        await store.query("DELETE FROM lux_jobs WHERE owner=$1", [store.owner]);
+        now += 120000;
+        await store.query(
+          `INSERT INTO lux_records(owner,kind,id,data)
+           SELECT 'clerk:'||gen_random_uuid(),'agent',gen_random_uuid(),
+             $1::jsonb||jsonb_build_object('nextRunAt', $2::bigint -
+               CASE WHEN i<=20 THEN 180000 ELSE 0 END)
+           FROM generate_series(1,40) i`,
+          [schedule, now],
+        );
+        const batch = await dueSchedules(0);
+        const retry = batch.find((row) => row.id === waiting[0]);
+        assert.ok(retry && !retry.defer);
+        await run([retry]);
+        assert.deepEqual(
+          (await store.active()).map((r) => r.agentId),
+          [waiting[0]],
+        );
+
+        // Times that need to advance must still take a turn alongside
+        // intervals that stay due for more than one batch.
+        await store.query(
+          "DELETE FROM lux_records WHERE kind='agent' AND owner=$1",
+          [store.owner],
+        );
+        await store.query(
+          `UPDATE lux_records SET data=(data-'cronExpression')||'{"intervalMinutes":60}'
+           WHERE kind='agent' AND (data->>'nextRunAt')::bigint=$1`,
+          [now],
+        );
+        const visited = new Set<string>();
+        for (let tick = 0; tick < 2; tick++) {
+          for (const row of await dueSchedules(tick)) {
+            if (!row.standby) visited.add(row.id);
+          }
+        }
+        assert.equal(visited.size, 40);
+      },
+    );
   },
 );

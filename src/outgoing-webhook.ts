@@ -18,6 +18,7 @@ import type { Agent, Finding, Run } from "./domain.ts";
 import { emailAvailable, emailRequest, type EmailMessage } from "./email.ts";
 import { safeRequest } from "./network.ts";
 import { PostgresStore, database } from "./postgres.ts";
+import { claimTogether } from "./settled.ts";
 import { recipientLink, recipientUnsubscribeLink } from "./alert-recipients.ts";
 import { deliverDiscordFinding } from "./discord-finding-threads.ts";
 import { renderDiscordFindingSummary } from "./discord-finding-presentation.ts";
@@ -1148,10 +1149,14 @@ export const sendableDeliveries = `lux_webhook_deliveries d
             AND f.data->>'runId'=x.run_id::text)))
        WHERE NOT ${removedOwner("d.owner")}
        AND (w.kind<>'discord' OR d.finding_id IS NULL OR EXISTS (SELECT 1 FROM lux_records f JOIN lux_records r ON r.owner=f.owner AND r.kind='run' AND r.id=(f.data->>'runId')::uuid WHERE f.owner=d.owner AND f.kind='finding' AND f.id=d.finding_id AND (r.data->>'state' IN ('completed','stopped','failed') OR (r.data->>'state'='blocked' AND r.data ? 'completedAt')))) AND d.attempts<${DELIVERY_ATTEMPTS}`;
-async function claimDelivery() {
+const receiver =
+  "(CASE WHEN w.kind IN ('email','recipient') THEN 'email' ELSE w.id::text END)";
+type ClaimedDelivery = DeliveryRow & { receiver: string };
+// Skips the receivers that are getting an alert now.
+async function claimDelivery(busy: string[]) {
   const result = await database().query(
     `WITH due AS (
-       SELECT d.id FROM ${sendableDeliveries} AND (
+       SELECT d.id,${receiver} AS receiver FROM ${sendableDeliveries} AND NOT ${receiver}=ANY($1::text[]) AND (
          (d.status='pending' AND d.next_attempt_at<=now())
          OR (d.status='sending' AND d.locked_at<now()-interval '2 minutes')
        )
@@ -1160,9 +1165,10 @@ async function claimDelivery() {
      )
      UPDATE lux_webhook_deliveries d
      SET status='sending',attempts=attempts+1,locked_at=now(),updated_at=now()
-     FROM due WHERE d.id=due.id RETURNING d.*`,
+     FROM due WHERE d.id=due.id RETURNING d.*,due.receiver`,
+    [busy],
   );
-  return result.rows[0] as DeliveryRow | undefined;
+  return result.rows[0] as ClaimedDelivery | undefined;
 }
 
 export async function deliverPendingWebhooks(
@@ -1176,9 +1182,7 @@ export async function deliverPendingWebhooks(
      WHERE status='sending' AND attempts>=${DELIVERY_ATTEMPTS} AND locked_at<now()-interval '2 minutes'`,
   );
   let delivered = 0;
-  for (let index = 0; index < limit && Date.now() < deadline - 1000; index++) {
-    const delivery = await claimDelivery();
-    if (!delivery) break;
+  const deliver = async (delivery: ClaimedDelivery) => {
     const store = new PostgresStore(delivery.owner);
     let status: number | undefined, error: string | undefined;
     let finding: Finding | undefined;
@@ -1190,7 +1194,7 @@ export async function deliverPendingWebhooks(
           [delivery.webhook_id, delivery.owner],
         )
       ).rows[0] as WebhookRow | undefined;
-      if (!row) continue;
+      if (!row) return;
       kind = row.kind;
       if (row.kind === "email" || row.kind === "recipient") {
         const sent = await database().query(
@@ -1237,7 +1241,7 @@ export async function deliverPendingWebhooks(
         const snoozedUntil = await findingSnoozedUntil(store, finding);
         if (snoozedUntil) {
           await waitDelivery(store, delivery.id, snoozedUntil);
-          continue;
+          return;
         }
         ensure(
           ["confirmed", "suspected"].includes(finding.status) ||
@@ -1412,7 +1416,16 @@ export async function deliverPendingWebhooks(
       );
     });
     if (!error) delivered++;
-  }
+  };
+  // One receiver gets its alerts in order. Emails share daily limits, so they
+  // go one at a time too.
+  await claimTogether(
+    limit,
+    async (busy) =>
+      Date.now() < deadline - 1000 ? claimDelivery(busy) : undefined,
+    deliver,
+    { group: (delivery) => delivery.receiver },
+  );
   await database().query(
     `DELETE FROM lux_webhook_deliveries WHERE id IN (
        SELECT id FROM lux_webhook_deliveries

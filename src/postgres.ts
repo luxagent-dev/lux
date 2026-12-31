@@ -141,17 +141,19 @@ function runOutcome(run: Run): TelemetryAttributes["outcome"] {
     model: run.model,
   };
 }
+type Transaction = {
+  client: PoolClient;
+  accountLocked: boolean;
+  mutated: boolean;
+  resources: AuditedResource[];
+  resourceCount: number;
+  // The request whose access was checked under this transaction's lock.
+  checkedAccess?: { request?: WorkspaceRequest };
+};
 export class PostgresStore implements Storage {
   readonly owner: string;
   readonly pool: Pool;
-  private context = new AsyncLocalStorage<{
-    client: PoolClient;
-    mutated: boolean;
-    resources: AuditedResource[];
-    resourceCount: number;
-    // The request whose access was checked under this transaction's lock.
-    checkedAccess?: { request?: WorkspaceRequest };
-  }>();
+  private context = new AsyncLocalStorage<Transaction>();
   constructor(owner: string, connection = database()) {
     ensure(owner.length > 0 && owner.length < 200, "Invalid account.", 401);
     this.owner = owner;
@@ -187,32 +189,50 @@ export class PostgresStore implements Storage {
     );
   }
   async transaction<T>(fn: () => Promise<T>): Promise<T> {
+    const held = this.context.getStore();
+    if (!held) return this.underLock(() => this.lockAccount().then(fn));
+    // The first transaction in withLock's work takes the account lock.
+    if (!held.accountLocked) await this.lockAccount();
+    return fn();
+  }
+  // Lets one caller at a time do the work with this name, and leaves the rest of
+  // the account free. The work can use this store: it runs on the connection
+  // that holds the lock. What it writes is saved when it ends. Never call this
+  // inside a transaction: the account lock always comes second.
+  async withLock<T>(name: string, work: () => Promise<T>): Promise<T> {
+    ensure(!this.context.getStore(), "A transaction can't take this lock.");
+    return this.underLock(async () => {
+      await this.query("SELECT pg_advisory_xact_lock(hashtext($1))", [name]);
+      return work();
+    });
+  }
+  // Serialize account commands and admission checks, not external test work.
+  private async lockAccount() {
+    const transaction = this.context.getStore()!;
+    await transaction.client.query(
+      "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
+      [this.owner],
+    );
+    transaction.accountLocked = true;
+    if (!isCustomerOperation()) return;
+    await requireAccountNotDeleted(this);
+    transaction.checkedAccess = { request: currentWorkspaceRequest() };
+  }
+  private async underLock<T>(work: () => Promise<T>): Promise<T> {
     if (process.env.LUX_RUNTIME_DATABASE_URL)
       await requireRestrictedDatabase(this.pool);
-    if (this.context.getStore()) return fn();
     return withDatabaseClient(this.pool, async (client) => {
       try {
         await client.query("BEGIN");
-        // Serialize account commands and admission checks, not external test work.
-        await client.query(
-          "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
-          [this.owner],
-        );
-        const transaction = {
+        const transaction: Transaction = {
           client,
+          accountLocked: false,
           mutated: false,
-          resources: [] as AuditedResource[],
+          resources: [],
           resourceCount: 0,
-          checkedAccess: undefined as
-            | { request?: WorkspaceRequest }
-            | undefined,
         };
         const result = await this.context.run(transaction, async () => {
-          if (isCustomerOperation()) {
-            await requireAccountNotDeleted(this);
-            transaction.checkedAccess = { request: currentWorkspaceRequest() };
-          }
-          const value = await fn();
+          const value = await work();
           if (transaction.mutated && isCustomerOperation())
             await auditWorkspaceMutation(
               this,
@@ -234,21 +254,6 @@ export class PostgresStore implements Storage {
         }
         throw error;
       }
-    });
-  }
-  // Lets one caller at a time do the work with this name, and leaves the rest of
-  // the account free. The work must not use the database: each caller already
-  // holds a connection, so together they could wait for another one forever.
-  async withLock<T>(name: string, work: () => Promise<T>): Promise<T> {
-    if (process.env.LUX_RUNTIME_DATABASE_URL)
-      await requireRestrictedDatabase(this.pool);
-    return withDatabaseClient(this.pool, async (client) => {
-      // A failure discards the connection, which also ends the lock.
-      await client.query("BEGIN");
-      await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [name]);
-      const result = await work();
-      await client.query("COMMIT");
-      return result;
     });
   }
   // Whether this transaction already checked this request's access. The account

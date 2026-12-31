@@ -89,6 +89,14 @@ ${cloneCommand(repository, commit)}
 It leaves out pictures, sound, video, fonts, PDF and ZIP files to save time. A file that git ls-files lists but the folder does not have was left out; it is not a missing file. If you cannot clone it, report that as a blocker and stop.`;
 }
 
+// Every branch of a very large repository would be too much to download.
+const MAX_FETCHED_BRANCHES = 300;
+
+/** How a run that looks for new bugs leaves out those a branch already fixes. */
+export const UNMERGED_FIXES = `The team may already be fixing a bug on a branch that is not merged. Once you have bugs to report, run this in the folder with the code:
+[ "$(git ls-remote --heads origin | wc -l)" -le ${MAX_FETCHED_BRANCHES} ] && git fetch -q --depth 20 --filter=blob:none origin '+refs/heads/*:refs/remotes/origin/*'
+Then, for each bug, run git log --remotes=origin --not HEAD --since=90.days --source --oneline -- followed by the files that are wrong, and read any commit that could be about it with git show. If one fixes the bug, leave the bug out and look for another. If the fetch does nothing or fails, continue without it.`;
+
 const withUserInstructions = (instructions: string, extra?: string) =>
   extra?.trim()
     ? `${instructions}\n\nAdditional user instructions:\n${extra.trim()}`
