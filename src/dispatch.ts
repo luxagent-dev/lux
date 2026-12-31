@@ -6,6 +6,7 @@ import { deliverAuditStreams, pruneWorkspaceAudit } from "./workspace-audit.ts";
 import { pruneIdentityChecks } from "./workspace-identity-checks.ts";
 import { enqueueAutomaticVerification } from "./verification-dispatch.ts";
 import {
+  runFollowUpBatch,
   withAutomationDispatch,
   runScheduleBatch,
 } from "./automation-grants.ts";
@@ -526,14 +527,14 @@ async function dispatchLocked(
 }
 
 // A provider or GitHub can be slow for one customer, so the others don't wait
-// for it. The schedule batch limits how many database connections this holds.
+// for it. The batch limits how many database connections this holds.
 function eachOwner(
   owners: string[],
   deadline: number,
   work: (owner: string) => Promise<void>,
 ) {
-  return runScheduleBatch(
-    owners.map((owner) => ({ owner, id: owner })),
+  return runFollowUpBatch(
+    owners.map((owner) => ({ owner })),
     deadline,
     async ({ owner }) => {
       if (Date.now() <= deadline) await work(owner);

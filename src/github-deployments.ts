@@ -17,6 +17,7 @@ import { appOrigin } from "./agent-oauth.ts";
 import {
   AutomationLookupError,
   requireAutomationAuthority,
+  runFollowUpBatch,
 } from "./automation-grants.ts";
 import {
   ensure,
@@ -41,7 +42,6 @@ import {
   restoreRepositoryAccess,
 } from "./private-repositories.ts";
 import { seal, unseal } from "./secrets.ts";
-import { runScheduleBatch } from "./automation-grants.ts";
 import { deploymentRuleSchema } from "./deployment-inputs.ts";
 import {
   receivePreviewDeployment,
@@ -1193,7 +1193,7 @@ export async function retryDeployments(deadline: number) {
   const failures: unknown[] = [];
   // GitHub can be slow for one customer, so the others don't wait for it. One
   // customer's deployments start in order, because they share its run limits.
-  await runScheduleBatch(
+  await runFollowUpBatch(
     pending.rows.map((row) => ({
       owner: row.owner as string,
       id: row.rule_id as string,
