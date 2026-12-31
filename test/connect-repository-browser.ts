@@ -20,6 +20,7 @@ import { randomUUID } from "node:crypto";
 import type { Page } from "playwright";
 import { enterpriseBrowser } from "./enterprise-browser.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
+import { cancelInvestigation } from "./cancel-investigation.ts";
 import { publicGithub } from "./public-github.ts";
 import { INVESTIGATION_TASK } from "../src/test-defaults.ts";
 import { testMatrix } from "../scripts/test-cases.mjs";
@@ -664,7 +665,7 @@ try {
         .getByText(/^Lux already saved this investigation when you tried/)
         .waitFor();
       assert.equal((await agents()).length, 2);
-      await form.getByRole("button", { name: "Cancel" }).click();
+      await cancelInvestigation(page, form);
 
       // An app is not a page on GitHub.
       const invoices = (await agents()).find(
