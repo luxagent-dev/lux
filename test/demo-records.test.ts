@@ -138,3 +138,23 @@ test("connecting GitHub from empty Agents returns to the repository choice", asy
     { search: "?github=repositories", hash: "agents" },
   );
 });
+
+test("a profile edit is saved in the demo", async () => {
+  const { createServer } = await import("../app/demo/demo-server.ts");
+  let saved = 0;
+  const server = createServer(sample(), () => saved++);
+  const profile = { name: "Maya Chen", photo: null };
+  await server.handle(
+    "PUT",
+    new URL("https://lux.example/api/workspace/profile"),
+    profile,
+  );
+  const reply = await server.handle(
+    "GET",
+    new URL("https://lux.example/api/workspaces"),
+    undefined,
+  );
+  assert(reply.kind === "json");
+  assert.deepEqual((reply.body as { profile?: unknown }).profile, profile);
+  assert.equal(saved, 1);
+});

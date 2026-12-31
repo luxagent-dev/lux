@@ -272,7 +272,7 @@ try {
         x: dialog.x + 1,
         y: dialog.y + 1,
         width: dialog.width - 2,
-        height: dialog.height - 2,
+        height: Math.floor(dialog.height - 2),
       };
       await capture("new-investigation", form);
       if (!write)
@@ -299,24 +299,25 @@ try {
         .first()
         .click();
       await page.locator(".finding-code").first().waitFor();
-      await capture("finding", { x: 554.5, y: 43, width: 693, height: 469 });
+      await capture("finding", { x: 554.5, y: 48, width: 693, height: 726 });
       await page
         .getByRole("button", { name: "More actions", exact: true })
         .click();
       await page.locator(".finding-menu").waitFor();
       await capture("finding-actions", {
         x: 529.5,
-        y: 465,
+        y: 475,
         width: 540,
-        height: 528,
+        height: 518,
       });
       await page.keyboard.press("Escape");
       await openSetting(page, "Connections");
+      await page.getByRole("button", { name: "Manage Slack" }).click();
       await page
         .getByText(/New bugs post to/)
         .first()
         .waitFor();
-      await capture("connections", { x: 256, y: 190, width: 768, height: 390 });
+      await capture("connections", { x: 328, y: 50, width: 800, height: 574 });
       await page.close();
     }
   } finally {

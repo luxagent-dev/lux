@@ -136,17 +136,19 @@ try {
     const settings = personalView.page;
     settings.setDefaultTimeout(15000);
     await app.openSettings(settings, width, "Workspace settings");
-    const control = settings.getByRole("combobox", {
-      name: "Default model",
-      exact: true,
-    });
+    const control = settings.getByRole("button", { name: /^Default model:/ });
     await control.press("Enter");
-    const option = settings.getByRole("option", { name: /Gemini 4 Carbon/ });
+    const option = settings
+      .locator(".mp-options")
+      .getByRole("button", { name: /Gemini 4 Carbon/ });
     await option.waitFor();
     await settings.keyboard.type("Gemini 4 Carbon");
     await option.evaluate((row) => row.scrollIntoView({ block: "center" }));
     assert.equal(
-      await settings.getByRole("option", { name: /Argon/ }).count(),
+      await settings
+        .locator(".mp-options")
+        .getByRole("button", { name: /Argon/ })
+        .count(),
       0,
     );
     // Capture the popup before auditing. Contrast checks scroll each label
@@ -195,7 +197,7 @@ try {
     await view.page.goto(
       new URL(`#run/${run.data.id}`, view.page.url()).toString(),
     );
-    await view.page.getByRole("button", { name: "Run details" }).click();
+    await view.page.getByRole("tab", { name: "Details" }).click();
     const model = view.page.getByText("Gemini 4 Carbon", { exact: true });
     await model.first().waitFor({ timeout: 15000 });
     assert.equal(await view.page.getByText("gemini-4-argon").count(), 0);
@@ -217,7 +219,7 @@ try {
   await history.page.goto(
     new URL(`#run/${run.data.id}`, history.page.url()).toString(),
   );
-  await history.page.getByRole("button", { name: "Run details" }).click();
+  await history.page.getByRole("tab", { name: "Details" }).click();
   await history.page
     .getByText("gemini-4-argon", { exact: true })
     .first()

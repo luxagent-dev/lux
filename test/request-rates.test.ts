@@ -82,8 +82,11 @@ test("published operations count toward the read, search or change allowance", a
     // Invitation previews always count against the signed-in person's allowance.
     const personal =
       method === "POST" && route === "/workspace/invitations/preview";
+    // Searching for an issue changes nothing, but takes permission to link one.
+    const searches =
+      scope === "read" || route === "/findings/{id}/linear/search";
     const expected =
-      method === "GET" ? read : scope === "read" && !personal ? search : change;
+      method === "GET" ? read : searches && !personal ? search : change;
     const samples = route!.includes("{")
       ? ids.map((id) => route!.replace(/\{\w+\}/g, id))
       : [route!];

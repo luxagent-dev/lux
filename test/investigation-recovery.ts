@@ -150,7 +150,9 @@ export async function recoverInvestigation(
     return form;
   };
   const schedule = async (form: Locator) => {
-    await form.getByRole("button", { name: "On a schedule" }).click();
+    const runOn = form.getByLabel("Run on", { exact: true });
+    if (await runOn.count()) await runOn.selectOption("schedule");
+    else await form.getByRole("button", { name: "On a schedule" }).click();
     await form.locator("#f-scheduleTimeZone").selectOption("America/New_York");
     await form.locator("#f-scheduleTime").fill("07:00");
   };
@@ -168,12 +170,24 @@ export async function recoverInvestigation(
   };
   const edge = () =>
     page
-      .locator("#new-investigation .dialog-heading > div:first-child")
+      .locator(
+        "#new-investigation .dialog-heading > div:first-child, #new-investigation.connected-panel > :first-child",
+      )
       .evaluate((e) => e.getBoundingClientRect().left);
+  // Lux kept what a recovery shows, so leaving it asks nothing.
+  const leave = async (tab = page) => {
+    const back = tab.locator(".agent-create header a");
+    if (await back.count()) await back.click();
+    else await tab.keyboard.press("Escape");
+    await tab.locator("#new-investigation").waitFor({ state: "detached" });
+  };
   const save = () => page.locator("#save-investigation");
   const again = () =>
     page.getByRole("button", { name: "Try again", exact: true });
-  const saved = () => page.getByRole("dialog", { name: "Investigation saved" });
+  const saved = (tab = page) =>
+    tab.locator("#new-investigation").filter({
+      has: tab.getByRole("heading", { name: "Investigation saved" }),
+    });
   const another = () => saved().getByRole("button", { name: "Create another" });
   const openSaved = () =>
     saved().getByRole("button", { name: "Open investigation" });
@@ -235,9 +249,11 @@ export async function recoverInvestigation(
     await page.reload();
     form = await open();
     assert.equal(await form.locator("#f-scheduleTime").inputValue(), "07:00");
+    // The first agent starts in a window, and later ones on a page.
+    const pageLeft = await edge();
     await save().click();
     await saved().waitFor();
-    assert.equal(await edge(), left);
+    assert.equal(await edge(), pageLeft);
     assert.deepEqual(await drafts(), []);
     assert.equal(new Set(keys).size, 1);
     await stored(1);
@@ -320,6 +336,7 @@ export async function recoverInvestigation(
     const other = await open(tab);
     await schedule(other);
     await other.locator("#investigation-branch").selectOption("release");
+    await other.getByRole("button", { name: "Limits and permissions" }).click();
     await other.locator("#investigation-cost").fill("9");
     await other.locator("#investigation-minutes").fill("45");
     await other.locator("#f-scheduleTime").fill("09:00");
@@ -328,7 +345,7 @@ export async function recoverInvestigation(
     await committed;
     assert.notEqual(keys.at(-1), keys.at(-2));
     await other.locator("#save-investigation").click();
-    await tab.getByRole("dialog", { name: "Investigation saved" }).waitFor();
+    await saved(tab).waitFor();
     assert.deepEqual(
       await other.locator(".recovery-rows > *").allTextContents(),
       [
@@ -356,15 +373,13 @@ export async function recoverInvestigation(
       await tab.setViewportSize({ width: 320, height: 568 });
       assert(
         await other.evaluate((el) =>
-          [el, ...el.querySelectorAll(".dialog-body,.recovery-rows")].every(
+          [el, ...el.querySelectorAll(".recovery-rows")].every(
             (e) => e.scrollWidth <= e.clientWidth,
           ),
         ),
       );
     }
-    await tab.keyboard.press("Escape");
-    await other.waitFor({ state: "detached" });
-    await tab.locator("#new-agent:focus").waitFor();
+    await leave(tab);
     release();
     await form.waitFor({ state: "detached" });
     assert.equal(keys.at(-1), keys.at(-2));
@@ -409,16 +424,14 @@ export async function recoverInvestigation(
     );
     await stored(5);
     await changed.close();
-    await page.keyboard.press("Escape");
-    await form.waitFor({ state: "detached" });
+    await leave();
 
     loss = "before";
     form = await open();
     await schedule(form);
     await save().click();
     await again().waitFor();
-    await page.keyboard.press("Escape");
-    await form.waitFor({ state: "detached" });
+    await leave();
     // A deliberate submit on a restored form saves on the first press, even
     // if the original request never arrived. The lookup alone cannot create.
     await page.reload();
@@ -453,6 +466,7 @@ export async function recoverInvestigation(
     });
     loss = "gateway";
     form = await open();
+    await form.getByLabel("Run on", { exact: true }).selectOption("now");
     await save().click();
     await again().click();
     await openSaved().click();
@@ -467,8 +481,7 @@ export async function recoverInvestigation(
     await schedule(form);
     await save().click();
     await again().waitFor();
-    await page.keyboard.press("Escape");
-    await form.waitFor({ state: "detached" });
+    await leave();
     await page.clock.setFixedTime(new Date(Date.now() + 30 * 86400000));
     form = await open();
     assert.equal(await form.locator("#f-scheduleTime").count(), 0);

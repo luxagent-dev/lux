@@ -121,8 +121,7 @@ async function oneEdge(page: Page) {
   for (const edge of edges)
     assert(Math.abs(edge - edges[0]!) <= 1, JSON.stringify(edges));
 }
-const dialog = (page: Page) =>
-  page.getByRole("dialog", { name: "New investigation" });
+const dialog = (page: Page) => page.locator("#new-investigation");
 const setup = (page: Page) =>
   page.waitForResponse(
     (response) =>
@@ -348,8 +347,8 @@ try {
       }
       await shot("saved");
 
-      // Both GitHub actions restart on Agents. A completed connection
-      // still opens the picker on Findings.
+      // Both GitHub actions return to Create agent. Keep the Agents
+      // restart hint separate from the repository picker below.
       if (!role) {
         await page.goto(new URL("/#agents", page.url()).href);
         for (const [state, name] of [
@@ -363,9 +362,12 @@ try {
             form.getByRole("button", { name }).click(),
           ]);
           const query = new URL(request.url()).searchParams;
-          assert.equal(query.get("returnTo"), "repositories");
+          assert.equal(query.get("returnTo"), "create-agent");
           assert.equal(query.get("restartFrom"), "agents");
-          await page.keyboard.press("Escape");
+          await page
+            .getByRole("main")
+            .getByRole("link", { name: "Agents", exact: true })
+            .click();
           await form.waitFor({ state: "detached" });
         }
         await page.goto(
@@ -399,6 +401,7 @@ try {
       await branch.waitFor();
       assert.equal(await branch.inputValue(), "next");
       const again = setup(page);
+      await form.getByLabel("Run on", { exact: true }).selectOption("now");
       await form.getByRole("button", { name: "Start investigation" }).click();
       const second = await (await again).json();
       assert.equal(second.project.id, saved.project.id);
@@ -465,6 +468,7 @@ try {
       assert.equal(await branch.count(), 0);
       await shot("form-app");
       const tested = setup(page);
+      await form.getByLabel("Run on", { exact: true }).selectOption("now");
       await form.getByRole("button", { name: "Start investigation" }).click();
       const live = await (await tested).json();
       assert.equal(live.project.origin, "https://staging.example.com");
@@ -665,20 +669,27 @@ try {
       await page.goto(`${origin}/#agents`);
       await page.reload();
       await open("northwind/invoices");
+      await form.getByLabel("Run on", { exact: true }).selectOption("now");
       await start.click();
       await retrySave.waitFor();
-      await page.keyboard.press("Escape");
+      await page.locator(".agent-create header a").click();
       await form.waitFor({ state: "detached" });
       await open("northwind/invoices");
+      await form
+        .getByRole("button", { name: "Limits and permissions" })
+        .click();
       await form.getByLabel("Cost limit (USD)").fill("9");
       await start.click();
-      const recovered = page.getByRole("dialog", {
-        name: "Investigation saved",
+      const recovered = form.filter({
+        has: page.getByRole("heading", { name: "Investigation saved" }),
       });
       await recovered.getByText("9.00", { exact: true }).waitFor();
       assert.equal((await agents()).length, 2);
-      await page.keyboard.press("Escape");
-      await recovered.waitFor({ state: "detached" });
+      await page
+        .getByRole("link", { name: "Agents", exact: true })
+        .first()
+        .click();
+      await form.waitFor({ state: "detached" });
 
       // An app is not a page on GitHub.
       const invoices = (await agents()).find(

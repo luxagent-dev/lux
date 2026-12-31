@@ -384,11 +384,8 @@ try {
   await pause();
   // Connections: email and Jira.
   await openSetting(page, "Connections");
-  const connections = page.getByRole("dialog", {
-    name: "Connections",
-    exact: true,
-  });
-  await connections.getByRole("button", { name: /^Email/ }).click();
+  const connections = page.locator("#connections-dialog");
+  await connections.getByRole("button", { name: "Manage Email" }).click();
   await connections.getByText("reader@fieldwork.example").waitFor();
   await pause();
   await connections
@@ -403,7 +400,7 @@ try {
   assert.deepEqual(emails[0]!.body.to, ["reader@fieldwork.example"]);
   assert.equal(emails[0]!.auth, "Bearer email-test-key");
   await pause();
-  await connections.getByRole("button", { name: /^Jira/ }).click();
+
   await connections
     .getByRole("button", { name: "Connect Jira", exact: true })
     .click();
@@ -423,7 +420,7 @@ try {
     .getByRole("button", { name: "Save Jira", exact: true })
     .click();
   await connections
-    .locator(".connections-pane")
+    .locator(".provider-name")
     .getByText("Fieldwork (FW)")
     .waitFor();
   await pause();
@@ -638,14 +635,7 @@ try {
     await menu.waitFor({ state: "hidden" });
     await audit("inbox");
     await openConnections(view);
-    await view
-      .getByRole("dialog", { name: "Connections" })
-      .getByRole("button", { name: /^Jira/ })
-      .click();
-    await view
-      .locator(".connections-pane")
-      .getByText("Fieldwork (FW)")
-      .waitFor();
+    await view.locator(".provider-name").getByText("Fieldwork (FW)").waitFor();
     await audit("connections");
     await view.close();
     checks.push(
@@ -683,7 +673,5 @@ try {
 
 async function openConnections(view: Page) {
   await openSetting(view, "Connections");
-  await view
-    .getByRole("dialog", { name: "Connections", exact: true })
-    .waitFor();
+  await view.locator("#connections-dialog").waitFor();
 }

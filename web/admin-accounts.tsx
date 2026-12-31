@@ -1,17 +1,19 @@
 "use client";
 
+import { Detail, Timestamp } from "./admin-detail.tsx";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { Button } from "@cloudflare/kumo/components/button";
+import { useEffect, useState } from "react";
+import { Button } from "./arc/button.tsx";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
-import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
+import { Menu as DropdownMenu } from "./arc/menu.tsx";
+import { AdminTabs, AdminValue } from "./admin-tabs.tsx";
+import { SearchField } from "./arc/field.tsx";
 import { Input } from "@cloudflare/kumo/components/input";
-import { Table } from "@cloudflare/kumo/components/table";
+
 import type { AccountDirectory } from "../src/operator-accounts.ts";
 import { moneyText } from "../src/pricing.ts";
 import { AdminDialog, adminRequest, type AdminRequest } from "./admin-form.tsx";
-import { MoreIcon } from "./icons.tsx";
-import { ControlTooltip, LocalDate } from "./ui.tsx";
+import { DownIcon } from "./icons.tsx";
 
 type Account = AccountDirectory["accounts"][number];
 type Company = Account & { company: NonNullable<Account["company"]> };
@@ -29,131 +31,228 @@ export default function AdminAccounts({
   accounts,
   limitReached,
 }: AccountDirectory & { owner: string; csrf: string; canChange: boolean }) {
+  const [kind, setKind] = useState<"all" | "company" | "personal">("all");
+  const filterKey = "lux.admin.accountKind";
+  useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem(filterKey);
+      if (saved === "company" || saved === "personal") setKind(saved);
+    } catch {
+      /* Storage may be disabled. */
+    }
+  }, []);
+  const [now, setNow] = useState<number>();
+  useEffect(() => {
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 60000);
+    return () => clearInterval(timer);
+  }, []);
   const router = useRouter();
   const [search, setSearch] = useState("");
   const [task, setTask] = useState<Task>();
   const wanted = search.trim().toLowerCase();
-  const shown = accounts.filter(({ name, owner: id }) =>
+  const matches = accounts.filter(({ name, owner: id }) =>
     `${name} ${id}`.toLowerCase().includes(wanted),
   );
+  const companies = matches.filter(isCompany);
+  const personal = matches.filter((account) => !isCompany(account));
+  const shown =
+    kind === "company" ? companies : kind === "personal" ? personal : matches;
   const dialog = {
     request: adminRequest(owner, csrf),
     saved: () => router.refresh(),
     close: () => setTask(undefined),
   };
   return (
-    <main className="admin-main admin-people">
+    <main className="admin-main admin-directory">
       <div className="admin-heading">
         <h1>Accounts</h1>
       </div>
-      <Input
-        label="Find an account"
-        placeholder="Email, company or account ID"
-        type="search"
-        autoComplete="off"
-        value={search}
-        onValueChange={setSearch}
-      />
+      <div className="admin-bar">
+        <SearchField
+          label="Find an account"
+          placeholder="Email, company or account ID"
+          value={search}
+          onValueChange={setSearch}
+        />
+        <AdminTabs
+          label="Account type"
+          value={kind}
+          options={
+            [
+              [
+                "all",
+                <>
+                  All <AdminValue>{matches.length}</AdminValue>
+                </>,
+              ],
+              [
+                "company",
+                <>
+                  Companies <AdminValue>{companies.length}</AdminValue>
+                </>,
+              ],
+              [
+                "personal",
+                <>
+                  Personal <AdminValue>{personal.length}</AdminValue>
+                </>,
+              ],
+            ] as const
+          }
+          onChange={(next) => {
+            setKind(next);
+            try {
+              sessionStorage.setItem(filterKey, next);
+            } catch {
+              /* The filter still works for this visit. */
+            }
+          }}
+        />
+      </div>
       {limitReached ? (
-        <p className="admin-people-intro">
-          Showing the {accounts.length} accounts that used Lux last.
-        </p>
+        <p>Showing the {accounts.length} most recently active accounts.</p>
       ) : null}
       {shown.length ? (
-        <Table>
-          <Table.Header>
-            <Table.Row>
-              <Table.Head>Account</Table.Head>
-              <Table.Head>Spending this month</Table.Head>
-              <Table.Head>Runs</Table.Head>
-              <Table.Head>Last active</Table.Head>
-              <Table.Head aria-label="Actions" />
-            </Table.Row>
-          </Table.Header>
-          <Table.Body>
-            {shown.map((account) => (
-              <Table.Row key={account.owner}>
-                <Table.Cell>
-                  {account.name}
-                  {isCompany(account) ? (
-                    <p className="admin-people-intro">Company</p>
-                  ) : null}
-                </Table.Cell>
-                <Table.Cell data-label="Spending this month">
-                  {moneyText(account.limits.usedCents)} of{" "}
-                  {moneyText(account.limits.monthlyCents)}
-                </Table.Cell>
-                <Table.Cell data-label="Runs">
-                  {account.limits.concurrentRuns} at once
-                </Table.Cell>
-                <Table.Cell data-label="Last active">
+        <div className="admin-list" role="table" aria-label="Accounts">
+          <div className="account-row admin-labels" role="row">
+            {[
+              "Account",
+              "Spending this month",
+              "Runs at once",
+              "Last active",
+              "",
+            ].map((label) => (
+              <span key={label} role="columnheader">
+                {label}
+              </span>
+            ))}
+          </div>
+          {shown.map((account) => {
+            const { usedCents, monthlyCents, concurrentRuns } = account.limits;
+            const spent = moneyText(usedCents);
+            const limit = moneyText(monthlyCents);
+            const mins =
+              account.lastActiveAt && now
+                ? Math.max(
+                    0,
+                    Math.floor(
+                      (now - Date.parse(account.lastActiveAt)) / 60000,
+                    ),
+                  )
+                : 0;
+            return (
+              <div className="account-row" role="row" key={account.owner}>
+                <div className="account-identity" role="cell">
+                  <span aria-hidden="true">
+                    {account.name
+                      .split(/[@ ._-]/)
+                      .filter(Boolean)
+                      .slice(0, 2)
+                      .map((word) => word.charAt(0).toUpperCase())
+                      .join("")}
+                  </span>
+                  <div>
+                    <b title={account.name}>{account.name}</b>
+                    <small>{account.company ? "Company" : "Personal"}</small>
+                  </div>
+                </div>
+                <div className="account-spend" role="cell">
+                  <Detail
+                    className="account-budget"
+                    label={`${account.name} spending, ${spent} of ${limit}`}
+                    info={
+                      <Budget used={usedCents} limit={monthlyCents} now={now} />
+                    }
+                  >
+                    {spent} <span>of {limit}</span>
+                    <span className="account-track">
+                      <span
+                        style={{
+                          width:
+                            (monthlyCents
+                              ? Math.min(100, (100 * usedCents) / monthlyCents)
+                              : 0) + "%",
+                        }}
+                      />
+                    </span>
+                  </Detail>
+                </div>
+                <span role="cell" className="account-runs">
+                  {concurrentRuns}
+                  <span> at once</span>
+                </span>
+                <span role="cell" className="account-time">
                   {account.lastActiveAt ? (
-                    <LocalDate value={account.lastActiveAt} />
+                    <Timestamp at={account.lastActiveAt}>
+                      {!now
+                        ? "–"
+                        : mins < 1
+                          ? "Just now"
+                          : mins < 60
+                            ? mins + "m ago"
+                            : mins < 1440
+                              ? Math.floor(mins / 60) + "h ago"
+                              : Math.floor(mins / 1440) + "d ago"}
+                    </Timestamp>
                   ) : (
                     "Never"
                   )}
-                </Table.Cell>
-                <Table.Cell>
+                </span>
+                <div role="cell" className="directory-action">
                   {canChange ? (
-                    <div className="admin-people-actions">
-                      {isCompany(account) ? (
-                        <DropdownMenu>
-                          <ControlTooltip label="Company actions" portal>
-                            <DropdownMenu.Trigger
-                              render={
-                                <Button
-                                  variant="ghost"
-                                  shape="square"
-                                  icon={<MoreIcon />}
-                                  aria-label={`Actions for ${account.name}`}
-                                />
-                              }
-                            />
-                          </ControlTooltip>
-                          <DropdownMenu.Content align="end">
-                            <DropdownMenu.Item
-                              onClick={() =>
-                                setTask({ kind: "limits", account })
-                              }
+                    isCompany(account) ? (
+                      <DropdownMenu>
+                        <DropdownMenu.Trigger
+                          render={
+                            <Button
+                              size="sm"
+                              aria-label={`Actions for ${account.name}`}
                             >
-                              Change limits
-                            </DropdownMenu.Item>
-                            <DropdownMenu.Item
-                              onClick={() =>
-                                setTask({ kind: "signIn", account })
-                              }
-                            >
-                              Company sign-in
-                            </DropdownMenu.Item>
-                            <DropdownMenu.Item
-                              onClick={() =>
-                                setTask({ kind: "billing", account })
-                              }
-                            >
-                              Billing customer
-                            </DropdownMenu.Item>
-                          </DropdownMenu.Content>
-                        </DropdownMenu>
-                      ) : account.userId ? (
-                        <Button
-                          variant="secondary"
-                          aria-label={`Change limits for ${account.name}`}
-                          onClick={() => setTask({ kind: "limits", account })}
-                        >
-                          Change limits
-                        </Button>
-                      ) : null}
-                    </div>
+                              Actions <DownIcon />
+                            </Button>
+                          }
+                        />
+
+                        <DropdownMenu.Content align="end">
+                          <DropdownMenu.Item
+                            onClick={() => setTask({ kind: "limits", account })}
+                          >
+                            Change limits
+                          </DropdownMenu.Item>
+                          <DropdownMenu.Item
+                            onClick={() => setTask({ kind: "signIn", account })}
+                          >
+                            Company sign-in
+                          </DropdownMenu.Item>
+                          <DropdownMenu.Item
+                            onClick={() =>
+                              setTask({ kind: "billing", account })
+                            }
+                          >
+                            Billing customer
+                          </DropdownMenu.Item>
+                        </DropdownMenu.Content>
+                      </DropdownMenu>
+                    ) : account.userId ? (
+                      <Button
+                        size="sm"
+                        aria-label={`Change limits for ${account.name}`}
+                        onClick={() => setTask({ kind: "limits", account })}
+                      >
+                        Change limits
+                      </Button>
+                    ) : null
                   ) : null}
-                </Table.Cell>
-              </Table.Row>
-            ))}
-          </Table.Body>
-        </Table>
+                </div>
+              </div>
+            );
+          })}
+        </div>
       ) : (
         <p role="status">
-          {wanted
-            ? "No account matches. People who only signed up aren't listed."
+          {wanted || kind !== "all"
+            ? "No account matches."
             : "Nobody has used Lux yet."}
         </p>
       )}
@@ -355,5 +454,38 @@ function BillingDialog({
         onValueChange={setCustomerId}
       />
     </AdminDialog>
+  );
+}
+
+function Budget({
+  used,
+  limit,
+  now,
+}: {
+  used: number;
+  limit: number;
+  now?: number;
+}) {
+  const date = new Date(now ?? Date.now()),
+    year = date.getUTCFullYear(),
+    month = date.getUTCMonth();
+  const start = Date.UTC(year, month, 1),
+    end = Date.UTC(year, month + 1, 1);
+  const elapsed = date.getTime() - start;
+  const daily = elapsed > 0 ? (used * 86400000) / elapsed : null;
+  return (
+    <>
+      <strong>{moneyText(Math.max(0, limit - used))} remaining</strong>
+      {daily !== null && (
+        <>
+          <div>Estimated daily spend · {moneyText(daily)}</div>
+          <div>
+            Estimated month total ·{" "}
+            {moneyText((daily * (end - start)) / 86400000)}
+          </div>
+        </>
+      )}
+      <div>Based on this month’s usage and active holds.</div>
+    </>
   );
 }

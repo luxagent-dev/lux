@@ -172,15 +172,13 @@ try {
     // The full path of a new investigation, from the list to the saved agent.
     await page.goto(`${app.origin}/demo#agents`);
     await page.locator("#new-agent:visible").click();
-    const form = page.getByRole("dialog", { name: "New investigation" });
+    const form = page.locator("#new-investigation");
     await form.getByRole("button", { name: /acme\/billing/ }).click();
     await form.getByText("acme/billing is private.").waitFor();
     await form.getByRole("button", { name: "acme/docs" }).click();
     await form.getByLabel("Branch").selectOption("next");
     await page.screenshot({ path: `${output}/${width}-form.png` });
-    await form
-      .getByRole("button", { name: "On a schedule", exact: true })
-      .click();
+    await form.getByLabel("Run on", { exact: true }).selectOption("schedule");
     await form.getByRole("button", { name: "Schedule investigation" }).click();
     await form.waitFor({ state: "detached" });
     await page.getByRole("heading", { level: 1, name: "acme/docs" }).waitFor();

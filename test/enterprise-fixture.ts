@@ -8,6 +8,7 @@ import { database } from "../src/postgres.ts";
 import { hostedAPI, csrf, failure } from "../src/hosted-api.ts";
 import { sessionRequest, customerRequest } from "../src/customer-requests.ts";
 import type { CustomerAccess } from "../src/customer-access.ts";
+import { localStorage } from "./enterprise-storage.ts";
 
 export async function enterpriseFixture(name: string) {
   const input = process.env.LUX_TEST_DATABASE_URL || process.env.DATABASE_URL;
@@ -26,10 +27,9 @@ export async function enterpriseFixture(name: string) {
     APP_ORIGIN: "http://localhost:3100",
     LUX_CSRF_SECRET: randomBytes(32).toString("hex"),
     LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
-    S3_BUCKET: "lux-test",
-    AWS_REGION: "us-east-1",
     CRON_SECRET: "offline-fixture",
   });
+  const storage = await localStorage();
   await migrate(pool);
   const receipts: unknown[] = [];
   const call = async (
@@ -106,6 +106,7 @@ export async function enterpriseFixture(name: string) {
     await pool.end();
     await admin.query(`DROP DATABASE ${databaseName}`);
     await admin.end();
+    storage.close();
   };
   return { pool, call, receipts, close };
 }

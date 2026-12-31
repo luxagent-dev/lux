@@ -16,6 +16,7 @@ When GitHub fails or a billing error stops CI, use the Mac mini (`gavinmini-1`) 
 ## Interface and page design
 
 - Before you change a page, a component, a style, or text people see, read [DESIGN.md](DESIGN.md) in full and follow it. This applies to every agent and every person, for public pages and the dashboard.
+- For dashboard lists and details, use the [Runs and Reviews examples and checks](DESIGN.md#runs-and-reviews). Keep the existing navigation unless the task changes it.
 - Use only the values and components it lists. You must not invent a color, size, corner, shadow, or component.
 - If nothing fits, use the closest component and say so in the pull request.
 - Go through the checklist at the end of DESIGN.md. In the pull request, show screenshots at 390 and 1440px wide next to the homepage or console.

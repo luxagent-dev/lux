@@ -1,3 +1,4 @@
+import { prepareIssueApproval } from "./issue-access.ts";
 import { memberId, personOwner } from "./identity.ts";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
@@ -50,7 +51,11 @@ import type { DeploymentEnvironment } from "./deployment-inputs.ts";
 import { log } from "./operational-logs.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { digest } from "./secrets.ts";
-import { normalizeApiPath } from "./workspace-permissions.ts";
+import {
+  normalizeApiPath,
+  workspacePermission,
+} from "./workspace-permissions.ts";
+import { currentWorkspaceRequest } from "./workspace-request.ts";
 
 // Agents ask for sensitive actions here. A route listed below runs for an
 // agent only after the account owner approves that exact request in the
@@ -110,6 +115,13 @@ async function companyFact(
 }
 
 const routes: Route[] = [
+  {
+    method: "POST",
+    pattern: /^\/projects\/([a-f0-9-]{36})\/issue$/,
+    action: "issue.write",
+    prepare: ({ store, match, access, body }) =>
+      prepareIssueApproval(store, match[1]!, access, body),
+  },
   {
     method: "POST",
     pattern: /^\/findings\/team\/invites$/,
@@ -528,7 +540,10 @@ async function accessName(store: PostgresStore, access: CustomerAccess) {
        UNION ALL
        SELECT name FROM lux_customer_tokens WHERE owner=$1 AND id::text=$2
        LIMIT 1`,
-      [access.owner, access.id],
+      [
+        access.serviceAccountId ? access.owner : (access.actor ?? access.owner),
+        access.id,
+      ],
     )
   ).rows[0];
   return row?.name || "An agent";
@@ -544,9 +559,18 @@ function approvalRequired(row: {
   expires_at: Date;
 }) {
   const url = approvalUrl(row.id);
+  const wait = `/approvals/requests/${row.id}/wait`;
+  // Most agents in a company workspace can't read the approval, so they can't
+  // wait for it either.
+  const context = currentWorkspaceRequest();
+  const canWait =
+    !context?.company ||
+    context.scopes.includes(workspacePermission("GET", wait, context.role));
   return Response.json(
     {
-      error: `Ask the account owner to approve this at ${url}. Then call GET /approvals/requests/${row.id}/wait until waiting is false. If it was approved, repeat the same request.`,
+      error: canWait
+        ? `Ask the account owner to approve this at ${url}. Then call GET ${wait} until waiting is false. If it was approved, repeat the same request.`
+        : `Ask a workspace administrator to approve this at ${url}. Then repeat the same request.`,
       approval: {
         id: row.id,
         action: row.action,
@@ -568,6 +592,7 @@ export type AgentActionGate =
   | { kind: "approval"; response: Response }
   | {
       kind: "approved";
+      issueGrant?: string;
       approverEmail?: string;
       // Gives the approval back when the action fails, so a retry can use it.
       release: () => Promise<void>;
@@ -618,7 +643,16 @@ export async function gateAgentAction(
   });
   const query = [...url.searchParams].sort(([a], [b]) => a.localeCompare(b));
   const requestHash = digest(
-    JSON.stringify(stable([route.action, method, path, query, body ?? null])),
+    JSON.stringify(
+      stable([
+        route.action,
+        method,
+        path,
+        query,
+        body ?? null,
+        ...(route.action === "issue.write" ? [prepared.scope.grant] : []),
+      ]),
+    ),
   );
   const policy = approvalActions[route.action];
   const name = await accessName(store, access);
@@ -681,7 +715,12 @@ export async function gateAgentAction(
       await recordUse();
       return {
         kind: "approved" as const,
-        approverEmail: approved.approver_email || undefined,
+        issueGrant:
+          route.action === "issue.write" ? prepared.scope.grant : undefined,
+        approverEmail:
+          route.action === "issue.write"
+            ? undefined
+            : approved.approver_email || undefined,
         release: async () => {
           await store.query(
             "UPDATE lux_action_approvals SET used_at=NULL WHERE id=$1",

@@ -1,3 +1,5 @@
+import { effectiveFixRule } from "./repair-rules.ts";
+import { repairRevision } from "./repair.ts";
 import { findingCodePattern, findingIdForCode } from "./finding-code.ts";
 import {
   addAlertRecipient,
@@ -76,6 +78,7 @@ import {
 import {
   connectJira,
   createJiraIssue,
+  jiraIssueInputSchema,
   disconnectJira,
   findingJira,
   jiraStatus,
@@ -197,7 +200,7 @@ import { readRunDiagnostics } from "./run-diagnostics.ts";
 import { MODELS, MODEL_IDS, modelPrice, runModel } from "./models.ts";
 import {
   reviewGithub,
-  listReviews,
+  searchReviews,
   decideReview,
   hostedReviewMedia,
   reviewMedia,
@@ -350,6 +353,22 @@ import {
 } from "./repository-address.ts";
 import { planQuickstart } from "./quickstart.ts";
 import { softwareSecretName, isCatalogPlan } from "./software-plan.ts";
+import {
+  issueClients,
+  saveIssueAccess,
+  issueGrant,
+  linkableTeams,
+  auditIssueRequest,
+} from "./issue-access.ts";
+import { issuePreviewInput, tracker } from "./issue-inputs.ts";
+import {
+  destinations,
+  issueSettings,
+  previewIssue,
+  projectIssues,
+  saveIssueRoute,
+  runIssueAction,
+} from "./issue-tracking.ts";
 import { githubIssueReport } from "./github-issue.ts";
 import {
   githubIssueDraft,
@@ -370,6 +389,7 @@ import {
   findingViewWorkspaceSchema,
 } from "./finding-view-inputs.ts";
 import { DatabaseMigrationError, requireCurrentSchema } from "./schema.ts";
+import { IssueNotFound } from "./user-error.ts";
 import { accountCost, runCost, runSourceCosts } from "./costs.ts";
 import { costAlertSettings, monthlyCost, setCostAlert } from "./cost-alerts.ts";
 import {
@@ -392,6 +412,8 @@ import {
   linearStatus,
   linearTeams,
   linkLinearIssue,
+  pendingLinearTeam,
+  recoverLinearIssue,
 } from "./linear.ts";
 import {
   acceptFindingTeamInvite,
@@ -419,6 +441,7 @@ import {
   findingFixStatus,
   markFindingFixed,
   projectWatchesDeploys,
+  findingFixWait,
 } from "./fix-request.ts";
 
 // A run changes when its record, related records, usage, worker, reservation
@@ -545,6 +568,7 @@ export function failure(error: unknown) {
       cause instanceof RateLimitError
         ? { code: cause.code }
         : {}),
+      ...(cause instanceof IssueNotFound ? { clear: cause.clear } : {}),
       error:
         serverFailure &&
         !(cause instanceof OpenAIKeyError) &&
@@ -699,32 +723,35 @@ async function scopedHostedAPI(
         const store = sharedStore || new PostgresStore(owner);
         await requireCurrentSchema(store);
         await requireAccountNotDeleted(store);
-        const gate = access
-          ? await gateAgentAction(store, access, request)
-          : ({ kind: "open" } as const);
-        if (gate.kind === "approval") return gate.response;
-        if (gate.kind === "open")
-          return handleHostedAPI(request, owner, access, store, identity);
-        // The approval is spent only when the action succeeds.
-        try {
-          const response = await handleHostedAPI(
-            request,
-            owner,
-            access,
-            store,
-            gate.approverEmail
-              ? {
-                  userId: memberId(owner),
-                  email: gate.approverEmail,
-                }
-              : identity,
-          );
-          if (!response.ok) await gate.release();
-          return response;
-        } catch (error) {
-          await gate.release();
-          throw error;
-        }
+        return auditIssueRequest(store, access, request, async () => {
+          const gate = access
+            ? await gateAgentAction(store, access, request)
+            : ({ kind: "open" } as const);
+          if (gate.kind === "approval") return gate.response;
+          if (gate.kind === "open")
+            return handleHostedAPI(request, owner, access, store, identity);
+          // The approval is spent only when the action succeeds.
+          try {
+            const response = await handleHostedAPI(
+              request,
+              owner,
+              access,
+              store,
+              gate.approverEmail
+                ? {
+                    userId: memberId(owner),
+                    email: gate.approverEmail,
+                  }
+                : identity,
+              gate.issueGrant,
+            );
+            if (!response.ok) await gate.release();
+            return response;
+          } catch (error) {
+            await gate.release();
+            throw error;
+          }
+        });
       }),
   );
 }
@@ -775,6 +802,7 @@ async function handleHostedAPI(
   access?: CustomerAccess,
   sharedStore?: PostgresStore,
   identity?: { userId: string; email?: string },
+  approvedIssueGrant?: string,
 ): Promise<Response> {
   const store = sharedStore || new PostgresStore(owner),
     path = normalizeApiPath(new URL(request.url).pathname).replace(
@@ -1250,13 +1278,9 @@ async function handleHostedAPI(
   }
   if (path === "/api/reviews/search" && method === "POST") {
     const input = reviewSearchSchema.parse(await jsonBody(request, 1024));
-    const { api } = await reviewGithub(store, {
-      installationId: input.installationId,
-      repository: input.repository,
-    });
     return send(
       hostedReviewMedia(
-        await listReviews(api, input),
+        await searchReviews(store, input),
         input.installationId,
         access ? "/api/v1" : "/api",
         access ? undefined : store.owner,
@@ -1264,16 +1288,12 @@ async function handleHostedAPI(
     );
   }
   if (path === "/api/reviews/decision" && method === "POST") {
-    const input = reviewDecisionSchema.parse(await jsonBody(request, 4096));
+    const input = reviewDecisionSchema.parse(await jsonBody(request, 32768));
     const { api } = await reviewGithub(store, {
       installationId: input.installationId,
       repository: input.repository,
     });
-    // GitHub answers slowly, so only this pull request waits for it.
-    return store.withLock(
-      `review:${input.repository}:${input.number}`,
-      async () => send(await decideReview(api, input)),
-    );
+    return send(await decideReview(api, input, store));
   }
   if (path === "/api/repositories/branches" && method === "GET") {
     const { repository, link } = repositoryBranchesSchema.parse(
@@ -1776,6 +1796,10 @@ async function handleHostedAPI(
         workflow: workflow.states,
         fixStatus,
         fixDeploys,
+        fixWait:
+          fixStatus?.state === "waiting_for_deploy" && fixDeploys
+            ? await findingFixWait(workspace, finding)
+            : undefined,
       });
     }
     if (queueItem[2] === "activity" && method === "GET")
@@ -1799,6 +1823,89 @@ async function handleHostedAPI(
   }
   if (fixRequestId && !fixRequest[2] && method === "DELETE")
     return send(await cancelFixRequest(store, fixRequestId, userId));
+  if (path === "/api/issue-access" && method === "GET") {
+    ensure(!access, "Manage issue access in the dashboard.", 403);
+    return send(await issueClients(store));
+  }
+  if (access?.transport === "mcp") {
+    ensure(
+      !(method === "PUT" && /^\/api\/projects\/[^/]+\/linear$/.test(path)) &&
+        !(
+          method !== "GET" && /^\/api\/integrations\/(jira|linear)$/.test(path)
+        ) &&
+        path !== "/api/issue-tracking/destinations",
+      "Manage trackers in the dashboard.",
+      403,
+    );
+  }
+  if (path === "/api/issue-tracking" && method === "GET")
+    return send(await issueSettings(store));
+  if (path === "/api/issue-tracking/destinations" && method === "GET")
+    return send(
+      await destinations(store, tracker.parse(operationQuery(request).tracker)),
+    );
+  const issues = path.match(
+    /^\/api\/projects\/([a-f0-9-]{36})\/(issue-tracking|issue-access|issue-preview|issue)$/,
+  );
+  if (issues) {
+    const projectId = issues[1]!;
+    // Queue members file in the tracker the queue's owner chose, as with the
+    // finding shortcuts. An agent's access stays in its own workspace.
+    const issueStore = (findingId: string) =>
+      access ? store : storeForFindingMember(store, owner, userId, findingId);
+    if (issues[2] === "issue-access" && method === "PUT") {
+      ensure(!access, "Manage issue access in the dashboard.", 403);
+      return send(
+        await saveIssueAccess(store, projectId, await jsonBody(request, 1024)),
+      );
+    }
+    if (issues[2] === "issue-tracking") {
+      if (method === "GET") return send(await projectIssues(store, projectId));
+      if (method === "PUT") {
+        ensure(!access, "Change issue settings in the dashboard.", 403);
+        return send(
+          await saveIssueRoute(store, projectId, await jsonBody(request, 2048)),
+        );
+      }
+    }
+    if (method === "POST" && issues[2] === "issue-preview") {
+      const { findingId } = issuePreviewInput.parse(
+        await jsonBody(request, 512),
+      );
+      return send(
+        await previewIssue(await issueStore(findingId), projectId, findingId),
+      );
+    }
+    if (method === "POST" && issues[2] === "issue") {
+      const authorize = access
+        ? async () => {
+            ensure(
+              approvedIssueGrant &&
+                (await issueGrant(store, projectId, access)) ===
+                  approvedIssueGrant,
+              "Request approval again.",
+              403,
+            );
+          }
+        : undefined;
+      const input = await jsonBody(request, 1024);
+      const { findingId } = issuePreviewInput.strip().parse(input);
+      const workspace = await issueStore(findingId);
+      return send(
+        await runIssueAction(
+          workspace,
+          projectId,
+          input,
+          authorize,
+          access
+            ? undefined
+            : () => asQueueMember(workspace, userId, async () => {}),
+          !access && workspace.owner === owner,
+        ),
+      );
+    }
+    ensure(false, "Method not allowed.", 405);
+  }
   const codeId = path.match(/^\/api\/findings\/([a-f0-9-]{36})\/code$/)?.[1];
   if (codeId && method === "GET") {
     // A chat would copy the code to its own servers.
@@ -1819,6 +1926,18 @@ async function handleHostedAPI(
       userId,
       githubIssueId,
       { readsFinding: true },
+    );
+    ensure(
+      !(
+        await workspace.query(
+          `SELECT FROM lux_records f JOIN lux_issue_routes r
+             ON r.owner=f.owner AND r.project_id::text=f.data->>'projectId'
+           WHERE f.owner=$1 AND f.kind='finding' AND f.id=$2`,
+          [workspace.owner, githubIssueId],
+        )
+      ).rowCount,
+      "Use the project's issue preview.",
+      409,
     );
     const report = await githubIssueReport(workspace, githubIssueId);
     if (method === "GET") return send(report);
@@ -1866,7 +1985,13 @@ async function handleHostedAPI(
     if (method === "GET")
       return send(await findingJira(workspace, jiraFinding));
     if (method === "POST") {
+      ensure(
+        access?.transport !== "mcp",
+        "Use the project issue preview and request approval.",
+        403,
+      );
       const input = await jsonBody(request, 256);
+      if (access) jiraIssueInputSchema.parse(input);
       return send(
         await createJiraIssue(workspace, jiraFinding, input, () =>
           asQueueMember(workspace, userId, async () => {}),
@@ -1916,9 +2041,27 @@ async function handleHostedAPI(
       allowedTeamId = destination.id;
     }
     const suffix = linearFinding[2];
+    const route = (
+      await workspace.query(
+        `SELECT r.tracker,r.destination,r.label,j.issue_key AS key,j.issue_url AS url
+      FROM lux_records f JOIN lux_issue_routes r ON r.owner=f.owner AND r.project_id::text=f.data->>'projectId'
+      LEFT JOIN lux_jira_links j ON j.owner=f.owner AND j.finding_id=f.id
+      WHERE f.owner=$1 AND f.kind='finding' AND f.id=$2`,
+        [workspace.owner, id],
+      )
+    ).rows[0];
+    if (route && (suffix === "search" || suffix === "teams")) {
+      ensure(
+        route.tracker === "linear",
+        "This project does not use Linear.",
+        409,
+      );
+      allowedTeamId = route.destination;
+    }
     if (suffix === "context" && method === "GET")
       return send({
         ...(await findingLinearContext(workspace, id)),
+        route,
         canSaveDefault:
           workspace.owner === owner &&
           (!access || access.scopes.includes("credentials")),
@@ -1927,21 +2070,52 @@ async function handleHostedAPI(
       return send(await linearTeams(workspace, allowedTeamId));
     if (suffix === "search" && method === "POST") {
       const input = linearSearchSchema.parse(await jsonBody(request, 1024));
-      return send(await linearIssues(workspace, input.query, allowedTeamId));
+      let teams = allowedTeamId ? [allowedTeamId] : undefined;
+      if (route || access?.transport === "mcp") {
+        const { projectId } = await workspace.get("finding", id);
+        teams = await linkableTeams(workspace, access, projectId);
+        ensure(teams?.length, "Choose a private Linear team.", 409);
+      }
+      return send(await linearIssues(workspace, input.query, teams));
     }
     if (!suffix && method === "GET")
       return send(await linearLink(workspace, id));
     if (!suffix && method === "POST") {
+      if (access?.transport === "mcp") {
+        const link = await linearLink(workspace, id);
+        ensure(
+          link,
+          "Use the project issue preview and request approval.",
+          403,
+        );
+        return send(link);
+      }
       const input = linearFindingInputSchema.parse(
         await jsonBody(request, 1024),
       );
+      const member = () => asQueueMember(workspace, userId, async () => {});
+      if (!("issueId" in input) && !access && allowedTeamId) {
+        // A person can find the issue in a team the project has left. Agents
+        // keep to the project's team.
+        const team = await pendingLinearTeam(workspace, id);
+        if (team && team !== allowedTeamId)
+          return send(await recoverLinearIssue(workspace, id, member), 201);
+      }
       return send(
         "issueId" in input
-          ? await linkLinearIssue(workspace, id, input, allowedTeamId, (work) =>
-              asQueueMember(workspace, userId, work),
+          ? await linkLinearIssue(
+              workspace,
+              id,
+              input,
+              allowedTeamId ? [allowedTeamId] : undefined,
+              (work) => asQueueMember(workspace, userId, work),
             )
-          : await createLinearIssue(workspace, id, input, allowedTeamId, () =>
-              asQueueMember(workspace, userId, async () => {}),
+          : await createLinearIssue(
+              workspace,
+              id,
+              input,
+              allowedTeamId,
+              member,
             ),
         201,
       );
@@ -1958,6 +2132,7 @@ async function handleHostedAPI(
         await linearIssues(
           store,
           new URL(request.url).searchParams.get("query") || "",
+          await linkableTeams(store, access),
         ),
       );
     if (path === "/api/integrations/linear" && method === "DELETE")
@@ -2034,22 +2209,43 @@ async function handleHostedAPI(
   if (repairProject && method === "GET")
     return send(await repairStatus(store, repairProject));
   if (repairProject && method === "PUT") {
-    const project = await store.get("project", repairProject);
+    const expected = request.headers.get("if-match");
+    const readProject = async () => {
+      const project = await store.get("project", repairProject);
+      ensure(
+        !expected || expected === repairRevision(project),
+        "Project settings changed. Reload before saving.",
+        412,
+      );
+      return project;
+    };
+    const project = await readProject();
     const settings = repairSettingsSchema.parse(await jsonBody(request));
-    ensure(
-      !settings.enabled || !project.privateRepository,
-      PRIVATE_FIX_MESSAGE,
-      409,
-    );
+    const checkRepository = (current: typeof project) =>
+      ensure(
+        !settings.enabled || !current.privateRepository,
+        PRIVATE_FIX_MESSAGE,
+        409,
+      );
+    checkRepository(project);
     if (settings.enabled)
       await repairRepository(store, settings, settings.repository);
-    await store.update("project", project.id, {
-      repairSettings: settings,
-      repairEnabledAt: settings.enabled
-        ? project.repairSettings?.enabled && project.repairEnabledAt
-          ? project.repairEnabledAt
-          : new Date().toISOString()
-        : undefined,
+    // Validate GitHub outside the account lock, then check the revision
+    // and use the latest project in the transaction that saves the choice.
+    await store.transaction(async () => {
+      const current = await readProject();
+      checkRepository(current);
+      await store.update("project", current.id, {
+        repairSettings: settings,
+        repairEnabledAt:
+          settings.enabled && !settings.manualOnly
+            ? current.repairSettings?.enabled &&
+              !current.repairSettings.manualOnly &&
+              current.repairEnabledAt
+              ? current.repairEnabledAt
+              : new Date().toISOString()
+            : undefined,
+      });
     });
     return send(await repairStatus(store, repairProject));
   }
@@ -2836,6 +3032,7 @@ async function handleHostedAPI(
         runSource,
         input.paymentMethod,
         { id: input.providerKeyId, revision: input.providerKeyRevision },
+        input.fixPreference,
       );
       const advice = await adviceFor(await store.get("agent", id));
       return started.kind === "started"
@@ -3197,6 +3394,7 @@ async function handleHostedAPI(
     }
     return send({
       ...advice,
+      fixRule: effectiveFixRule(policyProject.repairSettings, policyAgent.id),
       ready:
         result.ready && !result.checks.some((check) => check.status === "fail"),
       model: runModel(result.agent.model),

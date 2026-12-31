@@ -1844,6 +1844,103 @@
         }
       }
     },
+    "/projects/{id}/issue-tracking": {
+      "get": {
+        "x-permission": "read",
+        "x-roles": ["Administrator", "Operator", "Viewer"],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/projects/{id}/issue-preview": {
+      "post": {
+        "x-permission": "read",
+        "x-roles": ["Administrator", "Operator", "Viewer"],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "findingId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  }
+                },
+                "required": ["findingId"],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/projects/{id}/issue": {
+      "post": {
+        "x-permission": "write",
+        "x-roles": ["Administrator", "Operator"],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "findingId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "preview": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "issueId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  }
+                },
+                "required": ["findingId", "preview"],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
     "/agents/{id}/runs": {
       "post": {
         "x-permission": "run",
@@ -1865,6 +1962,10 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "fixPreference": {
+                    "type": "string",
+                    "enum": ["manual", "critical"]
+                  },
                   "paymentMethod": {
                     "type": "string",
                     "enum": ["prepaid", "customer_key"]
@@ -1908,6 +2009,10 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "fixPreference": {
+                    "type": "string",
+                    "enum": ["manual", "critical"]
+                  },
                   "paymentMethod": {
                     "type": "string",
                     "enum": ["prepaid", "customer_key"]

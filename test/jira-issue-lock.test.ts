@@ -1,7 +1,7 @@
 // Failures: nothing else in the account can save while Jira creates or looks for
-// an issue; two requests for one bug create two issues, or one of them fails; two
-// requests that repeat an old attempt both create an issue; a bug or an account
-// deleted during the wait gets a link; a refusal or a lost answer is not
+// an issue; two requests for one bug create two issues, or one of them fails; an
+// old attempt is sent again, or its issue isn't linked once Jira shows it; access
+// lost while Jira answers still saves a link; a bug or an account deleted during the wait gets a link; a refusal or a lost answer is not
 // remembered; a deadlock between the bug's lock and the account's.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -19,6 +19,7 @@ test(
     const locked = { search: [] as boolean[], issue: [] as boolean[] };
     let during: undefined | (() => Promise<unknown>);
     let created = 0;
+    let visible = "";
     let answer: "created" | "refused" | "lost" = "created";
     // Another save can hold the account for a moment, but not for this long.
     const isLocked = async () => {
@@ -49,7 +50,14 @@ test(
       locked[kind].push(held);
       if (!held) await during?.();
       await new Promise((done) => setTimeout(done, 30));
-      if (kind === "search") return reply(200, { issues: [], isLast: true });
+      if (kind === "search") {
+        const mark = { type: "link", attrs: { href: visible } };
+        const description = { content: [{ content: [{ marks: [mark] }] }] };
+        return reply(200, {
+          issues: visible ? [{ key: "FW-11", fields: { description } }] : [],
+          isLast: true,
+        });
+      }
       if (answer === "refused") return reply(400, {});
       created++;
       if (answer === "lost") return res.destroy();
@@ -68,6 +76,7 @@ test(
         apiToken: "synthetic-token",
         projectKey: "FW",
       });
+      const projectId = await f.save("project", { name: "Shop" }, owner);
       const finding = () =>
         f.save(
           "finding",
@@ -76,7 +85,7 @@ test(
             surface: "Cart",
             status: "confirmed",
             severity: "high",
-            projectId: randomUUID(),
+            projectId,
             runId: randomUUID(),
             evidenceIds: [],
           },
@@ -131,13 +140,38 @@ test(
       assert.equal(attempt.state, "uncertain");
       answer = "created";
       assert.equal(created, 11);
-      await assert.rejects(send(lost), /Try again in a minute/);
+      await assert.rejects(send(lost), /has not confirmed this request/);
       assert.equal(created, 11);
-      // Later, two requests at once repeat it once.
+      // Later requests look again, and never send it again.
       await old(lost);
       const again = await Promise.allSettled([send(lost), send(lost)]);
-      assert(again.some((result) => result.status === "fulfilled"));
-      assert.equal(created, 12);
+      assert(again.every((result) => result.status === "rejected"));
+      assert.equal(created, 11);
+      assert.deepEqual(await saved("lux_jira_links", lost), []);
+      // Settings that change while Jira looks for it keep it unlinked.
+      const source = `${process.env.APP_ORIGIN}/#finding/${lost}`;
+      visible = source;
+      const settings = randomUUID();
+      during = async () => {
+        during = undefined;
+        await f.pool.query(
+          `INSERT INTO lux_issue_routes(owner,project_id,actor,tracker,destination,label,connection,mode,revision)
+           VALUES($1,$2,$1,'jira','FW','Fieldwork','other','manual',$3)`,
+          [owner, projectId, settings],
+        );
+      };
+      await assert.rejects(send(lost), /issue settings/);
+      assert.deepEqual(await saved("lux_jira_links", lost), []);
+      await f.pool.query("DELETE FROM lux_issue_routes WHERE revision=$1", [
+        settings,
+      ]);
+      // Two requests at once link it once Jira shows it.
+      const found = await Promise.all([send(lost), send(lost)]);
+      assert.deepEqual(
+        found.map((link) => link.key),
+        ["FW-11", "FW-11"],
+      );
+      assert.equal(created, 11);
       assert.equal((await saved("lux_jira_links", lost)).length, 1);
 
       // A bug or an account that is deleted meanwhile gets no link.

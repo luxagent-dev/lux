@@ -352,7 +352,7 @@ try {
     const runNow = async (id: string) => {
       await page.goto(`${app.origin}/#agent/${id}`);
       await page
-        .getByRole("heading", { name: "This agent", exact: true })
+        .getByRole("heading", { name: "Configuration", exact: true })
         .waitFor();
       await page.getByRole("button", { name: "Run now" }).first().click();
     };

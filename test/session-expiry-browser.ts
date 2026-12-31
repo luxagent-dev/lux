@@ -155,7 +155,9 @@ try {
           .getByRole("link", { name: "Checkout recovery", exact: true })
           .waitFor();
         if (modal) {
-          await page.locator("#new-agent").click();
+          await page
+            .getByRole("button", { name: "Filter", exact: true })
+            .click();
           await page.getByRole("dialog").waitFor();
         }
         let reads = 0;

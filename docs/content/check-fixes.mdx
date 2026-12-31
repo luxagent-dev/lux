@@ -5,6 +5,24 @@ description: Have Lux confirm that a bug is gone, and keep it from coming back.
 
 A check is a short run that looks for one bug. For code, another agent reads the newest commit. For a running app, it repeats the saved steps.
 
+## After merging a fix
+
+Merging a [Lux pull request](/github#review-draft-fixes) can start one paid check for that revision.
+
+For a running app, Lux waits for deployment if the project has an active production rule for the same repository as the pull request. The deployment must succeed and include the merged commit.
+
+For code or an app without a matching rule, the check can start at merge.
+
+## How many checks can start?
+
+Each rule can start up to five automatic fix checks per production deployment. Merged fixes and findings you marked fixed share those five checks.
+
+A check counts only when it starts. If an agent is busy, a later retry counts toward the same limit when it starts.
+
+## Check a fix yourself
+
+If you can run agents, open the finding and select **Check now**. Check now is unavailable while the agent is busy. Your usual spending and run limits apply.
+
 ## After you fix a bug
 
 Open the finding, then **More actions**, and select **Mark fixed**. Select **Check now** when the fix is on the branch that Lux reads.

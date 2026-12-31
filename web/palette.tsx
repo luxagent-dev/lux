@@ -1,4 +1,7 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { dashboardAddress } from "./address";
+import { CommandPalette } from "./uiarc/command-palette/command-palette";
+import { SettingsIcon } from "./icons";
+import { useEffect, useState, type ReactNode } from "react";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { containTabFocus, useInertBackground } from "./ui.tsx";
 import { AgentIcon, FolderIcon, SearchIcon as FindIcon } from "./icons.tsx";
@@ -18,6 +21,7 @@ type Entry = {
   id: string;
   label: string;
   note?: string;
+  keywords?: string[];
   icon?: ReactNode;
   open: () => void;
 };
@@ -45,18 +49,18 @@ export function Palette({
   actions: PaletteAction[];
   close: () => void;
 }) {
-  const id = useId();
   const [typed, setTyped] = useState("");
   const [found, setFound] = useState<{ query: string; queue: FindingQueue }>();
-  const [failed, setFailed] = useState(false);
-  const [at, setAt] = useState(0);
+  const [failedQuery, setFailed] = useState<string>();
+
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
-  const list = useRef<HTMLDivElement>(null);
+
   useInertBackground(frame);
   const query = typed.trim();
   const delay = useTypingDelay(query, 150);
   useEffect(() => {
     let live = true;
+    setFailed(undefined);
     const timer = window.setTimeout(() => {
       void request<FindingQueue>("/api/findings/search", "POST", {
         search: query.slice(0, 200),
@@ -71,10 +75,10 @@ export function Palette({
         .then((queue) => {
           if (!live) return;
           setFound({ query, queue });
-          setFailed(false);
+          setFailed(undefined);
         })
         .catch(() => {
-          if (live) setFailed(true);
+          if (live) setFailed(query);
         });
     }, delay());
     return () => {
@@ -92,6 +96,54 @@ export function Palette({
       : query
         ? (queue?.items ?? []).filter((item) => has(item.title))
         : [];
+  const permitted = (key: string) => state.permissions?.includes(key) ?? true;
+  const focusField = (id: string) => {
+    navigate("workspace/general");
+    const find = () => {
+      if (!dashboardAddress().startsWith("#workspace/general")) return false;
+      const field = document.getElementById(id);
+      if (!field || field.matches(":disabled")) return false;
+      field.focus({ preventScroll: true });
+      field.scrollIntoView({ block: "center" });
+      return true;
+    };
+    if (find()) return;
+    const observer = new MutationObserver(() => {
+      if (find()) observer.disconnect();
+    });
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["disabled"],
+    });
+    setTimeout(() => observer.disconnect(), 3000);
+  };
+  const fields =
+    state.hosted && permitted("admin")
+      ? [
+          ["runs", "Concurrent runs", "parallel agents limit"],
+          ["spending", "Monthly spending limit", "budget cost dollars"],
+          ["retention", "Keep evidence (days)", "retention delete evidence"],
+          ["minutes", "Verification time (minutes)", "timeout checks"],
+        ].map(([id, label, terms]) => ({
+          id: "general-" + id,
+          label: label!,
+          note: "General",
+          keywords: terms!.split(" "),
+          icon: <SettingsIcon />,
+          open: () =>
+            focusField(
+              id === "spending" ? "account-monthly-limit" : "general-" + id,
+            ),
+        }))
+      : [];
+  const destinations = [
+    ["general", "General", permitted("admin")],
+    ["issue-tracking", "Issue tracking", state.hosted && permitted("read")],
+    ["issue-access", "MCP access", state.hosted && permitted("credentials")],
+    ["members", "Members", !!state.permissions && permitted("read")],
+  ] as const;
   const groups: Group[] = [
     {
       name: "Findings",
@@ -144,9 +196,30 @@ export function Palette({
         })),
     },
     {
+      name: "Settings",
+      entries: [
+        ...destinations
+          .filter(([, , show]) => show)
+          .map(([section, label]) => ({
+            id: "settings-" + section,
+            label,
+            icon: <SettingsIcon />,
+            open: () => navigate("workspace/" + section),
+          })),
+        ...fields,
+      ],
+    },
+    {
       name: "Go to",
       entries: actions
-        .filter((action) => has(action.label))
+        .filter(
+          ({ label }) =>
+            !(
+              (label === "Usage and billing" && !permitted("billing")) ||
+              (["AI provider keys", "Credentials"].includes(label) &&
+                !permitted("credentials"))
+            ),
+        )
         .map((action) => ({
           id: action.label,
           label: action.label,
@@ -155,21 +228,9 @@ export function Palette({
         })),
     },
   ].filter((group) => group.entries.length);
-  const entries = groups.flatMap((group) => group.entries);
-  const active = entries[Math.min(at, entries.length - 1)];
-  const option = (entry: Entry) => `${id}-${entry.id.replace(/\W/g, "-")}`;
-  const choose = (entry: Entry) => {
-    close();
-    // The palette lets go of the focus before the next screen takes it.
-    requestAnimationFrame(entry.open);
-  };
-  const activeOption = active ? option(active) : undefined;
-  useEffect(() => {
-    if (activeOption)
-      list.current
-        ?.querySelector(`#${CSS.escape(activeOption)}`)
-        ?.scrollIntoView({ block: "nearest" });
-  }, [activeOption]);
+  const entries = groups.flatMap((group) =>
+    group.entries.map((entry) => ({ ...entry, group: group.name })),
+  );
   return (
     <Dialog.Root open onOpenChange={(open) => !open && close()}>
       <Dialog className="palette">
@@ -179,83 +240,38 @@ export function Palette({
           onKeyDown={containTabFocus}
         >
           <Dialog.Title className="sr-only">Search</Dialog.Title>
-          <div className="palette-field">
-            <FindIcon size={17} />
-            {/* design-system: native input: the field fills the palette's top row and drives the list below. */}
-            <input
-              // The palette opens to be typed in.
-              // oxlint-disable-next-line jsx-a11y/no-autofocus
-              autoFocus
-              type="search"
-              role="combobox"
-              aria-label="Search findings, agents, projects and pages"
-              aria-expanded
-              aria-controls={`${id}-list`}
-              aria-activedescendant={activeOption}
-              placeholder="Search"
-              maxLength={200}
-              value={typed}
-              onChange={(event) => {
-                setTyped(event.target.value);
-                setAt(0);
-              }}
-              onKeyDown={(event) => {
-                const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
-                if (step && entries.length) {
-                  event.preventDefault();
-                  setAt(
-                    (Math.min(at, entries.length - 1) + step + entries.length) %
-                      entries.length,
-                  );
-                } else if (event.key === "Enter" && active) {
-                  event.preventDefault();
-                  choose(active);
-                }
-              }}
-            />
-          </div>
-          <div
-            ref={list}
-            id={`${id}-list`}
-            className="palette-list"
-            role="listbox"
-            aria-label="Results"
-          >
-            {groups.map((group) => (
-              <div role="group" aria-label={group.name} key={group.name}>
-                <div className="arc-menu-label" aria-hidden="true">
-                  {group.name}
-                </div>
-                {group.entries.map((entry) => (
-                  <div
-                    key={entry.id}
-                    id={option(entry)}
-                    role="option"
-                    aria-selected={entry === active}
-                    className="arc-item"
-                    data-highlighted={entry === active || undefined}
-                    onPointerMove={() => {
-                      const index = entries.indexOf(entry);
-                      if (index !== at) setAt(index);
-                    }}
-                    onClick={() => choose(entry)}
-                  >
-                    {entry.icon}
-                    <span className="palette-label">{entry.label}</span>
-                  </div>
-                ))}
-              </div>
-            ))}
-          </div>
-          {failed ? (
-            <p className="palette-note" role="alert">
+          <CommandPalette
+            autoFocus
+            label="Search"
+            pending={found?.query !== query && failedQuery !== query}
+            failed={failedQuery === query}
+            placeholder="Search Lux"
+            onQueryChange={setTyped}
+            onClose={close}
+            items={entries.map(
+              ({ group, label, id, note, icon, keywords }) => ({
+                id: encodeURIComponent(group + "-" + id),
+                label,
+                description: note,
+                group,
+                icon,
+                keywords: group === "Findings" ? query.split(/\s+/) : keywords,
+              }),
+            )}
+            onSelect={({ id }) => {
+              const entry = entries.find(
+                (item) => encodeURIComponent(item.group + "-" + item.id) === id,
+              );
+              if (!entry) return;
+              close();
+              requestAnimationFrame(entry.open);
+            }}
+          />
+          {failedQuery === query && (
+            <p role="alert" className="palette-note">
               Findings could not be searched. Try again.
             </p>
-          ) : !entries.length && found?.query === query ? (
-            <p className="palette-note" role="status">
-              Nothing matches “{query}”.
-            </p>
-          ) : null}
+          )}
         </div>
       </Dialog>
     </Dialog.Root>

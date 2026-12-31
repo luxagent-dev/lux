@@ -155,6 +155,24 @@ export function reviewApproval(
     saved.delete(label);
     return value;
   };
+  if (action === "issue.write") {
+    return {
+      question: saved.has("Link Linear issue")
+        ? "Link a Linear issue"
+        : saved.has("Create issue")
+          ? "Create an issue"
+          : policy.question,
+      details: facts.map(({ label, value }) => ({
+        label:
+          label === "Create issue"
+            ? "Issue body"
+            : label === "Link Linear issue"
+              ? "Linear issue ID"
+              : label,
+        value,
+      })),
+    };
+  }
   const named = [...policy.question.matchAll(/\{([^}]+)\}/g)].map(
     (match) => match[1]!,
   );

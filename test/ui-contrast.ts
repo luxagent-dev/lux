@@ -55,8 +55,28 @@ export async function reviewUnmeasuredContrast(
         let receiver: Element | null = el;
         while (receiver && getComputedStyle(receiver).pointerEvents === "none")
           receiver = receiver.parentElement;
+        // The active settings tab paints its background on a moving child.
+        // Count its actual color only when it has settled behind the label.
+        const indicator = el.matches('.arc-sections a[aria-current="page"]')
+          ? el.querySelector(":scope > .settings-indicator")
+          : null;
+        if (indicator) {
+          const layer = indicator.getBoundingClientRect();
+          if (
+            !(Number(getComputedStyle(indicator).zIndex) < 0) ||
+            Math.abs(layer.left - rect.left) > 1 ||
+            Math.abs(layer.top - rect.top) > 1 ||
+            Math.abs(layer.right - rect.right) > 1 ||
+            Math.abs(layer.bottom - rect.bottom) > 1
+          )
+            throw new Error("The settings indicator is not behind its tab.");
+        }
         const backgrounds = [];
-        for (let node: Element | null = el; node; node = node.parentElement) {
+        for (
+          let node: Element | null = indicator ?? el;
+          node;
+          node = node.parentElement
+        ) {
           const color = getComputedStyle(node).backgroundColor;
           if (color !== "rgba(0, 0, 0, 0)" && color !== "transparent")
             backgrounds.push(color);
@@ -90,7 +110,11 @@ export async function reviewUnmeasuredContrast(
             .reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i]!, 0);
         const [a, b] = colors.map(luminance);
         let normal = true;
-        for (let node: Element | null = el; node; node = node.parentElement) {
+        for (
+          let node: Element | null = indicator ?? el;
+          node;
+          node = node.parentElement
+        ) {
           const x = getComputedStyle(node);
           if (
             x.opacity !== "1" ||
@@ -106,8 +130,9 @@ export async function reviewUnmeasuredContrast(
           background,
           opaque,
           normal,
-          unobstructed:
-            receiver === el
+          unobstructed: indicator
+            ? top === el || top === indicator
+            : receiver === el
               ? boxed.contains(top)
               : !!receiver && top === receiver,
           ratio: (Math.max(a!, b!) + 0.05) / (Math.min(a!, b!) + 0.05),

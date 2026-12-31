@@ -10,6 +10,7 @@ import {
   testMatrix,
   testParts,
 } from "../scripts/test-cases.mjs";
+import { checkSettingsReturn } from "./findings-page.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { keptPageScript } from "../web/kept-page.ts";
@@ -696,6 +697,7 @@ try {
     );
     const page = await context.newPage();
     page.setDefaultTimeout(15_000);
+    await checkSettingsReturn(page, urlFor("runs"), width === 390);
     await restartConnection(page, slug, workspace || owner);
     // The Linear return opens the finding. Start the list tests with it
     // unread again so the Unread only filter has a matching row.
