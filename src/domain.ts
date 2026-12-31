@@ -1389,10 +1389,39 @@ export function sameEndpoint(
     b = new URL(right, origin);
   return a.origin === b.origin && a.pathname === b.pathname;
 }
-export function scopeOverlap(a: Snapshot, b: Snapshot): boolean {
-  // Runs that only read a repository can't disturb each other.
-  if (projectRepository(a.project) && projectRepository(b.project))
-    return false;
+type Scope = Snapshot & Pick<Run, "investigation"> & { oneBug?: boolean };
+export function runScope(run: Run): Scope {
+  return {
+    ...run.snapshot,
+    investigation: run.investigation,
+    oneBug: Boolean(run.nativeCheck || run.fixCheck || run.repair),
+  };
+}
+export function scopeOverlap(a: Scope, b: Scope): boolean {
+  const left = projectRepository(a.project);
+  const right = projectRepository(b.project);
+  if (left && right) {
+    if (
+      left.toLowerCase() !== right.toLowerCase() ||
+      a.project.privateRepository ||
+      b.project.privateRepository
+    )
+      return false;
+    // Checking a known bug doesn't repeat an investigation.
+    if (
+      [a, b].some(
+        ({ oneBug, agent }) =>
+          oneBug || agent.nativeRegression || agent.regression,
+      )
+    )
+      return false;
+    // Only a known, different branch rules out a collision. Git may return
+    // HEAD without a symbolic target, or the worker may not have read it yet.
+    const branch = ({ agent, investigation }: Scope) =>
+      agent.branch ||
+      (investigation?.branch === "HEAD" ? undefined : investigation?.branch);
+    return !branch(a) || !branch(b) || branch(a) === branch(b);
+  }
   return (
     targetOrigins(a).some((origin) => targetOrigins(b).includes(origin)) &&
     overlap(a.agent, { ...b.agent, projectId: a.agent.projectId })

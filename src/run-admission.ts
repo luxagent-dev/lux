@@ -1,3 +1,4 @@
+import { admissionTransaction } from "./repository-admission.ts";
 import { isAccountDeleted, isPersonRemoved } from "./account-status.ts";
 import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
@@ -382,8 +383,12 @@ export async function cancelQueuedStart(store: PostgresStore, agentId: string) {
     return store.update("agent", agentId, { queuedStart: undefined });
   });
 }
-export async function startQueuedRun(store: PostgresStore, agentId: string) {
-  return store.transaction(async () => {
+export async function startQueuedRun(
+  store: PostgresStore,
+  agentId: string,
+  signal?: AbortSignal,
+) {
+  return admissionTransaction(store, { agentId, signal }, async () => {
     const row = await find(store, agentId);
     if (!row) return;
     let queued: QueuedStart;
@@ -472,11 +477,15 @@ export async function processRunAdmissions(
       [limit, slotFreed],
     )
   ).rows;
+  // One lookup budget for the whole sweep, even if GitHub is down.
+  const signal = AbortSignal.timeout(
+    Math.max(0, Math.min(1000, deadline - Date.now())),
+  );
   let processed = 0;
   for (const row of rows) {
     if (Date.now() >= deadline) break;
     try {
-      await startQueuedRun(new PostgresStore(row.owner), row.agent_id);
+      await startQueuedRun(new PostgresStore(row.owner), row.agent_id, signal);
       processed++;
     } catch (error) {
       log.error("A queued start needs another attempt.", error);

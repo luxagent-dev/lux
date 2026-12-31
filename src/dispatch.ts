@@ -497,11 +497,13 @@ async function dispatchCurrent(
     }
   if (startWork) {
     const scheduled = await dueSchedules(Math.floor(started / 60000));
+    // A slow GitHub response can cost this batch at most one second.
+    const signal = AbortSignal.timeout(1000);
     // Leave the last second before the admission deadline for waiting starts.
     await runScheduleBatch(scheduled, started + 9000, async (row) => {
       const store = new PostgresStore(row.owner);
       try {
-        await enqueueScheduled(store, row.id, row.defer);
+        await enqueueScheduled(store, row.id, row.defer, signal);
       } catch (error) {
         // A failure leaves this schedule due for the next dispatch.
         withLogContext({ owner: row.owner }, () =>

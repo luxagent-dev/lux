@@ -1,3 +1,8 @@
+import {
+  admissionTransaction,
+  defaultInvestigation,
+} from "./repository-admission.ts";
+import { projectRepository } from "./repository-address.ts";
 import { missingIdentitySettings } from "./identity.ts";
 import { AdmissionCapacityError } from "./admission-errors.ts";
 import { requireProjectAllowance } from "./project-allowances.ts";
@@ -41,6 +46,7 @@ import {
 import { prepareRepair, repairRequesterId } from "./repair.ts";
 import type { RepairRequest } from "./repair.ts";
 import {
+  MAX_RUN_MINUTES,
   runCostLimit,
   hasCompleteRunCost,
   hasFixedRunBudget,
@@ -63,6 +69,7 @@ import {
   UserError,
   continuationSchema,
   scopeOverlap,
+  runScope,
   agentSchema,
 } from "./domain.ts";
 import type {
@@ -153,17 +160,16 @@ export async function usageLedger(
 const SCHEDULE_WAIT_MS = 60 * 60000;
 // Sooner than the dispatcher's next minute, so every tick tries once.
 const SCHEDULE_RETRY_MS = 30000;
-function scheduleRetry(agent: Agent, now: number) {
+function scheduleRetry(agent: Agent, now: number, limit = SCHEDULE_WAIT_MS) {
   const due = agent.nextRunAt!;
   // An edit can leave an older wait behind. It does not count for a new time.
   const since =
-    agent.scheduleWaitingSince &&
-    due - agent.scheduleWaitingSince <= SCHEDULE_WAIT_MS
+    agent.scheduleWaitingSince && due - agent.scheduleWaitingSince <= limit
       ? agent.scheduleWaitingSince
       : due;
   const retry = now + SCHEDULE_RETRY_MS;
   const until = Math.min(
-    since + SCHEDULE_WAIT_MS,
+    since + limit,
     nextScheduleTime(agent, since) ?? Infinity,
   );
   return retry < until
@@ -190,8 +196,10 @@ export async function enqueueScheduled(
   store: PostgresStore,
   agentId: string,
   defer = false,
+  signal?: AbortSignal,
 ) {
-  return store.transaction(async () => {
+  const lookup = { agentId: defer ? undefined : agentId, signal };
+  return admissionTransaction(store, lookup, async () => {
     const agent = await store.get("agent", agentId);
     if (!scheduleEnabled(agent)) {
       if (agent.nextRunAt)
@@ -287,11 +295,24 @@ export async function enqueueScheduled(
     }
     const active = await store.active();
     const project = await store.get("project", agent.projectId);
-    const conflict = active.some(
-      (run) =>
-        run.agentId === agentId ||
-        scopeOverlap({ agent, project }, run.snapshot),
+    const investigation = defaultInvestigation(agent, project);
+    const own = active.some((run) => run.agentId === agentId);
+    const overlap = active.some((run) =>
+      scopeOverlap({ agent, project, investigation }, runScope(run)),
     );
+    // The next scheduled time replaces this one. Until then keep one
+    // wait, with the original due time, even for a run longer than an hour.
+    if (!own && overlap && projectRepository(project)) {
+      const retry = scheduleRetry(
+        agent,
+        Date.now(),
+        (MAX_RUN_MINUTES + 60) * 60000,
+      );
+      if (retry) await store.update("agent", agentId, retry);
+      else await advance(Date.now(), "A matching run was still active.");
+      return;
+    }
+    const conflict = own || overlap;
     if (
       conflict ||
       ((agent.cronExpression ||
@@ -1012,7 +1033,7 @@ export async function continueRun(
       !active.some(
         (other) =>
           other.agentId === run.agentId ||
-          scopeOverlap(run.snapshot, other.snapshot),
+          scopeOverlap(runScope(run), runScope(other)),
       ),
       "An unfinished run overlaps this assignment. Stop it before continuing.",
       409,
