@@ -4955,7 +4955,7 @@ function AgentsView({
       projectOrigin={agent.projectOrigin}
       organize={(action) => void organize(agent, action)}
       organizationBusy={organizing}
-      deployed={deployments?.has(agent.id)}
+      deployed={state.hosted ? deployments?.has(agent.id) : false}
       grouped={grouped}
       compact={compact}
       selected={agent.id === selectedId}
@@ -5505,7 +5505,7 @@ function AgentView({
   const target = repository ?? project?.origin;
   const isPrivate = !!project?.privateRepository;
   const accessLost = project?.privateRepository?.lost;
-  const deployed = deployments?.has(id);
+  const deployed = state.hosted ? deployments?.has(id) : false;
   const live =
     latest && !runFinished(latest) && statusRun(latest) ? latest : undefined;
   const command =
@@ -6133,7 +6133,7 @@ function agentTrigger(agent: Agent, deployed?: boolean) {
       : "";
   return (
     [trigger, deployed ? "On deployment" : ""].filter(Boolean).join(" · ") ||
-    "Manual"
+    (deployed === undefined ? "—" : "Manual")
   );
 }
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
