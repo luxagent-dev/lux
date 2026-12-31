@@ -131,3 +131,31 @@ test("a squash-merged change is refused while an open fix is shown", (t) => {
   assert.equal(result.stdout, "");
   assert.match(success(show.replace("SHA", open)), /\+correct/);
 });
+
+test("the patch limit includes a trailing newline", (t) => {
+  const { root, git, commit, clone, fetch, show, run, success } = repository(t);
+  commit("original\n", "start");
+  const candidate = (size: number) => {
+    git("switch", "-qc", "size-" + size, "main");
+    // Measure the diff header and deletion before padding the added line.
+    writeFileSync(join(root, "total"), "x\n");
+    git("add", "total");
+    // The one-byte placeholder and the newline trimmed by git() cancel out.
+    const overhead = git("diff", "--cached").length;
+    const hash = commit("x".repeat(size - overhead) + "\n", "change total");
+    const patch = git("show", "--format=", hash, "--", "total") + "\n";
+    assert.equal(Buffer.byteLength(patch), size);
+    return { hash, patch };
+  };
+  const exact = candidate(16384);
+  const over = candidate(16385);
+  git("switch", "-q", "main");
+  clone();
+  success(fetch);
+  const accepted = run(show.replace("SHA", exact.hash));
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.equal(accepted.stdout, exact.patch);
+  const refused = run(show.replace("SHA", over.hash));
+  assert.equal(refused.status, 1);
+  assert.equal(refused.stdout, "");
+});
