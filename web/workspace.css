@@ -15814,16 +15814,7 @@ fieldset.fix-settings {
 }
 
 /* Admin navigation, directories, logs and monitoring. */
-:root:has(.admin-shell) {
-  --font-sans: "Inter",system-ui,sans-serif;
-  --text-console: var(--text-menu);
-  --color-border: var(--console-line);
-}
 .admin-shell {
-  display: grid;
-  grid-template-columns: calc(13.25 * var(--u)) minmax(0, 1fr);
-  gap: var(--space-3);
-  padding: var(--space-3);
   background: var(--console-backdrop);
   min-height: 100dvh;
   font: var(--text-md)/1.45 var(--font-sans);
@@ -15831,45 +15822,21 @@ fieldset.fix-settings {
   color: var(--console-nav);
 }
 .admin-nav {
-  position: sticky;
-  top: var(--space-3);
-  height: calc(100dvh - var(--space-6));
-  display: flex;
-  flex-direction: column;
-  padding: var(--space-1);
-  gap: var(--space-1);
-  overflow: auto;
-}
-.admin-nav .arc-button {
-  justify-content: start;
-  gap: var(--space-3);
-  font-size: var(--text-md);
-  height: var(--space-10);
-}
-.admin-nav .admin-more {
   display: none;
 }
-.admin-nav a:last-of-type {
-  margin-top: auto;
+.admin-wordmark {
+  font: 400 calc(var(--u) * 1.375)/1.5 var(--font-lux-display), serif;
+  letter-spacing: -0.035em;
+}
+.admin-brand-label {
+  transform: translateY(var(--space-half));
+  color: var(--console-nav);
+  font-size: var(--text-menu);
+  font-weight: var(--font-weight-normal);
 }
 .admin-nav [aria-current="page"] {
-  background: var(--console-active);
   color: var(--console-ink);
 }
-.admin-brand {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 0 var(--space-3);
-  min-height: var(--space-14);
-  font-size: var(--text-answer);
-  color: var(--console-ink);
-  margin-bottom: var(--space-5);
-}
-[data-mode="light"] .admin-brand img {
-  filter: invert(1);
-}
-.admin-brand span,
 .admin-bar,
 .admin-list,
 .admin-shell small {
@@ -15877,6 +15844,8 @@ fieldset.fix-settings {
   color: var(--console-nav);
 }
 .admin-main {
+  flex: 1;
+  margin: var(--inset) var(--inset) var(--inset) 0;
   background: var(--console-bg);
   padding: var(--space-8) var(--space-10);
   border: 1px solid var(--console-line);
@@ -15896,6 +15865,10 @@ fieldset.fix-settings {
 }
 .admin-heading h1,
 .admin-shell .overview-status h1 {
+  display: flex;
+  align-items: center;
+  align-self: flex-start;
+  min-height: var(--space-11);
   font: var(--font-weight-title) var(--text-title)/1.45 var(--font-sans);
   color: var(--console-ink);
   margin: 0 auto 0 0;
@@ -16014,6 +15987,7 @@ fieldset.fix-settings {
     font-size: var(--text-menu);
   }
   .admin-main {
+    margin: 0;
     padding: var(--space-5) var(--space-4)
       calc(5 * var(--u) + env(safe-area-inset-bottom));
     border: 0;
@@ -16021,6 +15995,7 @@ fieldset.fix-settings {
     min-height: 100dvh;
   }
   .admin-nav {
+    display: flex;
     position: fixed;
     inset: auto 0 0;
     z-index: 10;
@@ -16044,8 +16019,7 @@ fieldset.fix-settings {
     height: var(--space-12);
     background: none;
   }
-  .admin-nav .admin-extra,
-  .admin-brand,
+  .admin-shell .lux-sidebar,
   .admin-labels,
   .account-runs {
     display: none;
@@ -16580,7 +16554,7 @@ fieldset.fix-settings {
 .overview-lane {
   display: grid;
   align-items: center;
-  grid-template-columns: var(--space-10) 1fr var(--space-14);
+  grid-template-columns: calc(10 * var(--em)) 1fr var(--space-14);
   gap: var(--space-2);
   font-size: var(--text-xs);
   color: var(--console-text);
@@ -16677,6 +16651,14 @@ fieldset.fix-settings {
   .overview-services {
     border-left: 0;
     border-top: 1px solid var(--console-line);
+  }
+  .overview-lane {
+    grid-template-columns: 1fr auto;
+    gap: 0;
+  }
+  .overview-strip {
+    grid-column: 1 / -1;
+    grid-row: 2;
   }
   .overview-strip,
   .overview-selection {
