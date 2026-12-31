@@ -680,7 +680,24 @@ function ReviewSession({
       if (version !== revision.current) return;
       const { status, message } = readFailure(e);
       const transient = transientRead(status);
-      if (quiet && transient && !lock.current) return;
+      if (quiet && transient && !lock.current) {
+        // Keep the comparison readable, but a failed refresh cannot confirm
+        // that this commit still passes checks or that we can write.
+        setBugs((old) =>
+          old.map((item) =>
+            item.id === requestedNumber && item.publication
+              ? {
+                  ...item,
+                  checked: false,
+                  checksPassed: undefined,
+                  canWrite: false,
+                  mergeReady: false,
+                }
+              : item,
+          ),
+        );
+        return;
+      }
       if (!transient) {
         setFeed(undefined);
         setBugs([]);

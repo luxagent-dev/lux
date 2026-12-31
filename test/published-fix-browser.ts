@@ -100,7 +100,9 @@ const files = [
     ].join("\n"),
   },
 ];
-let readyCalls = 0;
+let readyCalls = 0,
+  push = true,
+  checksPass = true;
 try {
   const company = (
     await f.call(admin, "/workspaces", "POST", { name: "Northstar" })
@@ -219,7 +221,7 @@ try {
       if (path === "/repos/" + repository)
         return Response.json({
           default_branch: "main",
-          permissions: { push: true },
+          permissions: { push },
           allow_squash_merge: true,
         });
       if (path === "/user") return Response.json({ login: "reviewer" });
@@ -263,7 +265,12 @@ try {
       if (path.endsWith("/check-runs"))
         return Response.json({
           total_count: 1,
-          check_runs: [{ status: "completed", conclusion: "success" }],
+          check_runs: [
+            {
+              status: "completed",
+              conclusion: checksPass ? "success" : "failure",
+            },
+          ],
         });
       if (path.endsWith("/status"))
         return Response.json({ total_count: 0, state: "pending" });
@@ -703,6 +710,33 @@ try {
           await dialog.waitFor({ state: "hidden" });
           await merge.and(page.locator(":focus")).waitFor();
           assert.equal(readyCalls, calls + 1);
+          const eligible = page.getByText(/Ready to merge/);
+          await refresh(503);
+          await page.getByText("Pending #7").waitFor();
+          assert.equal(await eligible.count(), 0);
+          assert.equal(await merge.count(), 0);
+          checksPass = false;
+          await refresh(200);
+          await page
+            .getByText(/Waiting for successful commit checks/)
+            .waitFor();
+          assert.equal(await eligible.count(), 0);
+          assert(await merge.isDisabled());
+          checksPass = true;
+          push = false;
+          await refresh(200);
+          await page.getByText(/GitHub write access is required/).waitFor();
+          assert.equal(await eligible.count(), 0);
+          assert.equal(await merge.count(), 0);
+          push = true;
+          pr.body = "";
+          await refresh(200);
+          await page.getByText("No comparison for this commit.").waitFor();
+          assert.equal(await eligible.count(), 0);
+          assert(await merge.isDisabled());
+          pr.body = evidence;
+          await refresh(200);
+          await eligible.waitFor();
         } else {
           assert.equal(await ready.count(), 0);
           assert.equal(await button("Merge to main").count(), 0);
