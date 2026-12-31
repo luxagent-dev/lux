@@ -245,16 +245,20 @@ const published = new Set();
 for (const [method, path] of customerGuide.operations) {
   const key = `${method} ${path}`;
   published.add(key);
-  const actual = workspaceAccess(method, path);
   const declared = workspaceAccessContract[key];
-  if (!declared)
+  if (!declared) {
     problems.push(
-      `${contract}: ${key} has no company workspace decision. Decide which roles may use it, whether it acts for the person instead of the open workspace, and which workspace policy applies. The server currently gives ${JSON.stringify(actual)}.`,
+      `${contract}: ${key} has no company workspace decision. Decide which roles may use it, whether it acts for the person instead of the open workspace, and which workspace policy applies.`,
     );
-  else if (JSON.stringify(declared) !== JSON.stringify(actual))
-    problems.push(
-      `${contract}: ${key} is declared ${JSON.stringify(declared)}, but the server enforces ${JSON.stringify(actual)}. Change whichever one is wrong.`,
-    );
+    continue;
+  }
+  for (const prefix of ["/api", "/api/v1"]) {
+    const actual = workspaceAccess(method, path, prefix);
+    if (JSON.stringify(declared) !== JSON.stringify(actual))
+      problems.push(
+        `${contract}: ${key} is declared ${JSON.stringify(declared)}, but ${method} ${prefix}${path} enforces ${JSON.stringify(actual)}. Change whichever one is wrong.`,
+      );
+  }
 }
 for (const key of Object.keys(workspaceAccessContract))
   if (!published.has(key))
