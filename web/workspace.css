@@ -3,6 +3,7 @@
 
 @import "./finding-marks.css";
 @import "./fix-review.css";
+@import "./dialog/dialog.css";
 
 /* The homepage's own fonts, so the app and its console read the same. */
 @font-face {
@@ -939,8 +940,7 @@ label[for="contract-file"] {
   line-height: 1.55;
   white-space: pre-line;
 }
-.actions,
-.dialog-footer {
+.actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -2221,15 +2221,6 @@ label[for="contract-file"] {
   color: var(--color-kumo-subtle);
 }
 
-.lux-dialog {
-  top: 50%;
-  translate: -50% -50%;
-  max-height: calc(100dvh - 48px);
-  overflow: hidden;
-  padding: 0;
-  background: var(--color-kumo-elevated);
-  border-radius: var(--radius-lg);
-}
 /* Menus and dialogs are measured from the top of the page. From its end, where
    they are in the document, a change of the page's height would move them. */
 [data-base-ui-portal] {
@@ -2246,80 +2237,10 @@ label[for="contract-file"] {
   top: max(24px, 12dvh);
   translate: -50% 0;
 }
-.lux-dialog:focus {
-  outline: none;
-}
-.dialog-frame {
-  display: flex;
-  max-height: calc(100dvh - 48px);
-  flex-direction: column;
-}
-.dialog-heading {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-  padding: var(--space-4) var(--space-6);
-  border-bottom: 1px solid var(--color-kumo-line);
-}
-.dialog-heading:has(p) {
-  align-items: flex-start;
-}
-.dialog-heading .control-tooltip > [role="tooltip"] {
-  top: calc(100% + 8px);
-  bottom: auto;
-  right: 0;
-  left: auto;
-}
-/* A title or description can name a long address. */
-.dialog-heading > div:first-child {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.dialog-heading h2 {
-  margin: 0;
-}
-.dialog-heading p {
-  max-width: 620px;
-  margin: var(--space-1) 0 0;
-  color: var(--color-kumo-subtle);
-  font-size: var(--text-xs);
-}
-.dialog-body {
-  min-height: 0;
-  overflow-y: auto;
-  padding: var(--space-6);
-}
-/* The window's own padding is the space around what it shows, so the first and
-   the last item add none. */
-.dialog-body > :first-child,
-.dialog-body > :first-child > :first-child {
-  margin-top: 0;
-}
-.dialog-body > .options-panel > :first-child {
-  padding-top: 0;
-}
-.dialog-body > :last-child,
-.dialog-body > :last-child p:last-child,
-.dialog-body > :has(+ .preflight-list:empty) {
-  margin-bottom: 0;
-}
-/* A Kumo field or notice between other items keeps its distance to the next. */
-:where(.dialog-body > :is(.gap-2, .gap-3)):not(:last-child) {
-  margin-bottom: var(--space-3);
-}
 /* A Kumo notice has its own padding too. */
 p.leading-snug,
 .leading-snug > p {
   margin-bottom: 0;
-}
-.dialog-footer {
-  flex: 0 0 auto;
-  justify-content: flex-end;
-  padding: var(--space-4) var(--space-6);
-  border-top: 1px solid var(--color-kumo-line);
-  background: var(--color-kumo-elevated);
 }
 #confirm-dialog .dialog-heading + .dialog-footer {
   border-top: 0;
@@ -2960,12 +2881,10 @@ input[aria-hidden="true"][id$="-hidden-input"] {
   .lux-sidebar [data-sidebar="menu-button"],
   .lux-sidebar [data-sidebar="trigger"],
   .table-card td button,
-  .lux-filter-pills button,
-  .dialog-heading button:not(.dialog-close) {
+  .lux-filter-pills button {
     min-height: 44px;
   }
-  .table-card td button,
-  .dialog-heading button:not(.dialog-close) {
+  .table-card td button {
     min-width: 44px;
   }
 }
@@ -2987,14 +2906,10 @@ textarea,
   text-decoration: underline;
 }
 .scope-row > *,
-.dialog-body form > *,
 .options-panel > * {
   min-width: 0;
 }
-.scope-row [data-kumo-component="Select"],
-.dialog-body [data-kumo-component="Select"],
-.dialog-body input,
-.dialog-body textarea {
+.scope-row [data-kumo-component="Select"] {
   width: 100%;
 }
 .scope-editor > #add-rule {
@@ -3684,7 +3599,6 @@ textarea,
   right: 0;
 }
 
-.dialog-frame input[aria-hidden="true"],
 .toolbar input[aria-hidden="true"],
 .repair-panel input[aria-hidden="true"],
 .finding-queue-detail input[aria-hidden="true"] {
@@ -3709,16 +3623,10 @@ textarea,
 .run-actions button > .contents,
 .review-workspace .primary-actions button > .contents,
 .review-workspace .review-header-controls button > .contents,
-.dialog-frame button > .contents,
 .settings-surface button > .contents,
 .repair-panel button > .contents,
 .finding-queue-detail button > .contents {
   display: inline-flex;
-}
-
-.lux-dialog[data-starting-style],
-.lux-dialog[data-ending-style] {
-  scale: 1;
 }
 
 .repair-panel {
@@ -8722,11 +8630,6 @@ body:has(.agent-list-resizer[data-dragging]) {
   display: none;
 }
 
-.dialog-title-with-icon {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
 #finding-note-form {
   display: grid;
   gap: var(--space-2);
@@ -11286,47 +11189,7 @@ input[type="search"]::-webkit-search-cancel-button {
     width: 44px;
   }
 }
-/* The close button of every window and panel: a small square. */
-.control-tooltip:has(> .dialog-close) {
-  --close: calc(var(--u) * 1.75);
-}
-/* In a window it is level with the title's first line, with the X on the
-   window's right padding. */
-.dialog-heading > .control-tooltip:has(> .dialog-close) {
-  flex: none;
-  height: calc(var(--text-xl) * 1.5);
-  align-items: center;
-  /* The X is half as wide as its icon. */
-  margin-right: calc((var(--u) * 0.53125 - var(--close)) / 2);
-}
-.arc-button.dialog-close {
-  width: var(--close);
-  height: var(--close);
-  min-height: 0;
-  border-radius: var(--radius-control);
-}
-.arc-button.dialog-close > svg {
-  width: calc(var(--u) * 1.0625);
-  height: calc(var(--u) * 1.0625);
-}
-/* Reviews draws its other icons thinner. */
-.arc-button.dialog-close > svg path {
-  stroke-width: 1.5px;
-}
-@media (min-width: 901px) {
-  .control-tooltip:has(> .dialog-close) {
-    --close: calc(var(--u) * 2.125);
-  }
-}
 @media (max-width: 1023px), (pointer: coarse) {
-  /* There is room for a finger. Only the small square is drawn. */
-  .dialog-close::after {
-    position: absolute;
-    inset: calc((100% - 44px) / 2) -6px;
-    /* More on the left: some windows end 6px to the right on a phone. */
-    left: calc(100% + 6px - 44px);
-    content: "";
-  }
   /* The description panel cuts off what runs over its edges. */
   .review-workspace .description-panel > .sheet-heading {
     min-height: 44px;
@@ -11365,7 +11228,6 @@ input[type="search"]::-webkit-search-cancel-button {
 .lux-workspace,
 .arc-positioner,
 .portal-control-tooltip,
-.lux-dialog,
 .palette {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;

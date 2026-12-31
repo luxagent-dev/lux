@@ -49,7 +49,7 @@ export async function pageSelector() {
     const both = changed.some(
       (path) =>
         web.has(path) ||
-        /^(web\/(style\.css|workspace\.css|finding-marks\.css|index\.html)$|app\/homepage\/fonts\/|public\/(brand\/|integrations\/linear\/|logo\.png$))/.test(
+        /^(web\/(style\.css|workspace\.css|finding-marks\.css|dialog\/dialog\.css|index\.html)$|app\/homepage\/fonts\/|public\/(brand\/|integrations\/linear\/|logo\.png$))/.test(
           path,
         ) ||
         /^(patches\/|package\.json$|bun\.lock$|bunfig\.toml$|tsconfig\.json$|scripts\/(ci-pages\.mjs|build-web\.mjs|ci-browser-tools\.sh)$|\.github\/(actions\/(dependencies|browser-tools)\/|workflows\/check\.yml$))/.test(
