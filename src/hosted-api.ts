@@ -440,6 +440,7 @@ import {
   findingFixStatus,
   markFindingFixed,
   projectWatchesDeploys,
+  findingFixWait,
 } from "./fix-request.ts";
 
 // A run changes when its record, related records, usage, worker, reservation
@@ -1780,6 +1781,10 @@ async function handleHostedAPI(
         workflow: workflow.states,
         fixStatus,
         fixDeploys,
+        fixWait:
+          fixStatus?.state === "waiting_for_deploy" && fixDeploys
+            ? await findingFixWait(workspace, finding)
+            : undefined,
       });
     }
     if (queueItem[2] === "activity" && method === "GET")

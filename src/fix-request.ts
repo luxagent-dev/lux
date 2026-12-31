@@ -14,12 +14,13 @@ import {
 import {
   DEPLOY_FIX_CHECK_LIMIT,
   deployCandidates,
+  latestStatus,
 } from "./deployment-fixes.ts";
 import { activeLuxTest } from "./self-test.ts";
 import { ModelAccessThrottle } from "./account-provider-keys.ts";
 import { OpenAIKeyError } from "./account-openai.ts";
 import { AdmissionCapacityError } from "./admission-errors.ts";
-import { ScopeConflictError, UserError, ensure } from "./domain.ts";
+import { ACTIVE, ScopeConflictError, UserError, ensure } from "./domain.ts";
 import type { Finding, FixRequest, Run } from "./domain.ts";
 import { enqueue } from "./hosted-runs.ts";
 import { log, withLogContext } from "./operational-logs.ts";
@@ -80,6 +81,76 @@ export async function projectWatchesDeploys(
     [store.owner, projectId, repository, repositoryId],
   );
   return !!result.rowCount;
+}
+
+// A blocked attempt is recorded only after the deployment includes the merge.
+// Show the reason only while the same request, deployment and blocker are live.
+export async function findingFixWait(store: PostgresStore, finding: Finding) {
+  const request = finding.fixRequest;
+  if (
+    !request?.requestedAt ||
+    request.autoCheckedAt ||
+    request.checkUnavailable ||
+    request.settledAt ||
+    request.deploymentId ||
+    finding.duplicateOf ||
+    finding.pullRequest ||
+    !["confirmed", "suspected"].includes(finding.status)
+  )
+    return;
+  const merged = !!request.mergedRevision;
+  if (
+    merged &&
+    (!request.mergedRepository ||
+      !/^[a-f0-9]{40}$/.test(request.mergeCommit ?? ""))
+  )
+    return;
+  const since = Date.parse((merged && request.mergedAt) || request.requestedAt);
+  if (!Number.isFinite(since)) return;
+  const { rows } = await store.query(
+    `SELECT r.highest_status_id IS NULL AS fresh,
+       e.production_created_at AS created, e.created_at AS received,
+       e.fix_checks<$7 AND e.production_sha ~ '^[a-f0-9]{40}$'
+         AND t.retry_at IS NOT NULL AND b.data->>'state'=ANY($8::text[])
+         AND NOT (b.data->>'state'='blocked' AND b.data->>'completedAt' IS NOT NULL) AS blocked
+     FROM lux_deployment_rules r
+     JOIN lux_records a ON a.owner=r.owner AND a.kind='agent' AND a.id=r.agent_id
+     LEFT JOIN lux_deployment_events e ON e.rule_id=r.id AND e.status_id=${latestStatus}
+       AND (e.production_success_at IS NULL OR e.status_id=r.latest_timed_id)
+       AND e.production_project_id::text=$2 AND e.production_repository_id=r.repository_id
+       AND e.production_installation_id=r.installation_id
+     LEFT JOIN lux_deployment_fix_attempts t ON t.rule_id=r.id AND t.deployment_id=e.deployment_id
+       AND t.finding_id=$5 AND t.requested_at=$6
+     LEFT JOIN lux_records b ON b.owner=r.owner AND b.kind='run' AND b.id=t.blocked_by
+     WHERE r.owner=$1 AND r.enabled AND r.environment='production' AND a.data->>'projectId'=$2
+       AND CASE WHEN $4::bigint IS NOT NULL THEN r.repository_id=$4
+         ELSE $3::text IS NULL OR lower(r.repository_name)=lower($3) END`,
+    [
+      store.owner,
+      finding.projectId,
+      request.mergedRepository,
+      request.mergedRepositoryId,
+      finding.id,
+      request.requestedAt,
+      DEPLOY_FIX_CHECK_LIMIT,
+      ACTIVE,
+    ],
+  );
+  if (!rows.length) return;
+  const earliest = merged ? Math.floor(since / 1000) * 1000 : since;
+  if (
+    merged &&
+    rows.some((row) => row.blocked && row.created?.getTime() >= earliest)
+  )
+    return "busy";
+  if (
+    rows.every(
+      (row) =>
+        row.fresh ||
+        (merged ? row.created : row.received)?.getTime() < earliest,
+    )
+  )
+    return "deployment";
 }
 
 async function openState(store: PostgresStore, finding: Finding) {

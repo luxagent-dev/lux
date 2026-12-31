@@ -1,6 +1,7 @@
 import {
   DEPLOY_FIX_CHECK_LIMIT,
   deployCandidates,
+  latestStatus,
 } from "./deployment-fixes.ts";
 import { verifyMergedPull, checkFixesAfterDeploy } from "./fix-request.ts";
 import { notifyPull } from "./outcome-github.ts";
@@ -1053,13 +1054,6 @@ export function productionRevision(
     },
   };
 }
-
-// A timed status must beat all other clocks (breaking ties by ID) and all
-// untimed IDs. An untimed status must beat every ID. A cycle has no winner.
-const latestStatus = `CASE
-  WHEN r.latest_untimed_id=r.highest_status_id THEN r.latest_untimed_id
-  WHEN r.latest_timed_id>coalesce(r.latest_untimed_id,0) THEN r.latest_timed_id
-END`;
 
 // A duplicate webhook never claims a pending event. Only dispatch retries it,
 // under the same workspace lock and with the same admission checks.

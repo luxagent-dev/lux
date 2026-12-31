@@ -401,10 +401,19 @@ test("production fix checks through GitHub and the dispatcher", async (t) => {
   await t.test(
     "a production run cannot consume the merged fix's only check",
     async () => {
-      const { store, publish, deploy, event } = await setup();
+      const { store, publish, deploy, event, rule, owner } = await setup();
       const first = await publish(7);
+      const detail = async () => {
+        const response = await f.open("/findings/" + first.issue + "/queue", {
+          actor: owner,
+          owner,
+        });
+        assert.equal(response.status, 200);
+        return response.json();
+      };
       const now = new Date().toISOString();
       await first.merged(now);
+      assert.equal((await detail()).fixWait, "deployment");
       assert.equal((await first.checks()).length, 0);
       const later = new Date(Date.now() + 1000).toISOString();
       await deploy(1, later);
@@ -414,6 +423,26 @@ test("production fix checks through GitHub and the dispatcher", async (t) => {
       );
       assert.equal(active?.state, "queued");
       assert.equal((await first.checks()).length, 0);
+      assert.equal((await detail()).fixWait, "busy");
+      await store.query(
+        "UPDATE lux_deployment_rules SET repository_id=35 WHERE id=$1",
+        [rule],
+      );
+      assert.equal((await detail()).fixWait, undefined);
+      await store.query(
+        "UPDATE lux_deployment_rules SET repository_id=34 WHERE id=$1",
+        [rule],
+      );
+      await store.query(
+        "UPDATE lux_deployment_fix_attempts SET requested_at='stale' WHERE rule_id=$1",
+        [rule],
+      );
+      assert.equal((await detail()).fixWait, undefined);
+      await store.query(
+        "UPDATE lux_deployment_fix_attempts SET requested_at=$2 WHERE rule_id=$1",
+        [rule, (await first.request())!.requestedAt],
+      );
+      assert.equal((await detail()).fixWait, "busy");
       const beforeReads = reads;
       await retry();
       assert.equal(reads, beforeReads);
@@ -421,7 +450,10 @@ test("production fix checks through GitHub and the dispatcher", async (t) => {
       assert.equal((await event(1)).fix_checks, 0);
       await store.update("run", active.id, { state: "completed" });
       assert.equal(await due(), 1);
+      assert.equal((await detail()).fixWait, undefined);
       await dispatch(noHostedWorkers);
+      assert.equal((await detail()).fixStatus.state, "checking");
+      assert.equal((await detail()).fixWait, undefined);
       assert.equal(
         (await first.checks()).length,
         1,

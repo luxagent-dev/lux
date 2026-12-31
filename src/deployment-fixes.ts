@@ -3,6 +3,13 @@ import { defaultWorkflow } from "./finding-workflow.ts";
 // A deployment pays for at most this many checks, including later dispatches.
 export const DEPLOY_FIX_CHECK_LIMIT = 5;
 
+// A timed status must beat all other clocks (breaking ties by ID) and all
+// untimed IDs. An untimed status must beat every ID. A cycle has no winner.
+export const latestStatus = `CASE
+  WHEN r.latest_untimed_id=r.highest_status_id THEN r.latest_untimed_id
+  WHEN r.latest_timed_id>coalesce(r.latest_untimed_id,0) THEN r.latest_timed_id
+END`;
+
 // Dispatch must sleep when the same query used to start checks has no work.
 // The correlated form looks across rules. The other selects one bounded batch.
 export function deployCandidates(dispatch: boolean) {
