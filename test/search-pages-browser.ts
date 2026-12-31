@@ -1798,7 +1798,12 @@ async function phoneHeaders() {
     await page.evaluate(() => document.fonts.ready);
     const before = (await title.boundingBox())!;
     assert.equal(before.y, top, `/${path} title`);
-    await checkPhoneHeader(page);
+    await checkPhoneHeader(
+      page,
+      path === "sign-in" || path === "sign-up"
+        ? "/sign-up?redirect_url=%2F"
+        : "/sign-up",
+    );
     assert.deepEqual(await title.boundingBox(), before, `/${path} moved`);
   }
   await context.close();

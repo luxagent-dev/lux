@@ -29,7 +29,7 @@ export async function checkHomepageLayout(page: Page) {
   );
 }
 
-export async function checkPhoneHeader(page: Page) {
+export async function checkPhoneHeader(page: Page, startUrl = "/sign-up") {
   const bar = page.getByRole("banner");
   const start = bar.getByRole("link", { name: "Get started", exact: true });
   const menu = bar.getByRole("button", { name: "Menu", exact: true });
@@ -60,7 +60,7 @@ export async function checkPhoneHeader(page: Page) {
   );
   assert.equal(await bar.getByRole("link", { name: "Dashboard" }).count(), 0);
   assert.equal(await start.count(), 1);
-  assert.equal(await start.getAttribute("href"), "/sign-up");
+  assert.equal(await start.getAttribute("href"), startUrl);
   await start.click({ trial: true });
   await page.keyboard.press("Escape");
   await start.waitFor({ state: "hidden" });
