@@ -11,7 +11,7 @@ import type { Agent, Finding, Run } from "./types.ts";
 /** The console. */
 export const consoleDemo = {
   workspace: "Sundry",
-  search: "Search findings, agents, fixes, and runs",
+  search: "Search this workspace",
   projects: [
     { name: "Sundry shop", repo: "sundry/shop" },
     { name: "Sundry API", repo: "sundry/api" },
@@ -78,6 +78,7 @@ export const findings: Finding[] = [
     status: "triage",
     impact:
       "A customer approves $64 at the bank and comes back to a checkout asking for $80.",
+    rootCause: "On return, the total is worked out from the items alone.",
     versus: ["$64", "$80"],
     expected: "The order is placed for the $64 the bank approved.",
     happened: "Checkout lost the promo code and asked to pay again.",
@@ -134,6 +135,7 @@ export const findings: Finding[] = [
     status: "progress",
     impact:
       "Two customers who pay in the same second both get the last bag, and you have to refund one of them.",
+    rootCause: "Two orders could read the same count before either wrote it.",
     versus: ["1 order", "2 orders"],
     expected: "One order gets the bag, and the other is turned away.",
     happened: "Both orders went through, for one bag.",
@@ -207,6 +209,7 @@ export const findings: Finding[] = [
     status: "triage",
     impact:
       "The page reports a problem while the bank is still deciding. A customer who believes it pays two times.",
+    rootCause: "Page says it failed, the payment is pending.",
     versus: ["Wait", "Pay again"],
     expected: "The page says the bank is still checking.",
     happened: "It said “Something went wrong” and offered Pay again.",
@@ -255,6 +258,7 @@ export const findings: Finding[] = [
     status: "fixed",
     impact:
       "An order placed during an export repeats another one in the file, so the day’s total is too high.",
+    rootCause: "The second page starts with 1040 again.",
     versus: ["4 orders", "1 repeated"],
     expected: "Every order is in the export once.",
     happened: "The last order of page 1 came back on page 2.",
@@ -309,6 +313,7 @@ export const findings: Finding[] = [
     status: "planned",
     impact:
       "Each deploy restarts the server, and an order that is being saved at that moment is gone, although the customer has paid.",
+    rootCause: "The queue forgets a job before the order is saved.",
     versus: ["1 order", "0 orders"],
     expected: "The order is saved after the restart.",
     happened: "It was in neither the queue nor the database.",
@@ -360,6 +365,7 @@ export const findings: Finding[] = [
     status: "triage",
     impact:
       "Whoever is signed in can change the number in the address and read the name, address and orders of another customer.",
+    rootCause: "The route checks that someone is signed in, and not who.",
     versus: ["404", "200"],
     expected: "Customers only find their own invoices.",
     happened: "The invoice of another account came back.",
@@ -410,6 +416,8 @@ export const findings: Finding[] = [
     status: "progress",
     impact:
       "When two people have the same guide open, whoever saves last deletes what the other one wrote, and neither of them is told.",
+    rootCause:
+      "A save replaced the whole guide without asking whether it had changed.",
     versus: ["2 edits", "1 edit"],
     expected: "The second writer sees that the guide has changed.",
     happened: "The first edit was gone.",
@@ -485,6 +493,7 @@ export const findings: Finding[] = [
     status: "triage",
     impact:
       "A bot that makes up a new address for each request is never stopped, and you pay for all the traffic.",
+    rootCause: "The limit trusts an address that the caller sends.",
     versus: ["429", "200"],
     expected: "Request 101 is refused.",
     happened: "5,000 requests in a row went through.",
@@ -535,6 +544,7 @@ export const findings: Finding[] = [
     status: "fixed",
     impact:
       "For five minutes after a customer opens an order, anyone with the link sees the customer’s name and home address.",
+    rootCause: "The answer says anyone may keep it for 300 seconds.",
     versus: ["Hidden", "Shown"],
     expected: "Jake gets “Not found” for an order that Leo placed.",
     happened: "Jake was sent the page that was saved for Leo.",
@@ -600,6 +610,8 @@ export const findings: Finding[] = [
     status: "progress",
     impact:
       "Someone who has left your team can still read every order with the API key they made.",
+    rootCause:
+      "Removing a user ends their sessions, but the check for API keys only asks whether the key is there.",
     versus: ["401", "200"],
     expected: "The key stops working when the user is removed.",
     happened: "GET /v1/orders still answers.",
@@ -659,6 +671,8 @@ export const findings: Finding[] = [
     status: "progress",
     impact:
       "The bank repeats its message when your answer is slow, and each message sends another parcel.",
+    rootCause:
+      "The bank sends a message again until it gets an answer, and each one created a shipment.",
     versus: ["1 parcel", "2 parcels"],
     expected: "The second message changes nothing.",
     happened: "It created a second shipment.",

@@ -44,6 +44,8 @@ export const story: Finding = {
   status: "progress",
   impact:
     "When the bank is slow and the customer tries again, both payments go through.",
+  rootCause:
+    "The browser makes a new idempotency key on every attempt, so the provider cannot tell a retry from a second payment.",
   versus: ["1 charge", "2 charges"],
   expected: "A retry finds the payment that is under way.",
   happened: "The retry was sent as a new payment.",

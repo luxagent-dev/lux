@@ -69,6 +69,7 @@ export type Finding = {
   run: string;
   status: FindingStatus;
   impact: string;
+  rootCause: string;
   /** The heart of it: what was expected, what happened. */
   versus: [expected: string, happened: string];
   expected: string;
