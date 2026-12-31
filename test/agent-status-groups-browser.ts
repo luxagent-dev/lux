@@ -479,7 +479,7 @@ async function renderedRuns(page: Page) {
       result: item.querySelector(".run-result")!.textContent,
       outcome: item.getAttribute("data-outcome") ?? "—",
       state: item.getAttribute("data-state")!,
-      mark: item.querySelector(".run-status")!.textContent!.toLowerCase(),
+      mark: item.querySelector(".run-status")!.textContent.toLowerCase(),
       day: item.closest("section")!.querySelector("h3")!.textContent,
     })),
   );
