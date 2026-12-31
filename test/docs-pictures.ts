@@ -1,5 +1,6 @@
-// bun scripts/build-web.mjs && node test/docs-pictures.ts [--write]
-// Checks the pictures in the docs against the real dashboard. --write retakes them.
+// bun scripts/build-web.mjs && node test/docs-pictures.ts [--write [name ...]]
+// Checks the pictures in the docs against the real dashboard. --write retakes
+// them all, or only the ones named.
 // The dashboard runs against the same in-memory workspace as the public demo.
 import assert from "node:assert/strict";
 import { mkdtemp, rm, mkdir, writeFile } from "node:fs/promises";
@@ -62,14 +63,14 @@ async function compare(name: string, shot: Buffer, save: boolean) {
 }
 
 const failed: string[] = [];
-const write = process.argv.includes("--write");
+const [flag, ...names] = process.argv.slice(2);
+const write = flag === "--write";
+assert(write || !flag, "Use --write, or no argument.");
 const { outputFiles } = await build({
   stdin: {
     resolveDir: process.cwd(),
     contents: `
       import { installDemo } from "./app/demo/demo-intercept.ts";
-      import { z } from "zod";
-      z.config({ jitless: true });
       installDemo(() => {}, { configure(db) {
         if (!location.search) return;
         for (const key of ["agents","runs","findings","evidence","events","coverage","reviews","notifications","projects"])
@@ -97,8 +98,10 @@ try {
         reducedMotion: "reduce",
         timezoneId: "UTC",
         locale: "en-US",
+        // The demo workspace runs in the page and compiles its input checks.
+        bypassCSP: true,
       });
-      await page.clock.setFixedTime(new Date("2026-12-28T20:39:00Z"));
+      await page.clock.setFixedTime(new Date("2026-12-28T20:40:00Z"));
       await page.addInitScript({ content: outputFiles[0]!.text });
       await page.goto(app.origin + "/?empty");
       await page.locator("#connect-github:enabled").waitFor();
@@ -123,11 +126,12 @@ try {
           .png()
           .toBuffer();
         const file = name + "-" + colorScheme;
-        if (write)
-          await sharp(shot)
-            .webp({ quality: 92 })
-            .toFile("docs/public/pictures/" + file + ".webp");
-        else if ((await compare(file, shot, !mutation)) === mutation)
+        if (write) {
+          if (!names.length || names.includes(name))
+            await sharp(shot)
+              .webp({ quality: 92 })
+              .toFile("docs/public/pictures/" + file + ".webp");
+        } else if ((await compare(file, shot, !mutation)) === mutation)
           failed.push(file + (mutation ? " missed a change" : " differs"));
       }
       const first = { x: 184, y: 56, width: 648, height: 319 };
@@ -178,7 +182,10 @@ try {
       });
       await page.keyboard.press("Escape");
       await openSetting(page, "Connections");
-      await page.getByText(/New bugs post to/).waitFor();
+      await page
+        .getByText(/New bugs post to/)
+        .first()
+        .waitFor();
       await capture("connections", { x: 256, y: 190, width: 768, height: 390 });
       await page.close();
     }
