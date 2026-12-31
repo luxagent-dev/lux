@@ -518,6 +518,16 @@ test("repository connection returns to the review queue without changing agent s
     "restart",
     "cancelled",
   ] as const) {
+    const create = connectionDestination(
+      githubReturnDestination(undefined, "create-agent", outcome),
+      "northwind",
+    );
+    assert.equal(create.pathname, "/northwind/agents");
+    assert.equal(create.hash, "#agents/create");
+    assert.equal(
+      create.searchParams.get("github"),
+      outcome === "connected" ? null : outcome,
+    );
     const result = connectionDestination(
       githubReturnDestination(undefined, "fixes-" + project, outcome),
       "northwind",

@@ -64,6 +64,8 @@ import {
   SettingsRow,
 } from "./ui.tsx";
 
+import { keepPage } from "./leave.ts";
+import { useUnsavedChanges } from "./use-unsaved-changes.ts";
 import { Repairs } from "./repairs.tsx";
 type Branches = {
   repository: string;
@@ -136,6 +138,9 @@ export function InvestigationDialog({
   const [pickedPayment, setPayment] = useState<PaymentMethod>();
   const [app, setApp] = useState("");
   const [saving, setSaving] = useState(false);
+  const dirty = !!create && (!!address || !!chosen || name !== undefined);
+  useUnsavedChanges(dirty && !saving);
+  useEffect(() => (dirty ? keepPage() : undefined), [dirty]);
   const [error, setError] = useState("");
   // What the link named when that is no branch of the repository.
   const [missing, setMissing] = useState("");

@@ -24,9 +24,13 @@ async function execute(request: NextRequest) {
     const returnTo =
       page && fixSettingsProject(page)
         ? page
-        : ["reviews", "checks", "repositories", "repositories-agents"].find(
-            (item) => item === page,
-          );
+        : [
+            "reviews",
+            "checks",
+            "repositories",
+            "repositories-agents",
+            "create-agent",
+          ].find((item) => item === page);
     const restartFrom = request.nextUrl.searchParams.get("restartFrom");
     const { url, cookie } = installationStart(
       workspace,

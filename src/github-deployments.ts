@@ -1589,6 +1589,10 @@ export function githubReturnDestination(
     return page;
   }
   const destination = new URL(appOrigin());
+  if (!agentId && returnTo === "create-agent") {
+    destination.hash = "agents/create";
+    return destination;
+  }
   const project = fixSettingsProject(returnTo);
   if (!agentId && project) {
     destination.hash = "workspace/automatic-fixes?detail=" + project;

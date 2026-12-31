@@ -2787,6 +2787,8 @@ export function createServer(db: Db, onChange: () => void) {
     if (path === "/api/integrations/github/start") {
       connectGithub();
       const returnTo = target.searchParams.get("returnTo");
+      if (!agentId && returnTo === "create-agent")
+        return { search: "", hash: "agents/create" };
       if (!agentId && (returnTo === "reviews" || returnTo === "checks"))
         return { search: "", hash: returnTo };
       if (

@@ -2036,6 +2036,7 @@ export function Dashboard({
           : undefined;
   const restartDialog =
     route.name === "agents" &&
+    !route.create &&
     (restartProvider === "github" || restartProvider === "linear") &&
     (restartProvider === "linear" || state.hosted) &&
     can("credentials") &&
@@ -2072,6 +2073,12 @@ export function Dashboard({
       params.set("agentId", route.id);
     } else if (source === "linear" && route.name === "finding") {
       params.set("findingId", route.id);
+    } else if (
+      route.name === "agents" &&
+      route.create &&
+      (source === "investigation" || source === "github")
+    ) {
+      params.set("returnTo", "create-agent");
     } else if (source === "investigation") {
       params.set("returnTo", "repositories");
       if (route.name === "agents") params.set("restartFrom", "agents");
@@ -2769,7 +2776,7 @@ export function Dashboard({
         <BackLink href="#agents">Agents</BackLink>
       </header>
       <div className="page-shell">
-        {noticeBanner}
+        {restartNotice ?? noticeBanner}
         <div className="page-top">
           <div>
             <h1>Create agent</h1>
