@@ -86,9 +86,10 @@ root.render(<main className="app-main"><h1>Lux</h1><View/></main>);
 });
 const output = (kind: string) =>
   outputFiles.find((file) => file.path.endsWith(kind))!.text;
-const [base, workspace, fixes, router, kumo] = await Promise.all(
+const [base, dialog, workspace, fixes, router, kumo] = await Promise.all(
   [
     "web/style.css",
+    "web/dialog/dialog.css",
     "web/workspace.css",
     "web/fix-review.css",
     "node_modules/next/dist/client/components/app-router.js",
@@ -110,7 +111,7 @@ const server = createServer((req, res) => {
   const view = new URL(req.url!, "http://localhost").searchParams.get("view");
   // Public pages load only the shared styles.
   const css =
-    view === "copy" ? base! : [kumo, base, workspace, fixes].join("\n");
+    view === "copy" ? base! : [kumo, base, dialog, workspace, fixes].join("\n");
   res.setHeader("content-type", "text/html");
   res.end(
     `<!doctype html><html lang="en"><head><title>Lux</title><style>${css}${output(".css")}</style></head><body><div id="root"></div><script>window.view=${JSON.stringify(view ?? "reviews")};${popstate};addEventListener("popstate",e=>handlePopState(e.state))</script><script src="/bundle.js"></script></body></html>`,

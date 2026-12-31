@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Select } from "@cloudflare/kumo/components/select";
-import { DialogFrame } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 import {
   ArchiveIcon,
   CheckIcon,

@@ -1,7 +1,8 @@
 // Failures: a page in the old accuracy page's style passes the design check; a
 // new color, font, size, corner, or shadow on the homepage passes; the message
 // doesn't name the rule; the homepage as it is fails; moving old code to
-// another file fails; or the list of old styles can grow.
+// another file fails; the list of old styles can grow; a page can restyle the
+// dialog from outside its folder; or the list of components goes stale.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -22,7 +23,7 @@ let root: string;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "lux-design-"));
   roots.push(root);
-  for (const path of ["app", "web", "scripts/old-styles.json"])
+  for (const path of ["app", "web", "scripts/old-styles.json", "DESIGN.md"])
     cpSync(path, join(root, path), { recursive: true });
 });
 after(() => roots.forEach((path) => rmSync(path, { recursive: true })));
@@ -313,4 +314,94 @@ test("font shorthand, named colors in borders and gradients, and decorations fai
     ["tsx", 2, "C2"],
   ])
     assert.match(text, new RegExp(`mix\\.${file}:${line} .*${rule}`));
+});
+
+test("only the dialog's folder can style the dialog", () => {
+  const page = join(root, "web/workspace.css");
+  const before = readFileSync(page, "utf8");
+  const start = before.split("\n").length;
+  const styled = [
+    ".dialog-body { background: none; }",
+    "#activity .dialog-heading { border: 0; }",
+    ".lux-dialog:has(#activity) { max-width: none; }",
+    "#activity { max-height: none; }",
+    "#activity > div { border: 0; }",
+    "#activity h2 { color: inherit; }",
+    "#activity :is(h2, p) { color: inherit; }",
+    "#activity .arc-button { opacity: 1; }",
+    "#activity .control-tooltip { display: none; }",
+    "#activity .control-tooltip > button { opacity: 1; }",
+    "#activity .arc-button > svg { opacity: 1; }",
+    "#activity .lux-icon { opacity: 1; }",
+    "main [role=dialog] { border: 0; }",
+    "main { .dialog-footer { gap: 0; } }",
+    "@media (width < 600px) { .dialog-close { opacity: 1; } }",
+    ".note, .control-tooltip:has(> .dialog-close) { --close: 0; }",
+    // An old override does not make room for another property.
+    "#editor .dialog-body { opacity: 1; }",
+  ];
+  writeFileSync(page, before + styled.join("\n"));
+  const { passed, text } = check();
+  assert.equal(passed, false);
+  styled.forEach((rule, index) =>
+    assert.match(
+      text,
+      new RegExp(
+        `workspace\\.css:${start + index} ".*" is not an approved dialog style\\. D7: `,
+      ),
+      rule,
+    ),
+  );
+
+  writeFileSync(
+    page,
+    `${before}
+/* .dialog-body { background: none; } */
+#activity .note { color: inherit; }
+#activity .note > p { color: inherit; }
+#activity button:not(.dialog-close) { opacity: 1; }
+#activity .arc-button:not(.dialog-close) { opacity: 1; }
+#activity .note .arc-button { opacity: 1; }
+.dialog-bodyguard { opacity: 1; }
+`,
+  );
+  appendFileSync(
+    join(root, "web/dialog/dialog.css"),
+    ".dialog-body { background: none; }\n",
+  );
+  const inside = check();
+  assert.ok(inside.passed, inside.text);
+});
+
+test("only the dialog's folder can use the dialog's classes", () => {
+  const sample = join(root, "web/sample.tsx");
+  for (const name of ["lux-dialog", "dialog-body", "dialog-close"]) {
+    writeFileSync(sample, component(`note ${name}`, "div"));
+    assert.match(
+      check().text,
+      new RegExp(`sample\\.tsx:1 ${name}: use DialogFrame from web/dialog/`),
+    );
+  }
+  writeFileSync(sample, component("note", "div"));
+  const { passed, text } = check();
+  assert.ok(passed, text);
+});
+
+test("the list of components in the guide follows their folders", () => {
+  const guide = join(root, "DESIGN.md");
+  assert.match(readFileSync(guide, "utf8"), /\[`DialogFrame`\]/);
+  mkdirSync(join(root, "web/note"));
+  writeFileSync(
+    join(root, "web/note/note.tsx"),
+    `/** A short note\n * under a title. */\n${component("note")}`,
+  );
+  writeFileSync(join(root, "web/note/note.example.tsx"), "");
+  assert.match(check().text, /DESIGN\.md: the list of components is out/);
+  const written = check("--components");
+  assert.ok(written.passed, written.text);
+  assert.match(
+    readFileSync(guide, "utf8"),
+    /\| \[`Sample`\]\(web\/note\/note\.tsx\) +\| A short note under a title\. +\|/,
+  );
+  assert.ok(check().passed);
 });

@@ -160,7 +160,8 @@ import {
 } from "react";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
-import { Collapsible, CloseButton } from "./ui.tsx";
+import { Collapsible } from "./ui.tsx";
+import { CloseButton } from "./dialog/dialog.tsx";
 import { RetryButton } from "./read-error.tsx";
 import { describeCron, zoneLabel } from "./schedule/schedule-form.ts";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
@@ -272,7 +273,6 @@ import { EvidenceBody, Facts } from "./evidence-detail.tsx";
 import { RunLogs, runLogHref } from "./run-logs.tsx";
 import {
   EmptyState,
-  DialogFrame,
   FilterTabs,
   Disclosure,
   ControlTooltip,
@@ -290,6 +290,7 @@ import {
   type RunStartPhase,
   type RunStartProgress,
 } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 
 import { QuickStart } from "./quickstart.tsx";
 import { FirstInvestigation } from "./first-investigation.tsx";

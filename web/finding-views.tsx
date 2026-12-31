@@ -10,7 +10,7 @@ import { dashboardHash } from "./address.ts";
 import { Button } from "./arc/button.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "./arc/field.tsx";
-import { DialogFrame } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 import type { RequestFn } from "./model.ts";
 import {
   findingViewHash,

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Button, LinkButton } from "./arc/button.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input, InputArea } from "./arc/field.tsx";
-import { DialogFrame } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 import { ReviewMarkdown } from "./review-markdown.tsx";
 import type { RequestFn } from "./model.ts";
 import { ServiceLogo } from "./icons.tsx";

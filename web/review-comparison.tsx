@@ -23,13 +23,12 @@ import { Popover } from "@cloudflare/kumo/components/popover";
 import { DropdownMenu } from "@cloudflare/kumo/components/dropdown";
 import { Tabs } from "@cloudflare/kumo/components/tabs";
 import {
-  CloseButton,
   ControlTooltip,
-  DialogFrame,
   useInertBackground,
   containTabFocus,
   NativeSelect,
 } from "./ui.tsx";
+import { CloseButton, DialogFrame } from "./dialog/dialog.tsx";
 
 import type { Review } from "../src/reviews.ts";
 import { timeLabel } from "./review-model.ts";

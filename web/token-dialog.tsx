@@ -30,12 +30,8 @@ import {
 } from "../src/customer-permissions.ts";
 import { CopyIcon, KeyIcon, PlusIcon } from "./icons.tsx";
 import { date, type RequestFn, type TokenRecord } from "./model.ts";
-import {
-  ControlTooltip,
-  Collapsible,
-  DialogFrame,
-  focusAfterKey,
-} from "./ui.tsx";
+import { ControlTooltip, Collapsible, focusAfterKey } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 
 const expiryChoices = [1, 7, 30, 90] as const;
 const day = 86400000;

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Button } from "./arc/button.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { InputArea } from "./arc/field.tsx";
-import { DialogFrame } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 import type { RequestFn } from "./model.ts";
 
 // Editing -> saving -> closed, or editing with an error. The draft survives a

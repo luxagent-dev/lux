@@ -3,7 +3,7 @@ import { Button } from "./arc/button.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "./arc/field.tsx";
 import { Select } from "./arc/select.tsx";
-import { DialogFrame } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 import {
   date,
   localDateTimeInput as localInput,

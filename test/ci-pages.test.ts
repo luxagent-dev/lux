@@ -61,6 +61,7 @@ test("only affected page checks run", async () => {
     "web/style.css",
     "web/workspace.css",
     "web/finding-marks.css",
+    "web/dialog/dialog.css",
     "web/index.html",
     "bun.lock",
     "bunfig.toml",
