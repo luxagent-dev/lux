@@ -910,12 +910,12 @@ async function verify() {
     .click();
   // Settings is a page of its own, so Back returns to the run.
   await page.evaluate(() => history.back());
-  await page
-    .getByRole("button", { name: "Stop and clean up", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Stop and clean up", exact: true })
-    .click();
+  const stop = page.getByRole("button", {
+    name: "Stop and clean up",
+    exact: true,
+  });
+  await stop.click();
+  await stop.click();
   assert(
     await page.getByText("Model sessions started", { exact: true }).isHidden(),
   );
@@ -929,6 +929,10 @@ async function verify() {
       .click();
   await page.getByText("Model sessions started", { exact: true }).waitFor();
   await page.getByText("Worker expiry", { exact: true }).waitFor();
+  // The queued run already shows those facts. Wait for the stop result
+  // before leaving, since the held Usage read blocks the next run refresh.
+  const stopping = page.getByText("Stopping", { exact: true });
+  await stopping.waitFor();
   await refreshVisiblePage();
   assert.match(
     await page
@@ -939,6 +943,10 @@ async function verify() {
   );
   const stoppingRunUrl = `${origin}/${slug}/run/1`;
   await page.waitForURL(stoppingRunUrl, { waitUntil: "domcontentloaded" });
+  assert(
+    await stop.isHidden(),
+    "Stop must be unavailable before leaving the run.",
+  );
   let releaseUsage!: () => void, usageRequested!: () => void;
   const usageHeld = new Promise<void>((resolve) => {
     releaseUsage = resolve;
@@ -986,13 +994,9 @@ async function verify() {
   await page.evaluate((id) => {
     location.hash = "#run/" + id;
   }, admitted.id);
-  await page.getByText("Stopping", { exact: true }).waitFor();
+  await stopping.waitFor();
   await page.getByRole("button", { name: "More", exact: true }).click();
-  assert(
-    await page
-      .getByRole("button", { name: "Stop and clean up", exact: true })
-      .isHidden(),
-  );
+  assert(await stop.isHidden());
   try {
     await page.getByRole("menuitem", { name: "Export", exact: true }).waitFor();
     releaseUsage();
@@ -1003,6 +1007,7 @@ async function verify() {
           requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
         ),
     );
+    assert(await stopping.isVisible(), "The stopping run must stay visible.");
     assert(
       await page
         .getByRole("menuitem", { name: "Export", exact: true })

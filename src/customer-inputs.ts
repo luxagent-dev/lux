@@ -215,9 +215,17 @@ export const runDetailQuery = z
   .refine(({ after, view }) => !after || !view, {
     message: "Use after without view.",
   });
+export const queuedStartWaitQuery = z
+  .object({
+    requestedAt: z.iso
+      .datetime()
+      .describe("requestedAt from the 202 response that queued this start."),
+  })
+  .strict();
 export const customerQuerySchemas: Record<string, z.ZodObject> = {
   "GET /runs/{id}": runDetailQuery,
   "GET /runs/{id}/logs": runLogQuery,
+  "GET /agents/{id}/queued-start/wait": queuedStartWaitQuery,
   "GET /workspace/usage": projectUsageQuery,
   "GET /operator/overview": overviewQuery,
   "GET /operator/ci": ciRunsQuery,

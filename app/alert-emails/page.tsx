@@ -1,3 +1,4 @@
+import { AccountTitle } from "../account-title.tsx";
 import AuthPage from "../auth-page";
 import { Alert } from "../homepage/arc/alert.tsx";
 import { Button } from "../homepage/arc/button.tsx";
@@ -59,7 +60,7 @@ export default async function Page({
   return (
     <AuthPage>
       <div>
-        <h1 className={look.title}>{title}</h1>
+        <AccountTitle>{title}</AccountTitle>
         {link ? <p className={look.note}>{link.email}</p> : null}
         {link ? null : (
           <p className={look.note}>

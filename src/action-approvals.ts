@@ -1,5 +1,5 @@
 import { prepareIssueApproval } from "./issue-access.ts";
-import { memberId } from "./identity.ts";
+import { memberId, personOwner } from "./identity.ts";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { PROVIDERS } from "./models.ts";
@@ -20,7 +20,13 @@ import {
   type ApprovalAction,
   type ApprovalFact,
 } from "./action-approval-policy.ts";
+import {
+  requestedAllowance,
+  reviewApproval,
+  type ReviewedAccount,
+} from "./approval-review.ts";
 import { requireOperator } from "./operator-access.ts";
+import { readNamedAccount } from "./operator-accounts.ts";
 import { operatorChangeFacts } from "./operator-admins.ts";
 import { platformLimitFacts } from "./operator-limits.ts";
 import {
@@ -42,6 +48,7 @@ import {
 import { supportAccessSchema } from "./support-access-inputs.ts";
 import { deploymentRuleSchema } from "./deployment-inputs.ts";
 import type { DeploymentEnvironment } from "./deployment-inputs.ts";
+import { log } from "./operational-logs.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { digest } from "./secrets.ts";
 import { normalizeApiPath } from "./workspace-permissions.ts";
@@ -54,6 +61,8 @@ const runsAfter = (environment: DeploymentEnvironment) =>
   environment === "preview"
     ? "Each pull request preview. Lux comments on the pull request."
     : "Each production deployment";
+// The facts are for the owner and the agent. The scope is what a standing
+// approval must match, and what the approval page needs to look up itself.
 type Prepared = { facts: ApprovalFact[]; scope: Record<string, string> };
 type Request = {
   store: PostgresStore;
@@ -371,7 +380,10 @@ const routes: Route[] = [
           { label: "Account", value: match[1]! },
           ...allowanceFacts(input),
         ],
-        scope: {},
+        scope: {
+          account: personOwner(match[1]!, "clerk"),
+          ...requestedAllowance.save(input),
+        },
       };
     },
   },
@@ -395,7 +407,7 @@ const routes: Route[] = [
           await companyFact(store, input.workspace),
           ...allowanceFacts(input),
         ],
-        scope: {},
+        scope: { account: input.workspace, ...requestedAllowance.save(input) },
       };
     },
   },
@@ -476,7 +488,7 @@ const routes: Route[] = [
           },
           { label: "Source", value: input.source },
         ],
-        scope: {},
+        scope: { account: personOwner(match[1]!, "clerk") },
       };
     },
   },
@@ -545,7 +557,7 @@ function approvalRequired(row: {
   const url = approvalUrl(row.id);
   return Response.json(
     {
-      error: `Ask the account owner to approve this at ${url}, then repeat the same request.`,
+      error: `Ask the account owner to approve this at ${url}. Then call GET /approvals/requests/${row.id}/wait until waiting is false. If it was approved, repeat the same request.`,
       approval: {
         id: row.id,
         action: row.action,
@@ -786,7 +798,7 @@ function presentApproval(row: ApprovalRow) {
 }
 export type ActionApprovalView = ReturnType<typeof presentApproval>;
 
-export async function readActionApproval(store: PostgresStore, id: string) {
+async function approvalRow(store: PostgresStore, id: string) {
   const row = (
     await store.query(
       "SELECT * FROM lux_action_approvals WHERE owner=$1 AND id=$2",
@@ -794,8 +806,51 @@ export async function readActionApproval(store: PostgresStore, id: string) {
     )
   ).rows[0] as ApprovalRow | undefined;
   ensure(row, "Approval request not found.", 404);
-  return presentApproval(row);
+  return row;
 }
+
+export async function readActionApproval(store: PostgresStore, id: string) {
+  return presentApproval(await approvalRow(store, id));
+}
+
+// What the owner reads before deciding. It can name another account's person
+// and show their spending, which agents don't get, so it is only for the
+// approval page and not part of the API.
+export async function readApprovalPage(store: PostgresStore, id: string) {
+  const row = await approvalRow(store, id);
+  const approval = presentApproval(row);
+  let account: ReviewedAccount | undefined;
+  if (row.scope.account)
+    try {
+      account = await readNamedAccount(store, row.scope.account);
+    } catch (error) {
+      // The saved facts are enough to decide.
+      log.error("The account of an approval could not be read", error);
+    }
+  const grant = row.grant_id
+    ? (
+        await store.query(
+          `SELECT expires_at,revoked_at IS NULL AND (expires_at IS NULL OR expires_at>now()) AS live
+           FROM lux_action_grants WHERE owner=$1 AND id=$2`,
+          [store.owner, row.grant_id],
+        )
+      ).rows[0]
+    : undefined;
+  return {
+    ...approval,
+    review: reviewApproval(approval, row.scope, account),
+    // How long the agent can repeat this, when the owner chose more than once.
+    grant: approval.standing
+      ? {
+          live: !!grant?.live,
+          expiresAt: grant?.expires_at
+            ? new Date(grant.expires_at).toISOString()
+            : null,
+        }
+      : null,
+  };
+}
+export type ApprovalPageView = Awaited<ReturnType<typeof readApprovalPage>>;
 
 export const approvalDecisionSchema = z
   .object({

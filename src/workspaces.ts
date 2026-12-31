@@ -1,5 +1,5 @@
 import {
-  directoryEnabled,
+  directoryPolicy,
   workspaceOwnerActive,
   requireManualMembership,
 } from "./workspace-directory.ts";
@@ -273,36 +273,55 @@ export async function workspaceAPI(
     });
   }
   ensure(context.company, "Select a company workspace.", 409);
-  await requireWorkspaceGrant(store);
+  const grant = requireWorkspaceGrant(store);
   if (path === "/api/workspace" && method === "GET") {
-    const workspace = (
-      await store.query(
-        'SELECT owner,name,owner_actor AS "ownerActor" FROM lux_workspaces WHERE owner=$1',
-        [store.owner],
-      )
-    ).rows[0];
-    const members = await store.query(
-      "SELECT id,actor,email,role FROM lux_workspace_members WHERE owner=$1 AND revoked_at IS NULL ORDER BY created_at,id LIMIT 500",
-      [store.owner],
-    );
-    const invitations = await store.query(
-      `SELECT i.id,i.email,i.role,i.expires_at AS "expiresAt",
+    const saved = directoryPolicy(store);
+    const workspace = async () => {
+      const row = (
+        await store.query(
+          'SELECT owner,name,owner_actor AS "ownerActor" FROM lux_workspaces WHERE owner=$1',
+          [store.owner],
+        )
+      ).rows[0];
+      return {
+        ...row,
+        ownerActive: await workspaceOwnerActive(
+          store,
+          row.ownerActor,
+          false,
+          saved,
+        ),
+      };
+    };
+    const [, details, directory, members, invitations, needAccount] =
+      await Promise.all([
+        grant,
+        workspace(),
+        saved,
+        store.query(
+          "SELECT id,actor,email,role FROM lux_workspace_members WHERE owner=$1 AND revoked_at IS NULL ORDER BY created_at,id LIMIT 500",
+          [store.owner],
+        ),
+        store.query(
+          `SELECT i.id,i.email,i.role,i.expires_at AS "expiresAt",
         (SELECT m.email FROM lux_workspace_members m WHERE m.owner=i.owner AND m.actor=i.created_by LIMIT 1) AS "invitedBy"
        FROM lux_workspace_invitations i WHERE i.owner=$1 AND i.revoked_at IS NULL AND i.accepted_at IS NULL AND i.expires_at>now() AND ${WORKSPACE_INVITER_ACTIVE} ORDER BY i.created_at DESC LIMIT 100`,
-      [store.owner],
-    );
+          [store.owner],
+        ),
+        inviteesNeedAccount(actor),
+      ]);
     return respond({
-      ...workspace,
+      ...details,
       role: context.role,
       permissions: context.scopes,
-      ownerActive: await workspaceOwnerActive(store, workspace.ownerActor),
-      directoryEnabled: await directoryEnabled(store),
+      directoryEnabled: !!directory?.enabled,
       emailsInvitations: emailAvailable(),
-      inviteesNeedAccount: await inviteesNeedAccount(actor),
+      inviteesNeedAccount: needAccount,
       members: members.rows,
       invitations: invitations.rows,
     });
   }
+  await grant;
   if (path === "/api/workspace" && method === "PUT") {
     const { name } = workspaceInput.parse(await jsonBody(request));
     await store.query("UPDATE lux_workspaces SET name=$2 WHERE owner=$1", [

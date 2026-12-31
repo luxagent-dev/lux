@@ -30,10 +30,10 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { chromium, type Page } from "playwright";
-import { clerkBuildFixture } from "./clerk-build-fixture.ts";
+import { clerkBuildFixture, refuseClerk } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { performanceDatabase } from "./performance-database.ts";
-import { checkAccountPage } from "./account-page-audit.ts";
+import { auditAccountPage } from "./account-page-audit.ts";
 import { checkPage } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import { agentSchema, projectSchema, type Finding } from "../src/domain.ts";
@@ -227,7 +227,7 @@ try {
       hasTouch: width === 390,
       deviceScaleFactor: 2,
     });
-    await context.route(`${clerk.issuer}/**`, (route) => route.abort());
+    await context.route(`${clerk.issuer}/**`, refuseClerk);
     // Read before the session is signed. Clerk sends a browser to its own site
     // when the session is older than this.
     const signedInAt = String(Math.floor(Date.now() / 1000));
@@ -261,21 +261,8 @@ try {
     );
   };
   // The page an email opens looks like the homepage, not like the dashboard.
-  const auditEmailPage = async (page: Page, name: string) => {
-    for (const [width, height] of [
-      [1440, 960],
-      [390, 844],
-    ] as const) {
-      await page.setViewportSize({ width, height });
-      const { failures, ...report } = await checkAccountPage(page, policy);
-      await page.screenshot({ path: `${output}/${name}-${width}.png` });
-      await writeFile(
-        `${output}/${name}-${width}.json`,
-        JSON.stringify(report, null, 2),
-      );
-      assert.deepEqual(failures, [], `${name}-${width}`);
-    }
-  };
+  const auditEmailPage = (page: Page, name: string) =>
+    auditAccountPage(page, policy, `${output}/${name}`);
   const openConnections = async (page: Page) => {
     await page.goto(origin);
     await openSetting(page, "Connections");

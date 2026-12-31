@@ -523,26 +523,26 @@ export async function updateFindingQueue(
     const items = Object.entries(changes).filter(
       ([key, value]) => key === "tags" || previous(key) !== value,
     );
-    for (const [key, value] of items) {
-      const before = previous(key);
-      // The state change row already carries these reasons.
-      if (key === "notABugReason" || key === "closeReason") continue;
-      const kind = key === "queueState" ? "state" : key;
+    // The state change row already carries these reasons.
+    const activity = items.filter(
+      ([key]) => key !== "notABugReason" && key !== "closeReason",
+    );
+    if (activity.length)
       await store.query(
         `INSERT INTO lux_finding_activity(owner,id,finding_id,actor_user_id,kind,from_value,to_value,reason)
-         VALUES($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8)`,
+         SELECT $1,change.id,$2,$3,change.kind,change.from_value,change.to_value,$4
+         FROM unnest($5::uuid[],$6::text[],$7::jsonb[],$8::jsonb[]) AS change(id,kind,from_value,to_value)`,
         [
           store.owner,
-          randomUUID(),
           id,
           actor,
-          kind,
-          JSON.stringify(before ?? null),
-          JSON.stringify(value ?? null),
           reason || null,
+          activity.map(() => randomUUID()),
+          activity.map(([key]) => (key === "queueState" ? "state" : key)),
+          activity.map(([key]) => JSON.stringify(previous(key) ?? null)),
+          activity.map(([, value]) => JSON.stringify(value ?? null)),
         ],
       );
-    }
     const recipient =
       input.assigneeId === undefined ? finding.assigneeId : input.assigneeId;
     if (
@@ -573,11 +573,11 @@ export async function updateFindingQueue(
   });
 }
 
+// Check that the reader may open the finding first.
 export async function findingQueueActivity(
   store: PostgresStore,
   findingId: string,
 ) {
-  await store.get("finding", findingId);
   const result = await store.query(
     `SELECT a.id,a.actor_user_id AS "actorUserId",
        CASE WHEN a.actor_user_id=substring(a.owner from 7) THEN 'Workspace owner'
@@ -770,22 +770,32 @@ export async function findingWorkspaces(
   userId: string,
   email?: string,
 ) {
-  if (email) {
+  const read = async () =>
+    (
+      await store.query(
+        `SELECT w.owner,w.role,lux_workspace_slug(w.owner) AS slug,n.name,w.current
+         FROM (
+           SELECT $1::text AS owner,'admin'::text AS role,true AS current
+           UNION SELECT owner,role,false AS current FROM lux_finding_team_members WHERE user_id=$2
+         ) w LEFT JOIN lux_finding_workspaces n ON n.owner=w.owner ORDER BY w.current DESC,w.owner`,
+        [store.owner, userId],
+      )
+    ).rows;
+  let rows = await read();
+  // Only the first visit has a name to save. Later visits must not take the
+  // account lock or add an audit entry.
+  if (email && rows.some((row) => row.current && !row.name)) {
     const name = `${email.split("@")[0]}'s queue`.slice(0, 80);
     await store.query(
       "INSERT INTO lux_finding_workspaces(owner,name) VALUES($1,$2) ON CONFLICT(owner) DO NOTHING",
       [store.owner, name],
     );
+    rows = await read();
   }
-  const result = await store.query(
-    `SELECT w.owner,w.role,lux_workspace_slug(w.owner) AS slug,coalesce(n.name,'Shared finding queue') AS name,w.current
-     FROM (
-       SELECT $1::text AS owner,'admin'::text AS role,true AS current
-       UNION SELECT owner,role,false AS current FROM lux_finding_team_members WHERE user_id=$2
-     ) w LEFT JOIN lux_finding_workspaces n ON n.owner=w.owner ORDER BY w.current DESC,w.owner`,
-    [store.owner, userId],
-  );
-  return result.rows;
+  return rows.map((row) => ({
+    ...row,
+    name: row.name ?? "Shared finding queue",
+  }));
 }
 
 export async function requireFindingWorkspace(
@@ -829,9 +839,11 @@ export async function storeForFindingMember(
   userOwner: string,
   userId: string,
   findingId: string,
+  // The caller reads the finding first, which also refuses a missing one.
+  { readsFinding = false }: { readsFinding?: boolean } = {},
 ) {
   if (currentWorkspaceRequest()?.company) {
-    await store.get("finding", findingId);
+    if (!readsFinding) await store.get("finding", findingId);
     return store;
   }
   const result = await store.query(
@@ -917,18 +929,27 @@ export async function findingTeam(store: PostgresStore) {
   };
 }
 
+// Ask before taking a workspace lock, and once for a person in many queues.
+export async function memberAddresses(userId: string) {
+  const [known, verified] = await Promise.all([
+    personAddresses(personOwner(userId)),
+    verifiedAddress(personOwner(userId)),
+  ]);
+  return { known, verified };
+}
+
 export async function removeFindingTeamMember(
   store: PostgresStore,
   userId: string,
   actor: string,
+  addresses?: Awaited<ReturnType<typeof memberAddresses>>,
 ) {
   ensure(
     userId !== findingUserId(store.owner),
     "The workspace owner cannot leave its own queue.",
     409,
   );
-  const addresses = await personAddresses(personOwner(userId));
-  const verified = await verifiedAddress(personOwner(userId));
+  const { known, verified } = addresses ?? (await memberAddresses(userId));
   await store.transaction(async () => {
     await lockWorkspace(store);
     if (actor !== userId && actor !== "lux")
@@ -944,12 +965,7 @@ export async function removeFindingTeamMember(
       [result.rows[0].email, verified].filter(Boolean),
     );
     await cancelInvitationsFrom(store, personOwner(userId), store.owner);
-    await cancelInvitationsTo(
-      store,
-      personOwner(userId),
-      addresses,
-      store.owner,
-    );
+    await cancelInvitationsTo(store, personOwner(userId), known, store.owner);
     await clearFormerMember(store, userId, actor);
   });
   return { removed: true };
@@ -1009,6 +1025,8 @@ export async function leaveFindingQueues(
     "SELECT owner FROM lux_finding_team_members WHERE user_id=$1 ORDER BY owner",
     [userId],
   );
+  if (!queues.rowCount) return;
+  const addresses = await memberAddresses(userId);
   let failure: Error | undefined;
   for (const { owner } of queues.rows)
     try {
@@ -1016,6 +1034,7 @@ export async function leaveFindingQueues(
         new PostgresStore(owner, store.pool),
         userId,
         actor,
+        addresses,
       );
     } catch (error) {
       // Someone else removed them first.

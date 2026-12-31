@@ -289,6 +289,9 @@ try {
     const { context, page } = await app.page(owner, "", 1440, "dark");
     const pages: number[] = [];
     let failedPage = 3;
+    // The list of workspaces can come after more results. They must stay.
+    let arrive = () => {};
+    const held = new Promise<void>((resolve) => (arrive = resolve));
     await page.route("**/api/findings/search", (route) => {
       const body = route.request().postDataJSON();
       if (body.search === "invoice") {
@@ -301,6 +304,11 @@ try {
       }
       return route.fallback();
     });
+    await page.route("**/api/workspaces", async (route) => {
+      await held;
+      await route.fallback();
+    });
+    const list = page.waitForResponse("**/api/workspaces");
     await page.goto(
       new URL("/search#search?q=invoice&type=finding", page.url()).href,
     );
@@ -308,6 +316,10 @@ try {
     const more = page.getByRole("button", { name: "Show more" });
     await more.click();
     await rows(page, 50);
+    arrive();
+    await (await list).finished();
+    await page.waitForLoadState("networkidle");
+    assert.deepEqual(pages, [1, 2]);
     await more.click();
     const retry = page.getByRole("button", { name: "Try again" });
     await retry.waitFor();

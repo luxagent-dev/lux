@@ -55,6 +55,8 @@ The top bar has values of its own, in `nav.css`. You must not use them anywhere 
 | Links in the list on a phone    | `#f2f2f0`        |
 | The bar once the page has moved | `#040404` at 86% |
 
+Below 1024px the homepage has a sticky, opaque page-black bar (`#040404`) at every scroll position. Keep only the logo, name and menu button in the bar. Put Get started or Dashboard in the menu. The button has a 44px minimum target with 4px above and below it, plus the phone’s safe area.
+
 The two lines at the end of the homepage also have their own: `#7d7a74` and `#f2eee6`, with an arrow in `#ffa729`. They are only in `footer.css`.
 
 **C4.** Color must carry its standard meaning, and must not decorate. In dashboard findings, the red danger token also marks Invalid with an X (D3a): a finding was determined not to be valid. Duplicate remains neutral.

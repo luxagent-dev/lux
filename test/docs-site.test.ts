@@ -35,11 +35,16 @@ const slug = (heading: string) =>
     .replace(/\s/g, "-");
 
 test("the API description matches the code that serves the API", () => {
+  const api = JSON.parse(readFileSync(API_FILE, "utf8"));
   assert.deepEqual(
-    JSON.parse(readFileSync(API_FILE, "utf8")),
+    api,
     JSON.parse(docsApi()),
     "Run node scripts/docs-api.ts and bun fmt docs/api.json",
   );
+  const update = api.paths["/account/launch-defaults"].patch;
+  assert.equal(update["x-permission"], "write");
+  assert.equal(update["x-company-permission"], "admin");
+  assert.equal(update["x-company-token"], "Full access");
 });
 
 test("the docs use the product's colors and the homepage's fonts", () => {

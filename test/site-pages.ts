@@ -134,13 +134,19 @@ export async function walk(options: BrowserContextOptions) {
     };
     const look = () => {
       watch();
+      const slim = innerWidth < 1024 && document.querySelector("main .hero");
       seen.add(
-        [...document.querySelectorAll(".bar, .bar-box, .bar-box a")]
-          .map((part) => {
-            const { x, y, width, height } = part.getBoundingClientRect();
-            return [x, y, width, height].map(Math.round).join(" ");
-          })
-          .join("; "),
+        (slim ? "home " : "regular ") +
+          [
+            ...document.querySelectorAll(
+              ".bar, .bar-box, .bar-box a, .bar-burger",
+            ),
+          ]
+            .map((part) => {
+              const { x, y, width, height } = part.getBoundingClientRect();
+              return [x, y, width, height].map(Math.round).join(" ");
+            })
+            .join("; "),
       );
       requestAnimationFrame(look);
     };
@@ -224,7 +230,17 @@ export async function walk(options: BrowserContextOptions) {
       "The blog moved after it appeared.",
     );
   }
-  assert.equal(bars.length, 1, `The top bar moved: ${bars.join("\n")}`);
+  const layouts =
+    options.viewport!.width < 1024 ? ["home", "regular"] : ["regular"];
+  assert.deepEqual(
+    bars.map((bar) => bar.split(" ")[0]),
+    layouts,
+    `The top bar moved: ${bars.join("\n")}`,
+  );
+  if (layouts.length === 2) {
+    assert.match(bars[0]!, /^home 0 0 390 52;/);
+    assert.match(bars[1]!, /^regular 0 0 390 64;/);
+  }
   assert.deepEqual(jumps.slice(0, 3), [], "A page moved after it appeared.");
   assert.equal(loads, 0, "A link between public pages reloaded the site.");
   assert.equal(fonts, 0, "The fonts loaded again.");

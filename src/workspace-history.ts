@@ -340,6 +340,20 @@ export async function workspaceHistory(
   for (const row of rows) delete row.ceiling;
   if (input.kind === "run")
     for (const row of rows) row.data = decorateRun(row.data);
+  // Movement availability is part of both full and lightweight agent responses.
+  // Fetch only the saved order's two edges, before filtering or pagination.
+  const readEdges = async () =>
+    (
+      await store.query(
+        `SELECT
+          (SELECT id::text FROM lux_records WHERE owner=$1 AND kind='agent' AND data->>'archivedAt' IS NULL
+           ORDER BY COALESCE((data->>'listOrder')::numeric,0),data->>'createdAt' DESC,id DESC LIMIT 1) AS first,
+          (SELECT id::text FROM lux_records WHERE owner=$1 AND kind='agent' AND data->>'archivedAt' IS NULL
+           ORDER BY COALESCE((data->>'listOrder')::numeric,0) DESC,data->>'createdAt',id LIMIT 1) AS last`,
+        [store.owner],
+      )
+    ).rows[0];
+  let edges: { first: string | null; last: string | null } | undefined;
   // Only the paged Agents list shows run results, projects and reordering.
   if (
     input.kind === "agent" &&
@@ -347,7 +361,7 @@ export async function workspaceHistory(
     options.includeRelated !== false
   ) {
     const agentIds = rows.map((row) => row.data.id);
-    const [latest, recent, projects] = await Promise.all([
+    const [latest, recent, projects, ends] = await Promise.all([
       store.query(
         `SELECT ${runSummary} summary FROM unnest($2::text[]) a(agent_id)
       CROSS JOIN LATERAL (SELECT r.* FROM lux_records r WHERE r.owner=$1 AND r.kind='run' AND r.data->>'agentId'=a.agent_id AND ${statusRunSql("r")} ORDER BY r.sequence DESC LIMIT 1) h`,
@@ -365,7 +379,9 @@ export async function workspaceHistory(
         "SELECT id::text,data->>'name' name,data->>'origin' origin FROM lux_records WHERE owner=$1 AND kind='project' AND id=ANY($2::uuid[])",
         [store.owner, [...new Set(rows.map((row) => row.data.projectId))]],
       ),
+      readEdges(),
     ]);
+    edges = ends;
     const byAgent = new Map(
       latest.rows.map((row) => [row.summary.agentId, decorateRun(row.summary)]),
     );
@@ -389,24 +405,14 @@ export async function workspaceHistory(
           : {}),
       };
   }
-  // Movement availability is part of both full and lightweight agent responses.
-  // Fetch only the saved order's two edges, before filtering or pagination.
   if (input.kind === "agent" && rows.length) {
-    const bounds = await store.query(
-      `SELECT
-        (SELECT id::text FROM lux_records WHERE owner=$1 AND kind='agent' AND data->>'archivedAt' IS NULL
-         ORDER BY COALESCE((data->>'listOrder')::numeric,0),data->>'createdAt' DESC,id DESC LIMIT 1) AS first,
-        (SELECT id::text FROM lux_records WHERE owner=$1 AND kind='agent' AND data->>'archivedAt' IS NULL
-         ORDER BY COALESCE((data->>'listOrder')::numeric,0) DESC,data->>'createdAt',id LIMIT 1) AS last`,
-      [store.owner],
-    );
-    const edges = bounds.rows[0];
+    const { first, last } = edges ?? (await readEdges());
     for (const row of rows)
       row.data = {
         ...row.data,
         ...(row.data.model ? { model: currentModel(row.data.model) } : {}),
-        canMoveUp: !row.data.archivedAt && row.data.id !== edges.first,
-        canMoveDown: !row.data.archivedAt && row.data.id !== edges.last,
+        canMoveUp: !row.data.archivedAt && row.data.id !== first,
+        canMoveDown: !row.data.archivedAt && row.data.id !== last,
       };
   }
   if (

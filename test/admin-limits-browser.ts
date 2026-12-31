@@ -29,6 +29,9 @@ import {
 // - Wrong account: a change lands on another account or company; a raised limit
 //   has no effect because the customer's own lower limit stays; the list leaves
 //   out a company that hasn't run anything; an agent reads customers' names.
+// - An approval that misleads: it names an account only by its ID, hides what is
+//   spent now, says "Raise" for a lower limit or for one that stays in place, or
+//   gives the agent the address and spending that it shows the owner.
 // - No record of who changed what, or a change that did nothing is recorded.
 const gavin = account("Gavin");
 const viewer = account("Viewer");
@@ -63,6 +66,7 @@ const {
   expect,
   signedIn,
   audit,
+  auditApproval,
   errors,
 } = fixture;
 const clients: Client[] = [];
@@ -477,8 +481,10 @@ try {
     name: string,
     body: Record<string, unknown>,
     facts: string[],
+    address: Record<string, string> = {},
   ) => {
     const args = {
+      ...address,
       body,
       ...(name.startsWith("lux_post") ? { idempotencyKey: randomUUID() } : {}),
     };
@@ -488,13 +494,23 @@ try {
     await openReady(page, asked.result.approval.url);
     for (const fact of facts)
       await page.getByText(fact, { exact: true }).first().waitFor();
-    return () => tool(name, args);
+    return Object.assign(() => tool(name, args), {
+      id: asked.result.approval.id as string,
+    });
   };
   const reason = "Agent asked for this";
+  const said = `Release helper’s reason: “${reason}”`;
   await asks(
     "lux_put_operator_workspace_allowance",
     { workspace: other, concurrentRuns: 3, monthlyCents: 123400, reason },
-    ["Other Company", "$1,234.00", "Not raised", reason],
+    [
+      "Change this company’s limits?",
+      "Other Company",
+      "$100.00 now, $1,234.00 after",
+      "2 now, 3 after",
+      "Their own monthly limit",
+      said,
+    ],
   );
   await asks(
     "lux_put_operator_workspace_sso",
@@ -509,19 +525,76 @@ try {
   await asks(
     "lux_post_operator_workspace_sso_recover",
     { workspace: acme, reason },
-    ["Acme Trading", "Stop requiring a company's sign-in"],
+    ["Acme Trading", "Stop requiring this company’s sign-in?"],
   );
   await asks(
     "lux_put_operator_workspace_billing",
     { workspace: other, customerId: "cus_other", reason },
     ["Other Company", "cus_other"],
   );
+
+  // The owner sees whose limit it is and what they spent. The agent doesn't.
+  await call(gavin, "PUT", `/operator/accounts/${ana.id}/allowance`, {
+    concurrentRuns: 2,
+    monthlyCents: 10000,
+    applyToUserLimits: true,
+    reason: "Start of the month",
+  });
+  await spend(`clerk:${ana.id}`, 9640);
+  const allowance = (
+    change: Record<string, unknown>,
+    question: string,
+    facts: string[],
+  ) =>
+    asks(
+      "lux_put_operator_accounts_by_user_id_allowance",
+      { concurrentRuns: 2, applyToUserLimits: true, reason, ...change },
+      [question, ana.email, ...facts],
+      { userId: ana.id },
+    );
+  await allowance({ monthlyCents: 5000 }, "Lower this limit to $50 a month?", [
+    "$96.40 of $100 spent this month",
+  ]);
+  await allowance(
+    { monthlyCents: 10000, concurrentRuns: 4 },
+    "Raise this limit to 4 runs at once?",
+    ["2 now, 4 after"],
+  );
+  await allowance(
+    { monthlyCents: 11000, applyToUserLimits: false },
+    "Raise this limit to $110 a month?",
+    ["$100.00 now, $110.00 after", "Their own monthly limit", "$100.00"],
+  );
+  await allowance(
+    { monthlyCents: 5000, concurrentRuns: 4 },
+    "Change this account’s limits?",
+    ["$100.00 now, $50.00 after", "2 now, 4 after"],
+  );
+  const raise = await allowance(
+    { monthlyCents: 11000 },
+    "Raise this limit to $110 a month?",
+    ["$96.40 of $100 spent this month", said],
+  );
+  await auditApproval(page, "approval-allowance");
+  const read = JSON.stringify(
+    await tool("lux_get_approvals_requests_by_id", { id: raise.id }),
+  );
+  assert(read.includes(ana.id), read);
+  assert(!/ana@example|96\.4|9640/.test(read), read);
+  await button(page, "Approve").click();
+  await page.getByRole("heading", { name: "Approved", exact: true }).waitFor();
+  await auditApproval(page, "approval-allowance-approved");
+  const raised = await raise();
+  assert.equal(raised.status, 200, JSON.stringify(raised));
+  assert.equal(raised.result.monthly_cents, 11000);
+  check("An approval names the account and its spending to the owner only");
+
   const again = await asks(
     "lux_put_operator_limits",
     { concurrentRuns: 7, monthlyCents: 200000, reason },
     ["All accounts", "1 now, 7 after", "$1,600.00 now, $2,000.00 after"],
   );
-  await audit(page, "approval");
+  await auditApproval(page, "approval");
   assert.equal((await limits()).limits.concurrentRuns.limit, 1);
   await page.getByRole("button", { name: /^(Allow|Approve)/ }).click();
   await page

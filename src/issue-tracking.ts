@@ -469,6 +469,7 @@ export async function runIssueAction(
       action.findingId,
       { issueId: action.issueId },
       route.destination,
+      undefined,
       payload,
     );
   }

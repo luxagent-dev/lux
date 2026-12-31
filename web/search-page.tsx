@@ -18,7 +18,6 @@ import { EmptyState } from "./arc/empty-state.tsx";
 import { SearchField } from "./arc/field.tsx";
 import { FilterChips } from "./filter-chips.tsx";
 import { FilterTabs } from "./filter-tabs.tsx";
-import { findingHref } from "./finding-address.ts";
 import { FindingRowsPlaceholder } from "./finding-list-placeholder.tsx";
 import { findingAge, FindingList } from "./finding-list.tsx";
 import { openFindingsRoute } from "./finding-view-memory.ts";
@@ -56,7 +55,7 @@ const FEW = 5;
 const MANY = 25;
 
 type FoundAgent = Agent & { projectName?: string };
-type Row = { id: string; href: string } & (
+type Row = { id: string } & (
   | { kind: "finding"; item: FindingQueueItem }
   | { kind: "agent"; item: FoundAgent }
   | { kind: "run"; item: RunSummary }
@@ -197,7 +196,6 @@ export function SearchPage({
             kind,
             item,
             id: item.id,
-            href: findingHref(item.id),
           })),
           workflow: queue.workflow,
           next:
@@ -223,24 +221,19 @@ export function SearchPage({
         rows: history.items.map((value) => {
           if (kind === "agent") {
             const item = value as FoundAgent;
-            return { kind, item, id: item.id, href: `#agent/${item.id}` };
+            return { kind, item, id: item.id };
           }
           if (kind === "run") {
             const item = value as RunSummary;
-            return { kind, item, id: item.id, href: `#run/${item.id}` };
+            return { kind, item, id: item.id };
           }
           const item = value as Project;
-          return {
-            kind,
-            item,
-            id: item.id,
-            href: `#${openFindingsRoute({ id: item.id, owner })}`,
-          };
+          return { kind, item, id: item.id };
         }),
         next: history.nextCursor ? { cursor: history.nextCursor } : undefined,
       };
     },
-    [request, owner],
+    [request],
   );
 
   // A retry on Back resumes at the failed page and continues to the saved row.
@@ -583,6 +576,7 @@ export function SearchPage({
                         <FoundRow
                           key={row.id}
                           row={row}
+                          owner={owner}
                           query={results.query}
                           describeRun={describeRun}
                         />
@@ -659,20 +653,21 @@ function FindingMatch({
 /** One result in the look of its own list, with what matched in it. */
 function FoundRow({
   row,
+  owner,
   query,
   describeRun,
 }: {
   row: Exclude<Row, { kind: "finding" }>;
+  owner?: string;
   query: string;
-
   describeRun: (run: RunSummary) => { outcome: RunOutcome; text: string };
 }) {
-  const shared = { href: row.href, query };
   if (row.kind === "agent") {
     const { item } = row;
     return (
       <ResultRow
-        {...shared}
+        href={`#agent/${item.id}`}
+        query={query}
         closed={!!item.archivedAt}
         lead={<AgentIcon />}
         title={item.name}
@@ -693,7 +688,8 @@ function FoundRow({
     const { outcome, text } = describeRun(item);
     return (
       <ResultRow
-        {...shared}
+        href={`#run/${item.id}`}
+        query={query}
         lead={
           <i className="run-mark" data-outcome={outcome} aria-hidden="true" />
         }
@@ -709,7 +705,8 @@ function FoundRow({
   }
   return (
     <ResultRow
-      {...shared}
+      href={`#${openFindingsRoute({ id: row.item.id, owner })}`}
+      query={query}
       lead={<FolderIcon />}
       title={row.item.name}
       facts={

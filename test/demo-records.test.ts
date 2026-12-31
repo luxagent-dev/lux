@@ -105,6 +105,25 @@ test("a repeated investigation finds the same bugs", (t) => {
   assert.equal(run.stopReason, "Finished reading the code.");
 });
 
+test("the demo leaves bulk model changes to the workspace API", async () => {
+  const { createServer } = await import("../app/demo/demo-server.ts");
+  const db = sample();
+  const before = structuredClone([db.launchDefaults, db.agents]);
+  const server = createServer(db, () => assert.fail("Unexpected save"));
+  await assert.rejects(
+    server.handle(
+      "PATCH",
+      new URL("https://lux.example/api/account/launch-defaults"),
+      {
+        model: "gpt-6-luna",
+        applyToExistingAgents: true,
+      },
+    ),
+    /isn’t available in the demo/,
+  );
+  assert.deepEqual([db.launchDefaults, db.agents], before);
+});
+
 test("connecting GitHub from empty Agents returns to the repository choice", async () => {
   const { createServer } = await import("../app/demo/demo-server.ts");
   const db = createDb();

@@ -205,6 +205,7 @@ test(
       }
       // It is being stopped right now. The request waits for the outcome.
       const stopping = await db.pool.connect();
+      let stopped: Promise<unknown> | undefined;
       try {
         afterEntry(async () => {
           await stopping.query("BEGIN");
@@ -212,11 +213,15 @@ test(
             "UPDATE lux_jobs SET state='retired',token_hash='' WHERE run_id=$1",
             [run],
           );
-          setTimeout(() => void stopping.query("COMMIT"), 300);
+          stopped = new Promise((resolve) => setTimeout(resolve, 300)).then(
+            () => stopping.query("COMMIT"),
+          );
         });
         await assert.rejects(stop(), { status: 401 });
       } finally {
         t.mock.restoreAll();
+        // The worker can hear of the commit before this connection does.
+        await stopped;
         stopping.release(true);
       }
       assert.equal(cancelled, 3);

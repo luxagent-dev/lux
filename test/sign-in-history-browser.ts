@@ -15,7 +15,7 @@ import type { AddressInfo } from "node:net";
 import { randomBytes, randomUUID } from "node:crypto";
 import { digest } from "../src/secrets.ts";
 import { chromium, type Page } from "playwright";
-import { clerkBuildFixture } from "./clerk-build-fixture.ts";
+import { clerkBuildFixture, refuseClerk } from "./clerk-build-fixture.ts";
 import { homepageSignIn } from "./homepage-sign-in.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { performanceDatabase } from "./performance-database.ts";
@@ -857,7 +857,7 @@ try {
         viewport: { width, height: 844 },
         reducedMotion: "reduce",
       });
-      await context.route(`${clerk.issuer}/**`, (route) => route.abort());
+      await context.route(`${clerk.issuer}/**`, refuseClerk);
       const page = await context.newPage();
       page.setDefaultTimeout(15_000);
       await page.goto(`${hosted.origin}/sign-in`);

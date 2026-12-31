@@ -18,6 +18,9 @@ import { SUPPORT_EMAIL } from "./hosted-service.ts";
 
 export const DOCS_INDEX = "https://docs.luxagent.dev/llms.txt";
 
+const paymentReview =
+  "If any agents would switch from Lux credits to a provider key, Lux saves nothing and returns 409 with code schedule_payment_confirmation_required. Show the user each agent’s name, which key would pay (keyName) and whether its schedule is on (scheduled). Ask for confirmation before repeating the request with confirmScheduleChanges set to the returned revision. If the plan changes, review the new plan with the user. If schedules is empty, repeat the request without confirmScheduleChanges.";
+
 export const customerGuide = {
   version: 1,
   documentation: `Product docs: ${DOCS_INDEX} lists every page as Markdown, with a line on what each covers. Read a page there for setup steps, payment, limits, integrations, and API examples. This guide has the exact operations and schemas.`,
@@ -66,13 +69,12 @@ export const customerGuide = {
   settingsAdvice:
     "Small models and tight limits often miss bugs. Unless the user asks for something else, use a model whose group in GET /models is recommended or stronger, at least its suggestedCostCents, and at least 60 minutes. Creating, changing, copying, checking or starting an agent below that still works, and the response adds settingsAdvice: {warnings: [{setting, message}], recommended: {model, maxMinutes, maxCostCents}}. Tell the user what it says before you start a run, and start with the low settings only if they want them. Preflight also lists it as a Run settings check with status warning; ready stays true. No settingsAdvice means the settings are fine.",
   launchDefaults:
-    "PUT /account/launch-defaults with optional model, execution, maxMinutes and maxCostCents to replace your personal launch defaults. GET reads them. PATCH changes only supplied fields; model:null clears only the model. Send {} with PUT to reset all fields. The model is your account default model: every new agent that omits model uses it, from the API, MCP, web, Slack or Discord. Without one, Lux picks a model that a saved key can run, or a Claude model when no key is saved and Lux credits are available. GET /models returns the result as defaultModel. execution, maxMinutes and maxCostCents apply only to new agents created with POST /setup start:true. Explicit agent fields win. Existing agents keep their saved settings. Where Lux credits are available, saving or choosing a model whose provider has no saved key returns 409, unless credits can pay for it: a Claude model with hosted execution. This covers new and copied agents, model changes and this default. Save the key first. Agents that already use that provider can still be changed. Example command: default-model claude-sonnet-5-5.",
-  modelSelection:
-    'List accepted models with models, set an agent model with model "Checkout tests" claude-sonnet-5-5, and set the account default with default-model claude-sonnet-5-5. default-model reset clears only the model preference. These commands work in web Command, Slack, Discord and the connected CLI. CLI also accepts config get|set|unset default-model [model]. GET /models exposes accepted IDs and estimated rates. PATCH /account/launch-defaults changes only supplied fields; model:null clears the model default. Add applyToExistingAgents:true with a model to update existing agents and return agentModels.updated and agentModels.skipped. Archived agents and closed or expired tests are skipped with reason archived. Model and billing-key edits are allowed during unfinished runs and affect future runs only; existing run snapshots, keys, prices, limits and cleanup remain unchanged. A model change to another provider clears the old billing-key selection unless a new alias is supplied.',
+    "PUT /account/launch-defaults with optional model, execution, maxMinutes and maxCostCents to replace your personal launch defaults. GET reads them. PATCH changes only supplied fields; model:null clears only the model. Send {} with PUT to reset all fields. The model is your account default model: every new agent that omits model uses it, from the API, MCP, web, Slack or Discord. Without one, Lux picks a model that a saved key can run, or a Claude model when no key is saved and Lux credits are available. GET /models returns the result as defaultModel. execution, maxMinutes and maxCostCents apply only to new agents created with POST /setup start:true. Explicit agent fields win. Existing agents keep their settings unless you send a model and applyToExistingAgents:true with PATCH. Where Lux credits are available, saving or choosing a model whose provider has no saved key returns 409, unless credits can pay for it: a Claude model with hosted execution. This covers new and copied agents, model changes and this default. Save the key first. Agents that already use that provider can still be changed. Example command: default-model claude-sonnet-5-5.",
+  modelSelection: `List accepted models with models, set an agent model with model "Checkout tests" claude-sonnet-5-5, and set the account default with default-model claude-sonnet-5-5. default-model reset clears only the model preference. These commands work in web Command, Slack, Discord and the connected CLI. CLI also accepts config get|set|unset default-model [model]. GET /models exposes accepted IDs and estimated rates. PATCH /account/launch-defaults changes only supplied fields; model:null clears the model default. Add applyToExistingAgents:true with a model to update existing agents and return agentModels.updated and agentModels.skipped. Archived agents and closed or expired tests are skipped with reason archived. ${paymentReview} Model and billing-key edits are allowed during unfinished runs and affect future runs only; existing run snapshots, keys, prices, limits and cleanup remain unchanged. A model change to another provider clears the old billing-key selection unless a new alias is supplied.`,
   verification:
     "Findings need meaningful user impact and evidence from the original test. They do not require another paid run. New projects check each new finding once automatically, within the project's lifetime check budget; other projects check on demand. GET /findings/{id}/verify-fix reviews a focused replay and projected limits; POST with its revision starts it. An optional maxMinutes query/body value sets the time for one check. Time resolves from that choice, agent.verificationMaxMinutes, account verificationMaxMinutes, then the agent normal maxMinutes. PATCH /account/launch-defaults changes verificationMaxMinutes; null clears it. Completed checks that reproduce the problem expose verificationRunId and verifiedAt. Existing result values remain compatible: still_failing means reproduced, fixed means not reproduced, and an incomplete check is inconclusive. A passing check alone does not establish a code fix. GET/PUT /projects/{id}/verification controls automatic checks. Each new reported root gets at most one automatic attempt after opt-in and source cleanup. totalBudgetCents bounds the sum of reserved projected check limits, not actual provider invoices; reservations never reset when settings are toggled. Increase the total explicitly to permit more checks. Existing run cost/time stops apply; delayed provider metering can exceed projected limits.",
   approvals:
-    "Some actions need the account owner's approval in the browser. The first call returns HTTP 403 with approval.url. Give that link to the user. After they approve, repeat the same call with the same body and query. Read GET /approvals/requests/{id} to check the decision without repeating the call. Approval of one request lasts an hour. The owner can also allow an agent to repeat some actions for a set time; those standing approvals are listed at GET /approvals.",
+    "Some actions need the account owner's approval in the browser. The first call returns HTTP 403 with approval.url. Give that link to the user. Then call GET /approvals/requests/{id}/wait with approval.id until waiting is false, so the user doesn't have to tell you. If state is approved, repeat the same call with the same body and query. Approval of one request lasts an hour. The owner can also allow an agent to repeat some actions for a set time; those standing approvals are listed at GET /approvals.",
   operations: [
     [
       "POST",
@@ -489,6 +491,12 @@ export const customerGuide = {
       "read",
       "Read one approval request. state is pending, approved, denied, expired, or used.",
     ],
+    [
+      "GET",
+      "/approvals/requests/{id}/wait",
+      "read",
+      "Wait for the account owner's decision. Answers as soon as they decide, or within 45 seconds with waiting:true; then call it again. next says what to do.",
+    ],
     ["DELETE", "/approvals/grants/{id}", "write", "End a standing approval."],
     [
       "GET",
@@ -765,7 +773,7 @@ export const customerGuide = {
       "PATCH",
       "/account/launch-defaults",
       "write",
-      "Update supplied launch defaults; model:null clears the default model. With a model, applyToExistingAgents:true also updates existing agents and returns agentModels.updated and agentModels.skipped; archived agents and closed or expired tests are skipped. Existing runs keep their configuration.",
+      `Update launch defaults. Send model:null to clear the default model. With a model, applyToExistingAgents:true also updates existing agents and returns agentModels.updated and agentModels.skipped. Lux skips archived agents and closed or expired tests. Existing runs keep their configuration. ${paymentReview}`,
     ],
     [
       "GET",
@@ -1339,6 +1347,12 @@ export const customerGuide = {
       "Cancel a waiting start before it allocates resources",
     ],
     [
+      "GET",
+      "/agents/{id}/queued-start/wait",
+      "read",
+      "Wait for a start that answered 202. Pass requestedAt from that answer. Answers as soon as the start leaves the queue, or within 45 seconds with waiting:true; then call it again. state is queued, started (with runId), failed, or canceled.",
+    ],
+    [
       "POST",
       "/agents/{id}/preflight",
       "run",
@@ -1349,6 +1363,12 @@ export const customerGuide = {
       "/runs/{id}",
       "read",
       "State, worker expiry, actions used, sessionsStarted, findings, coverage, resources, evidence summaries. To follow a live run, pass after (the newest createdAt among the events and evidence you hold): events and evidence then hold only records saved at or after it, and recordsDigest is the hex SHA-256 of all sorted event IDs joined by commas, then |, then all sorted evidence IDs joined by commas. Read without after again when your merged IDs do not match it. With view=results, the answer holds only the run, its findings, and the evidence its tools saved: no activity, model steps, coverage, resources, or cost.",
+    ],
+    [
+      "GET",
+      "/runs/{id}/wait",
+      "read",
+      "Wait for a run or fix check to end. Answers as soon as it ends, pauses or is blocked, or within 45 seconds with waiting:true; then call it again. Use it instead of polling GET /runs/{id}.",
     ],
     [
       "GET",

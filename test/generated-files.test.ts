@@ -1,7 +1,9 @@
 // Failures: interrupted downloads lose earlier files; replay duplicates output;
 // output from another turn/session/path is copied; credentials leak in downloads;
 // summaries carry bytes; ownership or retention is bypassed; oversized files grow
-// storage without a bound. Real PostgreSQL, S3 HTTP and provider HTTP are used.
+// storage without a bound; copying a run's files reads all of its evidence when
+// the turn made no file, or again for every file. Real PostgreSQL, S3 HTTP and
+// provider HTTP are used.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -12,6 +14,7 @@ import { PostgresStore, database } from "../src/postgres.ts";
 import { projectSchema, agentSchema } from "../src/domain.ts";
 import { migrate } from "../scripts/migrate.ts";
 import { AgentsAPI } from "../src/provider.ts";
+import { retainGeneratedFiles } from "../src/generated-files.ts";
 import { retainNativeArtifacts } from "../src/native-artifacts.ts";
 import { hostedAPI } from "../src/hosted-api.ts";
 import { deleteExpiredEvidence } from "../src/evidence-retention.ts";
@@ -59,6 +62,11 @@ test(
       {
         id: "escape",
         path: "/workspace/outputs/files/../outside.csv",
+        size_bytes: 4,
+      },
+      {
+        id: "stray",
+        path: "/workspace/outputs/other/stray.csv",
         size_bytes: 4,
       },
       {
@@ -171,7 +179,9 @@ test(
       assert(!JSON.stringify(rows).includes(binary.toString("base64")));
       assert(!JSON.stringify(rows).includes("do-not-copy-this-secret"));
       assert(
-        !requested.some((id) => ["escape", "big", "old", "other"].includes(id)),
+        !requested.some((id) =>
+          ["escape", "stray", "big", "old", "other"].includes(id),
+        ),
       );
       for (const file of files) {
         const { id, ...metadata } = file;
@@ -207,6 +217,38 @@ test(
       }
       await retainNativeArtifacts(store, run, api, "turn_more", [], false);
       assert.equal(inventoryRequests, 5, "a new turn fetches fresh inventory");
+      // Records read from the run while the files of one turn are copied.
+      const reads = async (turn: string) => {
+        let count = 0;
+        const query = store.query.bind(store);
+        store.query = async (...args: Parameters<typeof query>) => {
+          const result = await query(...args);
+          if (/kind='evidence'|related\.data/.test(args[0]))
+            count += result.rows.length;
+          return result;
+        };
+        try {
+          await retainGeneratedFiles(store, run, api, turn, artifacts, [
+            "do-not-copy-this-secret",
+          ]);
+        } finally {
+          store.query = query;
+        }
+        return count;
+      };
+      await store.query(
+        `INSERT INTO lux_records(owner,kind,id,data)
+         SELECT $1,'evidence',id,jsonb_build_object('id',id,'runId',$2::text,'kind','http','phase','explore','action','{}'::jsonb,'observation','{}'::jsonb)
+         FROM (SELECT gen_random_uuid() id FROM generate_series(1,300)) steps`,
+        [store.owner, run.id],
+      );
+      assert.equal(await reads("turn_without_files"), 0);
+      const copied = await reads(turnId);
+      assert(copied <= 10, `Copying files read ${copied} records`);
+      await pool.query(
+        "DELETE FROM lux_records WHERE owner=$1 AND data->>'kind'='http'",
+        [store.owner],
+      );
       assert.equal(
         (await (await call(`/runs/${run.id}/files`)).json()).length,
         4,

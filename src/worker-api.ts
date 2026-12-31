@@ -36,7 +36,7 @@ import { matchingFixEvidence } from "./fix-check.ts";
 import { runsUntrustedCode } from "./domain.ts";
 import type { Records, RecordBase, Run } from "./domain.ts";
 import { PostgresStore, database } from "./postgres.ts";
-import type { StagedEvidence } from "./postgres.ts";
+import type { StagedEvidence } from "./storage.ts";
 import { digest, seal, unseal } from "./secrets.ts";
 import { jsonBody } from "./hosted-api.ts";
 import { Runner } from "./runner.ts";
@@ -89,6 +89,7 @@ const storeReads = new Set([
   "call",
   "knownFindings",
 ]);
+const OUTSIDE_RUN = "Record is outside this run.";
 async function ownedRecord(
   store: PostgresStore,
   runId: string,
@@ -98,10 +99,35 @@ async function ownedRecord(
   const row = await store.get(kind, id);
   ensure(
     kind === "run" ? id === runId : "runId" in row && row.runId === runId,
-    "Record is outside this run.",
+    OUTSIDE_RUN,
     403,
   );
   return row;
+}
+async function ownedEvidence(store: PostgresStore, runId: string, id: string) {
+  const evidence = await store.stored("evidence", id);
+  ensure(evidence.runId === runId, OUTSIDE_RUN, 403);
+  return evidence;
+}
+// What Lux keeps about records that a worker names. Their text and pictures are
+// stored apart, and checking whose a record is needs neither.
+async function namedEvidence(
+  store: PostgresStore,
+  runId: string,
+  ids: string[],
+) {
+  if (!ids.length) return [];
+  const own = new Map(
+    (await store.forRun("evidence", runId, false, { ids })).map((item) => [
+      item.id,
+      item,
+    ]),
+  );
+  const named = [];
+  // A record that is not here is refused with the reason.
+  for (const id of ids)
+    named.push(own.get(id) ?? (await ownedEvidence(store, runId, id)));
+  return named;
 }
 // Validates and redacts a worker insert. It only reads, so it can run once
 // before the store transaction to stage evidence and again inside it.
@@ -163,13 +189,15 @@ async function workerInsert(
     );
   if (kind === "finding") {
     ensure(data.projectId === run.snapshot.project.id, "Wrong project.", 403);
-    for (const evidenceId of data.evidenceIds as string[]) {
-      const evidence = await ownedRecord(store, id, "evidence", evidenceId);
+    for (const evidence of await namedEvidence(
+      store,
+      id,
+      data.evidenceIds as string[],
+    ))
       ensure(
-        "kind" in evidence && evidence.kind !== "trace",
+        evidence.kind !== "trace",
         "Model trace text is not test evidence.",
       );
-    }
   }
   if (kind === "evidence" && data.trace) {
     const trace = data.trace as Records["evidence"]["trace"];
@@ -189,19 +217,12 @@ async function workerInsert(
         "Trace session is outside this run.",
         403,
       );
-    for (const partId of trace.parts || []) {
-      const part = (await ownedRecord(
-        store,
-        id,
-        "evidence",
-        partId,
-      )) as Records["evidence"];
+    for (const part of await namedEvidence(store, id, trace.parts || []))
       ensure(
         part.trace?.fragmentOf === trace.spanId && !part.trace.parts,
         "Invalid trace content reference.",
         403,
       );
-    }
   }
   return {
     kind,
@@ -434,36 +455,38 @@ async function storeOperation(
         result.observedAt = evidence.createdAt;
         result.comparison = evaluateAssertion(evidence, run.fixCheck.assertion);
       }
-      const sessions = [
-        data.sessionId,
-        data.explorerSessionId,
-        ...(Array.isArray(data.verifierSessionIds)
-          ? data.verifierSessionIds
-          : []),
-      ].filter((s): s is string => typeof s === "string");
-      for (const session of sessions) {
+      const sessions = new Set(
+        [
+          data.sessionId,
+          data.explorerSessionId,
+          ...(Array.isArray(data.verifierSessionIds)
+            ? data.verifierSessionIds
+            : []),
+        ].filter((s): s is string => typeof s === "string"),
+      );
+      if (sessions.size) {
+        const saved = await store.query(
+          "SELECT session_id FROM lux_sessions WHERE session_id=ANY($1::text[]) AND run_id=$2 AND owner=$3",
+          [[...sessions], id, store.owner],
+        );
         ensure(
-          (
-            await store.query(
-              "SELECT 1 FROM lux_sessions WHERE session_id=$1 AND run_id=$2 AND owner=$3",
-              [session, id, store.owner],
-            )
-          ).rowCount === 1,
+          saved.rowCount === sessions.size,
           "Session is outside this run.",
           403,
         );
       }
-      const job = (
-        await store.query("SELECT expires_at FROM lux_jobs WHERE run_id=$1", [
-          id,
-        ])
-      ).rows[0]!;
-      if (data.deadline !== undefined)
+      if (data.deadline !== undefined) {
+        const job = (
+          await store.query("SELECT expires_at FROM lux_jobs WHERE run_id=$1", [
+            id,
+          ])
+        ).rows[0]!;
         ensure(
           typeof data.deadline === "number" &&
             data.deadline <= new Date(job.expires_at).getTime() - 120000,
           "Run exceeds its hard limit.",
         );
+      }
     }
     if (kind !== "run") {
       const {

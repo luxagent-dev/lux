@@ -1,5 +1,7 @@
-import { launchDefaults } from "./launch-defaults.ts";
-import { UserError } from "./domain.ts";
+import { launchDefaults, type DefaultsPatch } from "./launch-defaults.ts";
+import { type Agent, UserError } from "./domain.ts";
+import { scheduleEnabled } from "./schedule-limits.ts";
+import { digest } from "./secrets.ts";
 import {
   DEFAULT_MODEL,
   MODELS,
@@ -7,12 +9,16 @@ import {
   PREFERRED_MODELS,
   preferredModel,
   providerKeyName,
+  supportsCredits,
   type ModelId,
 } from "./models.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { hostedCreditKey, hostedCreditsEnabled } from "./prepaid.ts";
 import {
+  defaultProviderKeyId,
   providerKeyCatalog,
+  providerKeyMetadata,
+  ProviderKeyRequiredError,
   type SavedProviderKey,
 } from "./provider-key-storage.ts";
 import { allowedWorkspaceModels } from "./workspace-policy-inputs.ts";
@@ -75,10 +81,82 @@ export async function requirePayableModel(
   if (!hostedCreditsEnabled()) return;
   if (current && modelProvider(current.model) === provider) return;
   if (hostedCreditKey(provider) && agent.execution !== "local_worker") return;
-  const { keys } = await providerKeyCatalog(store);
-  if (keys.some((key) => key.provider === provider)) return;
+  await requireSavedModelKey(store, agent.model ?? DEFAULT_MODEL);
+}
+
+async function requireSavedModelKey(store: PostgresStore, model: ModelId) {
+  const provider = modelProvider(model);
+  const keys = (await providerKeyMetadata(store)).filter(
+    (key) => key.provider === provider,
+  );
+  if (keys.length) return keys;
+  const next = hostedCreditsEnabled()
+    ? "Save one first, or choose a Claude model in the hosted sandbox to pay with Lux credits."
+    : "Save one first.";
   throw new UserError(
-    `${MODELS[agent.model ?? DEFAULT_MODEL].name} needs ${providerKeyName(provider)}. Save one first, or choose a Claude model in the hosted sandbox to pay with Lux credits.`,
+    `${MODELS[model].name} needs ${providerKeyName(provider)}. ${next}`,
     409,
   );
+}
+
+// Use the same agent order and provider selection as the bulk save. Include
+// all targets, even when only some agents need a different payment method.
+export async function schedulePaymentPlan(
+  store: PostgresStore,
+  patch: DefaultsPatch & { model: ModelId },
+  agents: Agent[],
+) {
+  const provider = modelProvider(patch.model);
+  const switching = agents.filter(
+    (agent) =>
+      agent.schedulePaymentMethod === "prepaid" &&
+      !supportsCredits(patch.model, agent.execution),
+  );
+  const keys = switching.length
+    ? await requireSavedModelKey(store, patch.model)
+    : [];
+  if (!switching.length)
+    await requirePayableModel(store, { model: patch.model });
+  const byId = new Map(keys.map((key) => [key.id, key]));
+  const defaultKey = keys.find((key) => key.isDefault);
+  const keyRevisions = [];
+  const schedules = [];
+  for (const agent of switching) {
+    const id =
+      modelProvider(agent.model) === provider ? agent.providerKeyId : undefined;
+    const key = id ? byId.get(id) : defaultKey;
+    if (!key?.validated)
+      throw new ProviderKeyRequiredError(
+        provider,
+        key?.id ?? id ?? (await defaultProviderKeyId(store, provider)),
+        !!key,
+      );
+    keyRevisions.push([key.id, key.revision]);
+    schedules.push({
+      id: agent.id,
+      name: agent.name,
+      scheduled: scheduleEnabled(agent),
+      from: "prepaid",
+      to: "customer_key",
+      provider,
+      keyName: key.name,
+      execution: agent.execution ?? "openai_hosted",
+    });
+  }
+  const targets = agents.map((agent) => [
+    agent.id,
+    agent.name,
+    agent.model,
+    agent.schedulePaymentMethod,
+    agent.execution,
+    agent.connectorId,
+    agent.providerKeyId,
+  ]);
+  return {
+    model: patch.model,
+    schedules,
+    revision: digest(
+      JSON.stringify([store.owner, patch, targets, schedules, keyRevisions]),
+    ),
+  };
 }

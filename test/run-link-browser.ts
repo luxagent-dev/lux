@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import { PostgresStore } from "../src/postgres.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
+import { refuseClerk } from "./clerk-build-fixture.ts";
 import { homepageSignIn } from "./homepage-sign-in.ts";
 import { performanceNext } from "./performance-next.ts";
 
@@ -55,7 +56,7 @@ try {
   try {
     // Clerk's external login is not mocked as a successful login. Verify
     // the redirect contract, then use the real server session verifier.
-    await context.route(`${app.clerkIssuer}/**`, (route) => route.abort());
+    await context.route(`${app.clerkIssuer}/**`, refuseClerk);
     const page = await context.newPage();
     // A signed-out person who opens an emailed invitation must keep it.
     const invitation = `/?workspaceInvite=${"a".repeat(43)}`;

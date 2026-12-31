@@ -90,6 +90,7 @@ import {
   MODELS,
   modelProvider,
   modelRates,
+  supportsCredits,
   type ModelId,
 } from "../src/models.ts";
 import { EXECUTIONS, type Execution } from "../src/execution.ts";
@@ -422,17 +423,20 @@ export function EditorDialog({
     values.model || (editingExisting ? DEFAULT_MODEL : defaultModel(state));
   const selectedModel = modelOf(draft);
   const schedulePaymentOf = (values: Draft) =>
-    values.schedulePaymentMethod ?? suggestedPayment(state, modelOf(values));
+    values.schedulePaymentMethod ??
+    (creditsOffered(state, {
+      model: modelOf(values),
+      execution: values.execution,
+    })
+      ? suggestedPayment(state, modelOf(values))
+      : "customer_key");
   // Credits can't pay for every model, so a schedule may have to change to a key.
   const savedSchedulePayment = (values: Draft) =>
-    !values.scheduled
-      ? undefined
-      : creditsOffered(state, {
-            model: modelOf(values),
-            execution: values.execution,
-          })
+    !supportsCredits(modelOf(values), values.execution)
+      ? values.schedulePaymentMethod && "customer_key"
+      : values.scheduled
         ? schedulePaymentOf(values)
-        : values.schedulePaymentMethod && "customer_key";
+        : undefined;
   // A saved agent whose key went away can still be edited on its provider.
   const saved = editingExisting
     ? state.agents.find((item) => item.id === editor.id)

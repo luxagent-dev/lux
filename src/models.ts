@@ -213,6 +213,11 @@ export function modelProvider(model: string = DEFAULT_MODEL): ProviderId {
       : "openai";
 }
 
+// Compatibility is independent of whether this server offers credits today.
+export function supportsCredits(model?: string, execution?: string) {
+  return modelProvider(model) === "anthropic" && execution !== "local_worker";
+}
+
 /** The model Lux picks for each provider, in the order Lux prefers them. */
 export const PREFERRED_MODELS: [ProviderId, ModelId][] = [
   ["openai", DEFAULT_MODEL],

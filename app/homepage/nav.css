@@ -218,7 +218,7 @@
     }
   }
   @media (width >= 19rem) {
-    .bar .bar-list .bar-more {
+    .bar:not([data-home]) .bar-list .bar-more {
       display: none;
     }
   }
@@ -230,6 +230,59 @@
   @media (min-width: 640px) {
     .bar-list {
       padding-inline: 1.5rem;
+    }
+  }
+  @media (width < 1024px) {
+    .bar[data-home] {
+      --bar-height: calc(max(2.75rem, 44px) + 0.5rem);
+      --bar-edge: 1.25rem;
+      position: sticky;
+      background: #040404;
+      padding-top: env(safe-area-inset-top);
+      /* Keep the hero at its original position under the bar. */
+      margin-bottom: calc(-1 * var(--bar-height));
+      @media (min-width: 640px) {
+        --bar-edge: 1.5rem;
+      }
+    }
+    .bar[data-home]::before {
+      display: none;
+    }
+    .bar[data-home] .bar-box,
+    .bar[data-home] .bar-list {
+      padding-left: max(var(--bar-edge), env(safe-area-inset-left));
+      padding-right: max(var(--bar-edge), env(safe-area-inset-right));
+    }
+    .bar[data-home] .bar-box {
+      height: var(--bar-height);
+    }
+    .bar[data-home] .bar-logo .wordmark {
+      display: block;
+    }
+    .bar[data-home] .bar-burger {
+      min-width: 44px;
+      min-height: 44px;
+      margin-right: -0.75rem;
+    }
+    .bar[data-home] .bar-account .bar-start {
+      display: none;
+    }
+    .bar[data-home] .bar-list {
+      top: 100%;
+      height: calc(100dvh - var(--bar-height) - env(safe-area-inset-top));
+      padding-bottom: max(2rem, env(safe-area-inset-bottom));
+    }
+    .bar[data-home] .bar-list .bar-more {
+      border-bottom: none;
+      padding-top: 1rem;
+    }
+    .bar[data-home] .bar-more a {
+      width: 100%;
+      justify-content: center;
+      border-radius: 0.5rem;
+      background: var(--color-cream);
+      color: #141414;
+      font-size: max(1rem, 16px);
     }
   }
   @media (min-width: 1024px) {
