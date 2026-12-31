@@ -1,0 +1,65 @@
+/* How severe a finding is and where it stands (severity-mark.tsx and
+   finding-state-mark.tsx). The dashboard and the public pages both load this
+   file. The colors and sizes are tokens from style.css. */
+.severity-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--em) * 0.45);
+  color: var(--console-fact);
+  white-space: nowrap;
+}
+.severity-grid {
+  display: inline-grid;
+  flex: none;
+  grid-template:
+    repeat(2, calc(var(--space-3) / 2 - var(--space-half) / 2)) /
+    repeat(2, calc(var(--space-3) / 2 - var(--space-half) / 2));
+  gap: var(--space-half);
+}
+.severity-grid > span {
+  border-radius: var(--radius-severity-cell);
+  background: var(--console-bar-off);
+}
+.severity-grid > [data-on] {
+  background: currentColor;
+}
+.finding-workflow-mark {
+  display: inline-flex;
+  flex: none;
+  color: var(--console-nav);
+}
+.finding-workflow-mark > svg {
+  flex: none;
+  width: var(--space-4);
+  height: var(--space-4);
+  color: inherit;
+}
+.finding-workflow-mark[data-tone="active"] {
+  color: var(--console-workflow-active);
+}
+.finding-workflow-mark[data-tone="fixed"] {
+  color: var(--console-success);
+}
+.finding-workflow-mark[data-tone="invalid"] {
+  color: var(--console-danger);
+}
+.finding-workflow-mark > .finding-workflow-checking {
+  flex: none;
+  width: var(--space-4);
+  height: var(--space-4);
+  box-sizing: border-box;
+  border: var(--space-half) solid var(--console-bar-off);
+  border-right-color: currentColor;
+  border-radius: var(--radius-full);
+  animation: check-spin 1s linear infinite;
+}
+@keyframes check-spin {
+  to {
+    rotate: 360deg;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .finding-workflow-mark > .finding-workflow-checking {
+    animation: none;
+  }
+}

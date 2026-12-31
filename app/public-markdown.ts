@@ -1,12 +1,15 @@
+import { longDay, readingMinutes, readPosts } from "./blog.ts";
 import { readGuides } from "./content.ts";
-import { includeHomePricing } from "./content-pages.ts";
 import {
-  features,
+  codingAgents,
+  connect,
+  faq,
+  fixes,
   hero,
-  how,
   pricing,
   product,
 } from "./homepage/content/site.ts";
+import { features } from "./homepage/content/features.ts";
 import type { Heading, LinkTo } from "./homepage/content/types.ts";
 import {
   informationPages,
@@ -26,38 +29,28 @@ export function homeMarkdown() {
   return (
     [
       `# ${hero.title.join(" ")}`,
-      hero.text,
       link(hero.cta),
-      ...heading(product),
-      ...heading(how),
-      ...how.steps.flatMap(({ title, text, you }) => [
-        `### ${title}`,
+      link(hero.source),
+      `Works with ${codingAgents.join(", ")}`,
+      ...[product, features.heading, fixes].flatMap(heading),
+      ...heading(connect),
+      connect.tools
+        .map(
+          ({ name, text, soon }) =>
+            `- ${name}${soon ? " (coming soon)" : ""}: ${text}`,
+        )
+        .join("\n"),
+      ...heading(pricing),
+      ...pricing.ways.flatMap(({ title, text, button, label }) => [
+        `### ${label ? `${label}: ` : ""}${title}`,
         text,
-        you,
+        link(button),
       ]),
-      ...heading(features),
-      ...features.cells.flatMap((cell) => [
-        `### ${cell.title}`,
-        ...(cell.kind === "rows"
-          ? [
-              cell.lead,
-              ...cell.rows.map(({ name, value }) => `- ${name}: ${value}`),
-            ]
-          : cell.kind === "list"
-            ? cell.items.map(({ text }) => `- ${text}`)
-            : [cell.message, cell.button]),
-        cell.end.text,
+      ...heading(faq),
+      ...faq.questions.flatMap(({ question, answer, link: more }) => [
+        `### ${question}`,
+        more ? answer.replace(more.label, link(more)) : answer,
       ]),
-      ...(includeHomePricing
-        ? [
-            ...heading(pricing),
-            ...pricing.ways.flatMap(({ title, text, button }) => [
-              `### ${title}`,
-              text,
-              link(button),
-            ]),
-          ]
-        : []),
     ]
       .filter(Boolean)
       .join("\n\n") + "\n"
@@ -72,12 +65,27 @@ export function guidesMarkdown() {
   return `# Guides\n\n${entries.join("\n")}\n`;
 }
 
+export function blogMarkdown() {
+  const entries = readPosts().map((post) => {
+    const { slug, topic, title, summary, author, date } = post;
+    const name = link({ label: title, href: `/blog/${slug}.md` });
+    return `- ${longDay(date)} · ${topic}: ${name} — ${summary} ${author} · ${readingMinutes(post)} min read`;
+  });
+  return `# Blog\n\n${entries.join("\n")}\n`;
+}
+
 export function informationMarkdown(path: string) {
-  const { title, updated, sections } = informationPages[path]!;
+  const { title, intro, updated, sections } = informationPages[path]!;
   return (
     [
       `# ${title}`,
-      path === "support" && `[${SUPPORT_EMAIL}](mailto:${SUPPORT_EMAIL})`,
+      ...(path === "support"
+        ? [
+            `[${SUPPORT_EMAIL}](mailto:${SUPPORT_EMAIL})`,
+            "Or read [the docs](https://docs.luxagent.dev).",
+          ]
+        : []),
+      intro,
       updated,
       ...sections.map(sectionMarkdown),
     ]

@@ -1,16 +1,18 @@
 // Repository rules that used to live as prose in AGENTS.md.
 // Failure cases this catches:
 // - a script, workflow, or package script runs the Docker CLI instead of Podman;
+// - customer text names the npm package, which is an empty placeholder;
 // - a change adds a Markdown file (tracked, or untracked and not ignored);
+// - a repository guide loses a link or mentions a retired command;
 // - the dashboard calls an API path that agents cannot reach through MCP;
 // - an operation has no recorded decision for company workspaces, or the
 //   server enforces something other than that decision;
 // - a route answers without a log line that explains a failure;
 // - a change commits PR evidence or a large screenshot or video.
-import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
-import { repositoryMediaProblems } from "./repo-media.mjs";
+import { repositoryFiles, repositoryMediaProblems } from "./repo-media.mjs";
+import { repositoryDocProblems } from "./repo-docs.ts";
 import { customerGuide } from "../src/customer-guide.ts";
 import {
   workspaceAccess,
@@ -31,6 +33,27 @@ function files(directory, pattern) {
 
 function lineOf(source, index) {
   return source.slice(0, index).split("\n").length;
+}
+
+// The luxagent npm package is an empty placeholder that holds the name, so
+// installing it gives people nothing. Delete this rule once the command line
+// tool is released there.
+const NPM_PACKAGE =
+  /(?:(?<![\w./-])|\bnpmjs\.com\/package\/)luxagent\b(?!-dev|\.dev)/g;
+for (const file of [
+  "README.md",
+  "DEPLOYMENT.md",
+  ...files("app", /\.tsx?$/),
+  ...files("content", /\.md$/),
+  ...files("docs/content", /\.mdx$/),
+  ...files("src", /\.ts$/),
+  ...files("web", /\.tsx?$/),
+]) {
+  const source = readFileSync(join(root, file), "utf8");
+  for (const match of source.matchAll(NPM_PACKAGE))
+    problems.push(
+      `${file}:${lineOf(source, match.index)} the luxagent npm package is an empty placeholder. Point to a clone of the repository.`,
+    );
 }
 
 // Podman only. Image references such as docker.io/... are fine.
@@ -54,8 +77,7 @@ for (const file of [
 // here with the reason it does not need to.
 const ROUTES_WITHOUT_REQUEST_LOGS = {
   "app/llms.txt/route.ts": "Static text.",
-  "app/results.csv/route.ts": "Static data.",
-  "app/results.json/route.ts": "Static data.",
+  "app/(public)/blog/rss.xml/route.ts": "Static text.",
   "app/markdown/[...path]/route.ts": "Static text.",
   "app/api/route.ts": "Reuses a route that logs.",
   "app/api/health/route.ts": "Fixed liveness answer.",
@@ -79,31 +101,44 @@ for (const file of files("app", /^route\.ts$/))
       `${file} hides its failures. Wrap its handler in requestDiagnostics.`,
     );
 
-// Markdown is written by people. Agents report in their reply or in a PR.
+// Keep repository guidance in these files. Review evidence belongs on the PR.
 const MARKDOWN = new Set([
+  ".github/pull_request_template.md",
   "AGENTS.md",
   "CHANGELOG.md",
   "CONTRIBUTING.md",
   "DEPLOYMENT.md",
   "DESIGN.md",
   "README.md",
+  "ROADMAP.md",
   "SECURITY.md",
 ]);
-const listed = execFileSync(
-  "git",
-  ["ls-files", "--cached", "--others", "--exclude-standard", "--", "*.md"],
-  { cwd: root, encoding: "utf8" },
-)
-  .split("\n")
-  .filter(Boolean);
+const listed = repositoryFiles(root);
 for (const file of listed)
-  // The public evidence pages and guides are built from these files.
-  if (!MARKDOWN.has(file) && !file.startsWith("content/"))
+  // The blog and guides are built from these files.
+  if (
+    file.endsWith(".md") &&
+    !MARKDOWN.has(file) &&
+    !file.startsWith("content/")
+  )
     problems.push(
       `${file} adds a Markdown file. Put the content in code, a test, or your reply.`,
     );
 
-problems.push(...repositoryMediaProblems(root));
+const documents = Object.fromEntries(
+  [...MARKDOWN].map((file) => [
+    file,
+    listed.has(file) ? readFileSync(join(root, file), "utf8") : "",
+  ]),
+);
+problems.push(
+  ...repositoryDocProblems(
+    documents,
+    listed,
+    JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts,
+  ),
+);
+problems.push(...repositoryMediaProblems(root, listed));
 
 // Agent parity: every API path the dashboard calls is an MCP operation, or is
 // listed here with the reason agents should not have it.
@@ -116,6 +151,9 @@ const DASHBOARD_ONLY = {
   "/findings/team/members/{id}": "Existing gap before this check.",
   "/alert-emails":
     "The person who got the email decides. Their link is the credential, so agents must not use it.",
+  "/operator/admins/{id}": "Published as /operator/admins/{userId}.",
+  "/operator/accounts/{id}/allowance":
+    "Published as /operator/accounts/{userId}/allowance.",
   "/operator/logs/open": "Operator console, not a customer operation.",
   "/account/billing/checkout":
     "A person pays in Stripe checkout. Agents can read the balance and spend credits.",
@@ -173,9 +211,14 @@ function readPaths(source, start) {
   return { end: index, paths };
 }
 
-// The demo app serves its own fake API; route handlers are server code.
+// The demo app serves its own fake API; route handlers are server code. The
+// homepage's content is words, and the code it quotes is never run.
 for (const file of [...files("web", /\.tsx?$/), ...files("app", /\.tsx?$/)]) {
-  if (file.startsWith("app/demo/") || /(^|\/)route\.ts$/.test(file)) continue;
+  if (
+    /^app\/(demo|homepage\/content)\//.test(file) ||
+    /(^|\/)route\.ts$/.test(file)
+  )
+    continue;
   const source = readFileSync(join(root, file), "utf8");
   for (const match of source.matchAll(/[`"']\/api[/`"']/g))
     for (const path of readPaths(source, match.index).paths.map(
@@ -202,16 +245,20 @@ const published = new Set();
 for (const [method, path] of customerGuide.operations) {
   const key = `${method} ${path}`;
   published.add(key);
-  const actual = workspaceAccess(method, path);
   const declared = workspaceAccessContract[key];
-  if (!declared)
+  if (!declared) {
     problems.push(
-      `${contract}: ${key} has no company workspace decision. Decide which roles may use it, whether it acts for the person instead of the open workspace, and which workspace policy applies. The server currently gives ${JSON.stringify(actual)}.`,
+      `${contract}: ${key} has no company workspace decision. Decide which roles may use it, whether it acts for the person instead of the open workspace, and which workspace policy applies.`,
     );
-  else if (JSON.stringify(declared) !== JSON.stringify(actual))
-    problems.push(
-      `${contract}: ${key} is declared ${JSON.stringify(declared)}, but the server enforces ${JSON.stringify(actual)}. Change whichever one is wrong.`,
-    );
+    continue;
+  }
+  for (const prefix of ["/api", "/api/v1"]) {
+    const actual = workspaceAccess(method, path, prefix);
+    if (JSON.stringify(declared) !== JSON.stringify(actual))
+      problems.push(
+        `${contract}: ${key} is declared ${JSON.stringify(declared)}, but ${method} ${prefix}${path} enforces ${JSON.stringify(actual)}. Change whichever one is wrong.`,
+      );
+  }
 }
 for (const key of Object.keys(workspaceAccessContract))
   if (!published.has(key))

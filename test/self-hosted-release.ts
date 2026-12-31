@@ -30,7 +30,7 @@ import { dashboardDocument } from "./dashboard-document.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { resolve } from "node:path";
-import { chromium, type Page } from "playwright";
+import { chromium, type Page, type BrowserContext } from "playwright";
 import { remoteConnection } from "../src/remote.ts";
 import {
   apiFor,
@@ -236,7 +236,11 @@ try {
   // "/" is the workspace here, so nothing on a public page leads to sections of
   // a homepage.
   await phone.goto(`${origin}/privacy`);
-  await phone.getByRole("contentinfo").getByText("Legal").waitFor();
+  await phone.getByRole("button", { name: "Open navigation" }).click();
+  await phone
+    .getByRole("dialog")
+    .getByRole("link", { name: "Contact support" })
+    .waitFor();
   assert.equal(await phone.locator('a[href^="/#"]').count(), 0);
   await phone.close();
   step(
@@ -286,7 +290,7 @@ try {
     if (["failed", "stopped", "blocked"].includes(runState))
       throw new Error(`The run ended as ${runState}.`);
     if (runState !== "completed")
-      await new Promise((done) => setTimeout(done, 5000));
+      await new Promise((done) => setTimeout(done, 1000));
   }
   assert.equal(runState, "completed");
   step("test ran against the fixture and finished", { runId });
@@ -330,6 +334,17 @@ try {
   await save();
 }
 console.log("Self-hosted release check passed.");
+
+/**
+ * Lux sends someone whose session ended to sign-in. An open page may already be
+ * on its way there, which would interrupt opening another address in it.
+ */
+async function sessionEnded(context: BrowserContext) {
+  const page = await context.newPage();
+  await page.goto(origin);
+  await page.waitForURL(/\/sign-in(?:\?|$)/);
+  await page.close();
+}
 
 // The owner invites a person, who makes an account and joins. The person
 // changes their password; the owner makes a reset link, then removes them.
@@ -411,8 +426,7 @@ async function people(owner: Page, ownerApi: Api) {
   await memberPage.getByRole("heading", { name: "Password changed" }).waitFor();
   await memberPage.goto(origin);
   await memberPage.waitForURL(`${origin}/`);
-  await otherPage.goto(origin);
-  await otherPage.waitForURL(/\/sign-in(?:\?|$)/);
+  await sessionEnded(otherSession);
   await otherSession.close();
   step("a password change kept this session and ended the others");
 
@@ -439,8 +453,7 @@ async function people(owner: Page, ownerApi: Api) {
   await resetPage.getByRole("button", { name: "Save password" }).click();
   await resetPage.waitForURL(`${origin}/`);
   await reset();
-  await memberPage.goto(origin);
-  await memberPage.waitForURL(/\/sign-in(?:\?|$)/);
+  await sessionEnded(member);
   await resetPage.goto(resetUrl);
   await resetPage
     .getByText("This reset link has expired or was already used.")

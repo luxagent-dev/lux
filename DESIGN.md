@@ -46,6 +46,19 @@ File names below are in `app/homepage` unless they have a path.
 | Labels, ages, counts, icons at rest  | `#858585` | `text-[#858585]` |
 | Text on cream                        | `#141414` | `text-[#141414]` |
 
+The top bar has values of its own, in `nav.css`. You must not use them anywhere else, and `bun run lint` checks that.
+
+| Role in the top bar             | Value            |
+| ------------------------------- | ---------------- |
+| Name, menu button               | `#ececea`        |
+| Links at rest                   | `#b4b4b2`        |
+| Links in the list on a phone    | `#f2f2f0`        |
+| The desktop bar after scrolling | `#040404` at 86% |
+
+Below 1024px the homepage, Blog, guides, Support and hosted account forms share a sticky 52px bar. It stays solid `#040404` as the page scrolls. Show only the logo, name and menu button. The menu shows Sign in and Get started for visitors or Dashboard for members. Leave 4px above and below the 44px button, plus the phone’s safe area. Privacy and Terms use their own navigation.
+
+The two lines at the end of the homepage also have their own: `#7d7a74` and `#f2eee6`, with an arrow in `#ffa729`. They are only in `footer.css`.
+
 **C4.** Color must carry its standard meaning, and must not decorate. In dashboard findings, the red danger token also marks Invalid with an X (D3a): a finding was determined not to be valid. Duplicate remains neutral.
 
 | Meaning                                  | Value     | Token     |
@@ -55,13 +68,13 @@ File names below are in `app/homepage` unless they have a path.
 | Merged pull request                      | `#ab7df8` | `merged`  |
 | Needs a look, not broken                 | `#e08f35` | `warning` |
 
-**C5.** Blue `#5fb4e3` (`accent`) and gold `#edc26b` (`highlight`) are brand accents. Blue is for keyboard focus and the hero. Gold is for one small highlight in a section, such as the pointer in `replay-player.tsx`. Neither may show a status, a severity, or a chart series, except gold may identify active work and fix verification in dashboard findings (D3a). Use a semantic token for that purpose with a contrast-safe light-theme value; do not reuse the brand token elsewhere.
+**C5.** Blue `#5fb4e3` (`accent`) and gold `#edc26b` (`highlight`) are brand accents. Blue is for keyboard focus and the hero. Gold is for the hero, and for one small highlight in a section, such as a label on one card. In the hero, gold is code with a bug and blue is its fix. Neither may show a status, a severity, or a chart series, except gold may identify active work and fix verification in dashboard findings (D3a). Use a semantic token for that purpose with a contrast-safe light-theme value; do not reuse the brand token elsewhere.
 
-**C6.** Severity must stay neutral gray and have a word. Outside dashboard findings, copy `SeverityMark` in `console-parts.tsx`. For dashboard findings use the four-cell severity grid (D3a); do not color its cells or use it to represent workflow state.
+**C6.** Severity must stay neutral gray and have a word. Use the four-cell severity grid (D3a), `SeverityMark` in [web/severity-mark.tsx](web/severity-mark.tsx), on public pages too; do not color its cells or use it to represent workflow state.
 
 **C7.** Color must never be the only signal. Put a word, an icon, or a sign (+ or −) beside it.
 
-**C8.** You must not use gradients or colored glows as decoration. The only two lights are the gray one behind a section's main panel (`.lit` in `landing.css`) and `Glow` in `motion.tsx`, used in `how-it-works.tsx`.
+**C8.** You must not use gradients or colored glows as decoration. The only lights are the hero's (`code-background.tsx`), the black hole of the homepage and the account pages (`black-hole-gl.ts`), the gray one behind a section's main panel (`.lit` in `landing.css`), and `Glow` in `motion.tsx`.
 
 ## Type
 
@@ -73,28 +86,33 @@ File names below are in `app/homepage` unless they have a path.
 | Instrument Sans | `font-sans` | Text on public pages, and the title of an open finding |
 | Inter           | `font-ui`   | Console, menus, navigation, controls                   |
 
-Monospace is only for code and commands.
+Monospace is only for code and commands. Each family has a stand-in of the same width in `landing.css`, for the moment before it loads. You must not use a stand-in by its own name anywhere else.
 
 **T2.** Text must use one of these sizes. "Then" marks a step up on a wider screen. A `rem` shrinks on small laptops, so anything under `0.9375rem` must have a floor, as in `text-[max(0.875rem,12px)]`.
 
-| Use                          | Size / line height                                  | Copy from                         |
-| ---------------------------- | --------------------------------------------------- | --------------------------------- |
-| Hero                         | 2.625, then 3.75rem / 1.02                          | `hero.tsx`                        |
-| Section heading              | 2.375, 3, then 3.5rem / 1.06                        | `SectionHeading` in `ui.tsx`      |
-| Large card heading           | 2, then 2.25 or 2.5rem / 1.1                        | `how-it-works.tsx`, `pricing.tsx` |
-| Small card heading           | 1.875rem / 1.12                                     | `bento.tsx`                       |
-| One big value                | 2.25, then 3rem / 1.1                               | `FindingPane`                     |
-| Text under a section heading | 1.125rem / 1.75rem, then 1.25rem / 1.875rem, medium | `SectionHeading`                  |
-| Text in a card, links        | 1.125rem / 1.75rem, medium                          | `how-it-works.tsx`                |
-| Rows on a page               | 1.0625rem / 1.5rem                                  | `Rows` in `bento.tsx`             |
-| Footer labels                | 1rem / 1.5rem, medium                               | `footer.tsx`                      |
-| Title of an open item        | 1.625rem / 2rem, weight 650                         | `title` in `console-finding.tsx`  |
-| Console and control text     | `max(0.9375rem,13px)` / 1.45                        | `console-demo.tsx`                |
-| Menus                        | `max(0.8125rem,13px)`                               | `console-menu.tsx`                |
-| Labels and times             | 0.875, 0.8125 or 0.75rem, each `max(…,12px)`        | `replay-player.tsx`               |
-| Fields on a phone            | 16px, so iPhones don't zoom in                      | `console-details.tsx`             |
+| Use                          | Size / line height                                                                                                                                             | Copy from                        |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| Hero                         | 2.25, then 3.75rem / 1.02. From 1024px, 62.6px in a 1440 x 900 window, and in proportion                                                                       | `hero.tsx`, `landing.css`        |
+| Section heading              | 2.375, 3, then 3.5rem / 1.06                                                                                                                                   | `SectionHeading` in `ui.tsx`     |
+| Large card heading           | 2, then 2.25 or 2.5rem / 1.1                                                                                                                                   | `pricing.tsx`                    |
+| Small card heading           | 1.875rem / 1.12                                                                                                                                                | `HEADING` in `reading/prose.tsx` |
+| One big value                | 2.25, then 3rem / 1.1                                                                                                                                          | `FindingPane`                    |
+| Text under a section heading | 1.125rem / 1.75rem, then 1.25rem / 1.875rem, medium                                                                                                            | `SectionHeading`                 |
+| Text in a card, links        | 1.125rem / 1.75rem, medium                                                                                                                                     | `pricing.tsx`                    |
+| Rows on a page               | 1.0625rem / 1.5rem                                                                                                                                             | `features.css`                   |
+| Top bar                      | Name 1.375rem / 1.5. Links and button `max(1rem,16px)` / 1, medium. Links in a phone menu 1.25rem. Get started and Dashboard use `max(1rem,16px)` in the menu. | `nav.css`                        |
+| Code beside a bug's fix      | `max(0.9375rem,13px)`, 12px from 1024px, 1rem from 1400px                                                                                                      | `features.css`                   |
+| Footer                       | The values at the top of `footer.css`: name, title, link and note. 1rem under an account form                                                                  | `footer.css`                     |
+| End of the homepage          | Two lines, 60px / 70px in a window 1512px wide. On a phone, the size that fits the second line                                                                 | `footer.css`                     |
+| Blog                         | Title 32, then 40px / 1.1. On a card: title 24px / 1.2, everything else 16px / 24px                                                                            | `blog/post-list.tsx`             |
+| Post                         | Title 32, then 40px / 1.1. `h2` 26px / 1.2. Text 16px / 24px. Contents, replay and end 14px. Corners 4px                                                       | `blog/post-page.tsx`             |
+| Title of an open item        | 1.625rem / 2rem, weight 650                                                                                                                                    | `title` in `console-finding.tsx` |
+| Console and control text     | `max(0.9375rem,13px)` / 1.45                                                                                                                                   | `console-demo.tsx`               |
+| Menus                        | `max(0.8125rem,13px)`                                                                                                                                          | `console-menu.tsx`               |
+| Labels and times             | 0.875, 0.8125 or 0.75rem, each `max(…,12px)`                                                                                                                   | `pricing.tsx`                    |
+| Fields on a phone            | 16px, so iPhones don't zoom in                                                                                                                                 | `console-details.tsx`            |
 
-**T3.** Weights must be 400, 500, or 650. Use 400 for the serif, 500 for titles and page text, and 650 for a conclusion or an open item's title.
+**T3.** Weights must be 400, 500, or 650, and 450 for the links of the footer. Use 400 for the serif, 500 for titles and page text, and 650 for a conclusion or an open item's title.
 
 **T4.** Write in sentence case. You must not use all capitals, spaced-out letters, or a small label above a heading.
 
@@ -106,13 +124,15 @@ Monospace is only for code and commands.
 
 **L1.** A public page must be in `app/(public)`, whose layout adds the shared `Nav` and `Footer`. Its parts must use `Section`, `Container` and `SectionHeading` from [ui.tsx](app/homepage/ui.tsx). Put its components in `app/homepage`: `landing.css` only builds classes used there.
 
-**L2.** Content must be at most `78rem` wide, with `1.25rem` side padding on phones and `1.5rem` from 640px. Running text must stop at `44rem`.
+**L2.** The top bar, the footer and the sections of the homepage must share their edges on every page: `Container` with `wide`. That is `94vw`, at most `112rem`, from 1280px. Below that it is the whole window, at most `96rem`, with `1.25rem` side padding on phones and `1.5rem` from 640px. Over an account form, the bar ends with the panel beside the form. Running text must stop at `44rem`.
 
 **L3.** Sections must have `py-20`, then `lg:py-[7.5rem]`, and a line above. Leave `mb-10`, then `lg:mb-14`, under a section heading.
 
 **L4.** Cards must have `p-6`, `sm:p-8`, and `lg:p-10` when they are half the page or wider. Leave `gap-4` between cards.
 
 **L5.** Breakpoints are 640 (`sm`), 768 (`md`) and 1024px (`lg`). Below 1024px, lists and details must stack or become separate screens, as in `console-demo.tsx`. No page may scroll sideways at any width from 320px.
+
+**L5a.** The connections above the pricing are cells with a line at their left and no box (`connect.tsx`): four in a row from 1024px, two below that. Names stand at one distance under the logos, so they line up. Where a pointer can hover, a logo is one flat gray, and its cell's own colors fade in under the pointer. Elsewhere it always has its colors, and so do the logos of the coding agents. Each available connection links to its guide across the whole cell. An arrow appears at the top right on hover or keyboard focus and stays visible on touch screens. Upcoming connections say "Coming soon" there and have no link.
 
 **L6.** Titles must keep one left edge in every state. A marker, such as an unread dot, must have its own fixed column, even when it is empty. Copy the finding rows in `console-demo.tsx`.
 
@@ -124,7 +144,13 @@ Monospace is only for code and commands.
 
 For guides, docs, policies, and any other page people read. Values marked **new** have no example on the homepage, so the owner should judge them by eye.
 
-**R1.** Use `ReadingPage` in [reading-page.tsx](app/homepage/reading/reading-page.tsx), or `GuidePage` for a guide. The shared [layout](<app/(public)/layout.tsx>) adds the header and footer. You must not render them in a page.
+**R1.** Use `ReadingPage` in [reading-page.tsx](app/homepage/reading/reading-page.tsx), or `GuidePage` for a guide. The shared [layout](<app/(public)/layout.tsx>) adds the header and footer. You must not render them in a page. On a page shorter than the window, the footer must stay at the bottom of the window.
+
+**R1a.** The text must be one column in the middle of the page, `40rem` wide, and the title must share its left edge. A guide has the other guides beside its text (R6), so it is `78rem` wide.
+
+**R1b.** The blog is a row of cards inside the homepage's margins, not a column of text: three from 1024px, two from 768px, one below that, 10px apart. A card is one link and one filled box, `#111` and `#171717` under the pointer, with `4px` corners and no edge: a cover from side to side at 1.91 to 1, the date and topic, a title, one or two sentences, and the author with the reading time. The post shows the same date, topic, author and time, from the same fields. A post without a cover shows the logo there. Don't fill the empty places of a row. A topic has the same page, with "Blog" above its name.
+
+**R1c.** A post is one column of `645px` for everything (`blog/post-page.tsx`): the date, the title, the author with a photo and the minutes to read, the table of contents, the text and the replays. The box of contents folds, and is open from the start. Leave `45px` above a section and around the box, `11px` below a heading and `22px` between paragraphs. From 1024px, "Blog / Topic" stands at the left edge of the page and stays in view, and a heading shows a link to itself under the pointer. A replay is `blog/replay.tsx`: the two versions above its picture, and a bar with its steps below. It plays only while at least half of it is in view, one at a time, and never by itself with reduced motion.
 
 **R2.** Text must use `Prose` in [prose.tsx](app/homepage/reading/prose.tsx):
 
@@ -132,9 +158,9 @@ For guides, docs, policies, and any other page people read. Values marked **new*
 | -------------------- | ----------------------------------------------------------------- | ----------------------------------- |
 | Page title           | The sizes of a section heading                                    | `SectionHeading`                    |
 | Text under the title | The sizes of text under a section heading, at most `38rem` wide   | `SectionHeading`                    |
-| `h2`                 | `serif`, 1.875rem / 1.12, with 3.5 then 4rem above                | `bento.tsx`                         |
-| `h3`                 | 1.125rem / 1.5rem, weight 650, with 2.5rem above                  | `demos.tsx`                         |
-| Body                 | 1.125rem / 1.75rem, `#c4c4c2`. Weight 400 is **new** at this size | `how-it-works.tsx`                  |
+| `h2`                 | `serif`, 1.875rem / 1.12, with 3.5 then 4rem above                | `prose.tsx`                         |
+| `h3`                 | 1.125rem / 1.5rem, weight 650, with 2.5rem above                  | `prose.tsx`                         |
+| Body                 | 1.125rem / 1.75rem, `#c4c4c2`. Weight 400 is **new** at this size | `prose.tsx`                         |
 | Width of a line      | At most `40rem`, about 75 characters                              | `SectionHeading`                    |
 | Space between blocks | 1rem. **New**                                                     |                                     |
 | Lists                | Discs or numbers in `#858585`, 0.5rem apart                       | Steps in `console-finding.tsx`      |
@@ -147,13 +173,13 @@ For guides, docs, policies, and any other page people read. Values marked **new*
 
 **R5.** Pictures must fill the column, with a `0.625rem` corner and a 1px edge. If a picture needs a caption, put it in a bar above, as `Shot` does in `console-finding.tsx`.
 
-**R6.** Pages that belong together must list each other: beside the text from 1024px, and after it below that. The current page is bright. Guides must list Docs first. This list is **new**, in the footer's type.
+**R6.** Guides must list each other: beside the text from 1024px, and after it below that. The current page is bright. Guides must list Docs first. This list is **new**, in the footer's type.
 
 **R7.** Links between public pages must use `PublicLink` or `ActionLink` from [action-link.tsx](app/homepage/action-link.tsx), so the header stays in place and nothing reloads.
 
 ## Surfaces
 
-**S1.** Corners must be one of these:
+**S1.** Corners must be one of these. The two lines of the top bar's menu button have `1px`.
 
 | Radius      | For                                            |
 | ----------- | ---------------------------------------------- |
@@ -168,31 +194,29 @@ For guides, docs, policies, and any other page people read. Values marked **new*
 
 **S2.** Panels must be flat, with a 1px edge. Shadows are only for menus (`console-menu.tsx`), dialogs (`console-dialog.tsx`), a `.lit` panel, and the cream button on hover.
 
-**S3.** You must not put a card in a card. Split a card with a 1px line, as `bento.tsx` does.
+**S3.** You must not put a card in a card. Split a card with a 1px line, as `features.css` does between a bug and its fix.
 
 ## Components
 
 **P1.** Reuse these. You must not make a second version of one.
 
-| Need                   | Copy                                            | Notes                                                                                          |
-| ---------------------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Button on a page       | `PillButton` in `ui.tsx`                        | `3.75rem` high. Cream for the main action, dark for the other                                  |
-| Button in the console  | `Button` in `console-parts.tsx`                 | `2.125rem` high, `2.5rem` below 1024px. `strong` is cream                                      |
-| Icon button            | `Filter` in `console-filter.tsx`                | Needs `aria-label` and `data-tip`                                                              |
-| Text link on a page    | `TextLink` in `action-link.tsx`                 | Bright text and an arrow                                                                       |
-| Link inside a sentence | `Jump` in `console-finding.tsx`                 | Always underlined                                                                              |
-| Choose one of a few    | `Segmented` in `segmented.tsx`                  | The chosen one slides into place                                                               |
-| Menu, choices, filters | `console-menu.tsx`, `console-filter.tsx`        | Chosen filters show as `Chips` under the header                                                |
-| List of findings       | The finding rows in `console-demo.tsx`          | In the dashboard inbox, the workflow mark is at the right end of the row (D3a)                 |
-| Name and value         | `Rows` in `bento.tsx`                           | A `dl`, with values on the right                                                               |
-| Settings               | `Block`, `List`, `Row` in `console-rows.tsx`    |                                                                                                |
-| Table of items         | `RunRow`, `Group` in `console-parts.tsx`        | One column template for every row. Two lines per row below 1024px                              |
-| Recording of a bug     | `BugRecording` in `results/bug-recording.tsx`   | The real app, never drawn or edited. The steps follow the video                                |
-| Long list that opens   | `ReportList` in `results/report-list.tsx`       | Titles first. A row opens in place                                                             |
-| Steps of a replay      | The step list in `replay-player.tsx`            | The failing step is red                                                                        |
-| Code change            | `DIFF_LOOK` and `Counts` in `console-parts.tsx` | A sign and a tint on each line                                                                 |
-| Status                 | `StatusMark`, `PullMark` in `console-parts.tsx` | Outside dashboard findings (D3a): open is a ring, in progress a half ring, fixed a green check |
-| Nothing to show        | `nothing` and `empty` in `console-demo.tsx`     | Says what is missing, and gives one next step                                                  |
+| Need                   | Copy                                                                                  | Notes                                                                                  |
+| ---------------------- | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Button on a page       | `PillButton` in `ui.tsx`                                                              | `3.75rem` high. Cream for the main action, dark for the other, `outline` over the hero |
+| Button in the console  | `Button` in `console-parts.tsx`                                                       | `2.125rem` high, `2.5rem` below 1024px. `strong` is cream                              |
+| Icon button            | `Filter` in `console-filter.tsx`                                                      | Needs `aria-label` and `data-tip`                                                      |
+| Text link on a page    | `TextLink` in `action-link.tsx`                                                       | Bright text and an arrow                                                               |
+| Link inside a sentence | `Jump` in `console-finding.tsx`                                                       | Always underlined                                                                      |
+| Choose one of a few    | `Segmented` in `segmented.tsx`                                                        | The chosen one slides into place                                                       |
+| Menu, choices, filters | `console-menu.tsx`, `console-filter.tsx`                                              | Chosen filters show as `Chips` under the header                                        |
+| List of findings       | The finding rows in `console-demo.tsx`                                                | In the dashboard inbox, the workflow mark is at the right end of the row (D3a)         |
+| Settings               | `Block`, `List`, `Row` in `console-rows.tsx`                                          |                                                                                        |
+| Table of items         | `RunRow`, `Group` in `console-parts.tsx`                                              | One column template for every row. Two lines per row below 1024px                      |
+| Replay of a bug        | `Replay` in `blog/replay.tsx`                                                         | Pictures of the real app. A pointer and a box show where to look                       |
+| Steps of a replay      | The step list in `blog/replay.tsx`                                                    | The failing step is red                                                                |
+| Code change            | `DIFF_LOOK` and `Counts` in `console-parts.tsx`                                       | A sign and a tint on each line                                                         |
+| Status                 | `FindingStateMark` in `web/finding-state-mark.tsx`, `PullMark` in `console-parts.tsx` | For a finding, the workflow marks of D3a, on public pages too                          |
+| Nothing to show        | `nothing` and `empty` in `console-demo.tsx`                                           | Says what is missing, and gives one next step                                          |
 
 **P2.** A view must have at most one cream button.
 
@@ -220,9 +244,7 @@ For guides, docs, policies, and any other page people read. Values marked **new*
 
 **W1.** Cut text that restates a label or explains the design. A product view must look like the real product: no "demo", "example", or notes about how it works.
 
-**W2.** Page text for the homepage is in `content/site.ts`. Everything it says must be true of Lux today.
-
-**W3.** Lux finds and fixes bugs in a codebase. You must not call it visual QA, a tester of UI or UX, or a swarm. Lead with investigating a repository. Say that it must be a public GitHub repository, and that Lux reads the code and does not run it. Call testing a running app a way to check bugs. Say "source-available" or "View source on GitHub", not "open source". Name Lux credits before a person's own key.
+**W2.** [Homepage copy](app/homepage/content/site.ts) must show the finished product described in [ROADMAP.md](ROADMAP.md).
 
 ## Dashboard
 
@@ -253,31 +275,28 @@ For guides, docs, policies, and any other page people read. Values marked **new*
 
 | Do                                                                           | Don't                                                                                                               |
 | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `text-danger` on "Charged twice", because it failed (`bento.tsx`)            | Color 86 squares blue and gold and explain them in a legend                                                         |
+| `text-danger` on "Charged twice", because it failed (`console-finding.tsx`)  | Color 86 squares blue and gold and explain them in a legend                                                         |
 | List findings by title, with severity and page under it (`console-demo.tsx`) | Make people hover over a shape to learn what it is, except for workflow marks in the inbox and search results (D3a) |
-| Use `Section` and `SectionHeading` on a new page (`replay.tsx`)              | Start a CSS module with its own colors                                                                              |
-| `text-[max(0.875rem,12px)]` for a small label (`replay-player.tsx`)          | `text-[0.875rem]` alone, which is 11.4px on a small laptop                                                          |
+| Use `Section` and `SectionHeading` on a new page (`faq.tsx`)                 | Start a CSS module with its own colors                                                                              |
+| `text-[max(0.875rem,12px)]` for a small label (`pricing.tsx`)                | `text-[0.875rem]` alone, which is 11.4px on a small laptop                                                          |
 | One title edge, with a column for the unread dot (`finding-list.tsx`)        | Push an unread title over to make room for its dot                                                                  |
 
 ## Where today's code differs
 
 Don't copy these. Fix them when you next work on the file.
 
-- The homepage and console use about 70 grays. The tables above are the ones to use. The nearest listed gray replaces the rest, such as `#8a8a8a`, `#9a9a9a`, `#b4b4b2` and `#dcdcda`.
-- Some small text is too dark for A2: group counts (`#767676`, `console-parts.tsx`), step times (`#7f7f7f`, `replay-player.tsx`), step numbers (`#7b7b7b`, `how-it-works.tsx`), and the text under the hero (`#7d7d7d`).
-- The second half of the replay heading is `#6e6e6e`. That passes for large text only, so keep it to `SectionHeading`.
-- `replay-player.tsx` has one 0.875rem corner, a shadow under the page it shows, and a Before and After control that is 2rem high on phones.
-- The focus outline on the cards in `bento.tsx` is cream. Every other one is blue.
+- The homepage and console use about 70 grays. The tables above are the ones to use. The nearest listed gray replaces the rest, such as `#8a8a8a`, `#9a9a9a`, `#dcdcda`, and `#b4b4b2` outside the top bar.
+- Some small text is too dark for A2: group counts (`#767676`, `console-parts.tsx`).
 
 ## Checklist
 
-Every pull request that changes what people see must include:
+Every pull request that changes what people see must show screenshots at 390 and 1440px wide, next to the homepage or console part it follows.
 
-1. Screenshots at 390 and 1440px wide, next to the homepage or console part it follows.
-2. The answers to these, with a reason for each "no":
-   - Does every color, size, corner and shadow come from this guide?
-   - Which components does it reuse? If one didn't fit, which was closest?
-   - Does it work by keyboard, with reduced motion, and without sideways scroll at 320px?
-   - Do titles keep their left edge in every state, and do repeated rows share a column/baseline template?
-   - Do spacing, type hierarchy and icon alignment follow the reference scale? Did we remove unnecessary decoration rather than adding it?
-   - Is every sentence needed and true?
+Check these before you open it. Mention only a "no", with the reason:
+
+- Does every color, size, corner and shadow come from this guide?
+- Does it reuse existing components?
+- Does it work by keyboard, with reduced motion, and without sideways scroll at 320px?
+- Do titles keep their left edge in every state, and do repeated rows share a column/baseline template?
+- Do spacing, type hierarchy and icon alignment follow the reference scale? Did we remove unnecessary decoration rather than adding it?
+- Is every sentence needed and true?

@@ -7,8 +7,10 @@ import {
 import type { Storage } from "./storage.ts";
 import { scopeOverlap, UserError } from "./domain.ts";
 import { newestCommit } from "./github-source.ts";
+import { projectCommit } from "./private-repositories.ts";
+import { PostgresStore } from "./postgres.ts";
 import { projectRepository } from "./repository-address.ts";
-import type { Project } from "./domain.ts";
+import type { Agent, Project } from "./domain.ts";
 import { safeRequest } from "./network.ts";
 import { softwareSecretName } from "./software-plan.ts";
 import { activeLuxTest } from "./self-test.ts";
@@ -28,9 +30,16 @@ export async function preflight(
   credentialPresent: (project: Project, names: string[]) => Promise<boolean>,
   // Hosted Lux runs every agent that is not on a local worker in the hosted
   // sandbox; the local runner decides by the agent's mode.
-  { hostedServer = false }: { hostedServer?: boolean } = {},
+  // A caller that already read the agent and its project passes them.
+  {
+    hostedServer = false,
+    saved,
+  }: {
+    hostedServer?: boolean;
+    saved?: { agent: Agent; project: Project };
+  } = {},
 ) {
-  const savedAgent = await store.get("agent", agentId);
+  const savedAgent = saved?.agent ?? (await store.get("agent", agentId));
   const agent = {
     ...savedAgent,
     mode:
@@ -38,7 +47,8 @@ export async function preflight(
         ? ("coverage" as const)
         : savedAgent.mode,
   };
-  const project = await store.get("project", agent.projectId);
+  const project =
+    saved?.project ?? (await store.get("project", agent.projectId));
   const repository = projectRepository(project);
   if (agent.archivedAt) {
     const checks: PreflightCheck[] = [
@@ -192,7 +202,11 @@ export async function preflight(
   } else if (repository)
     checks.push({
       label: "Repository access",
-      ...(await newestCommit(repository, agent.branch).then(
+      ...(await (
+        store instanceof PostgresStore
+          ? projectCommit(store, project, agent.branch)
+          : newestCommit(repository, agent.branch)
+      ).then(
         ({ branch, commit }) => ({
           status: "pass" as const,
           detail: `Lux can read ${repository}, branch ${branch}, at commit ${commit.slice(0, 7)}.`,

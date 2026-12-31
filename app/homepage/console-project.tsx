@@ -15,13 +15,9 @@ export function NewProject({
 }) {
   const [name, setName] = useState("");
   const [repo, setRepo] = useState("");
-  const [address, setAddress] = useState("");
   const used = taken.some((t) => t.toLowerCase() === name.trim().toLowerCase());
   const ready =
-    Boolean(name.trim()) &&
-    !used &&
-    /^[\w.-]+\/[\w.-]+$/.test(repo.trim()) &&
-    /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(:\d+)?(\/\S*)?$/.test(address.trim());
+    Boolean(name.trim()) && !used && /^[\w.-]+\/[\w.-]+$/.test(repo.trim());
   return (
     <Dialog
       title="Add project"
@@ -43,13 +39,6 @@ export function NewProject({
         value={repo}
         onChange={(e) => setRepo(e.target.value)}
         placeholder="sundry/wholesale"
-      />
-      <Field
-        label="App address"
-        inputMode="url"
-        value={address}
-        onChange={(e) => setAddress(e.target.value)}
-        placeholder="staging.sundry.example"
       />
     </Dialog>
   );

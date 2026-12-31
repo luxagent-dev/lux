@@ -9,7 +9,7 @@ import {
   safeAuthRedirect,
   SESSION_ENDED_REASON,
 } from "../../auth-redirect";
-import LocalAuthForm from "../../local-auth-form";
+import LocalAuthForm, { LocalAuthLink } from "../../local-auth-form";
 import { signInWithEmail } from "../../local-session";
 import {
   pageSso,
@@ -64,9 +64,9 @@ export default async function Page({
             footer={
               <>
                 Server owner?{" "}
-                <a href={`${authUrl("/sign-in", redirectUrl)}&password=owner`}>
+                <LocalAuthLink redirectUrl={redirectUrl} owner>
                   Sign in with a password
-                </a>
+                </LocalAuthLink>
               </>
             }
           />
@@ -105,9 +105,9 @@ export default async function Page({
             sso?.required ? (
               <>
                 Not the server owner?{" "}
-                <a href={authUrl("/sso/start", redirectUrl)}>
+                <LocalAuthLink redirectUrl={redirectUrl}>
                   Continue with {sso.name}
-                </a>
+                </LocalAuthLink>
               </>
             ) : (await invitationInPath(redirectUrl)) ? (
               <>
@@ -122,7 +122,7 @@ export default async function Page({
     );
   }
   return (
-    <AuthPage hostedFlow="sign-in">
+    <AuthPage hostedFlow="sign-in" redirectUrl={redirectUrl}>
       {ended}
       <AuthCard flow="sign-in" switchUrl={switchUrl}>
         <SignIn

@@ -2,8 +2,9 @@ import { branchName, ensure, UserError } from "./domain.ts";
 import { githubLimit } from "./github-limit.ts";
 import { repositoryUrl } from "./repository-address.ts";
 
-// Reads public repositories the way Git does. These addresses need no token,
-// and GitHub's API allows only a few requests an hour without one.
+// Reads repositories the way Git does. A public one needs no token, and GitHub's
+// API allows only a few requests an hour without one. A private one is read with
+// a token for that repository; see private-repositories.ts.
 
 const TIMEOUT_MS = 10000;
 const MAX_FILE_BYTES = 2_000_000;
@@ -62,7 +63,11 @@ async function boundedBody(response: Response) {
 // The commit, name and attributes of each ref that starts with a prefix. GitHub
 // sends HEAD first and then sorts by name, so a cut list still holds the default
 // branch, and a branch comes before the longer names that it starts.
-async function listRefs(repository: string, prefixes: string[]) {
+async function listRefs(
+  repository: string,
+  prefixes: string[],
+  token?: string,
+) {
   const response = await fetch(
     `${repositoryUrl(repository)}.git/git-upload-pack`,
     {
@@ -71,6 +76,11 @@ async function listRefs(repository: string, prefixes: string[]) {
         "content-type": "application/x-git-upload-pack-request",
         accept: "application/x-git-upload-pack-result",
         "git-protocol": "version=2",
+        ...(token
+          ? {
+              authorization: `Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
+            }
+          : {}),
       },
       body: `${packet("command=ls-refs\n")}0001${packet("symrefs\n")}${prefixes.map((prefix) => packet(`ref-prefix ${prefix}\n`)).join("")}0000`,
       redirect: "manual",
@@ -84,7 +94,9 @@ async function listRefs(repository: string, prefixes: string[]) {
   );
   requireAnswer(
     response,
-    `Lux can't read ${repository}. Check its name and that it is public.`,
+    token
+      ? `Lux can't read ${repository}.`
+      : `Lux can't read ${repository}. Check its name. If it is private, it must be added from your connected GitHub account.`,
   );
   const { body, cut } = await boundedBody(response);
   const refs = packets(body).flatMap((line) => {
@@ -102,9 +114,10 @@ async function listRefs(repository: string, prefixes: string[]) {
 export async function newestCommit(
   repository: string,
   branch?: string | null,
+  token?: string,
 ): Promise<{ branch: string; commit: string }> {
   const wanted = branch ? `${BRANCHES}${branch}` : "HEAD";
-  const { refs } = await listRefs(repository, [wanted]);
+  const { refs } = await listRefs(repository, [wanted], token);
   const ref = refs.find((item) => item.name === wanted);
   if (ref)
     return { branch: branch || ref.target || "HEAD", commit: ref.commit };
@@ -129,6 +142,7 @@ async function linkedBranch(
   path: string,
   listed: string[],
   cut: boolean,
+  token?: string,
 ) {
   const parts = path.split("/").filter(Boolean);
   const names = parts
@@ -139,17 +153,21 @@ async function linkedBranch(
   if (known || !cut) return known;
   const found = await Promise.all(
     names.map((name) =>
-      newestCommit(repository, name).then(() => name, missing),
+      newestCommit(repository, name, token).then(() => name, missing),
     ),
   );
   return found.find(Boolean);
 }
 
-/** The branches of a public repository. `more` says that the list is cut off.
+/** The branches of a repository. `more` says that the list is cut off.
  * For the path of a link, `linked` is the branch it opens, or null for none. */
-export async function repositoryBranches(repository: string, link?: string) {
+export async function repositoryBranches(
+  repository: string,
+  link?: string,
+  token?: string,
+) {
   try {
-    const { refs, cut } = await listRefs(repository, ["HEAD", BRANCHES]);
+    const { refs, cut } = await listRefs(repository, ["HEAD", BRANCHES], token);
     ensure(refs.length, `${repository} has no commits.`, 409);
     const branches = refs
       .filter((item) => item.name.startsWith(BRANCHES))
@@ -162,7 +180,8 @@ export async function repositoryBranches(repository: string, link?: string) {
       ...(link
         ? {
             linked:
-              (await linkedBranch(repository, link, branches, cut)) ?? null,
+              (await linkedBranch(repository, link, branches, cut, token)) ??
+              null,
           }
         : {}),
     };

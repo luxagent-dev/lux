@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Install Lux's bounded GitHub Actions runner pool in the existing l9-ci VM."""
+"""Install Lux's bounded GitHub Actions runner pool in the existing l9-ci VM.
+
+Use a new directory for each new registration. For repeat setup, keep the
+registered directory and its matching .runner file in place. Setup uses
+bin/runsvc.sh from that directory to restore the service start script.
+"""
 import json
 import plistlib
 import shlex
@@ -121,34 +126,8 @@ cat > /etc/sudoers.d/{account} <<'SUDOERS'
 SUDOERS
 chmod 440 /etc/sudoers.d/{account}
 visudo -cf /etc/sudoers.d/{account}
-test ! -d {directory} || test "$(stat -c %U {directory})" = {account}
 """)
-        configured = guest(f"test -f {directory}/.runner && echo configured || true").strip()
-        if not configured:
-            token = github(f"repos/{REPOSITORY}/actions/runners/registration-token", "-X", "POST")["token"]
-            guest(f"""
-install -d -o {account} -g {account} -m 700 {directory}
-tar -xzf /var/cache/lux-actions/runner.tar.gz -C {directory}
-chown -R {account}:{account} {directory}
-cd {directory}
-sudo -u {account} ./config.sh --unattended --url https://github.com/{REPOSITORY} --token {shlex.quote(token)} --name {name} --labels {','.join(labels)} --work _work
-./svc.sh install {account}
-""")
-        identity = json.loads(guest(f"cat {directory}/.runner").lstrip("\ufeff"))
-        assert identity["agentName"] == name and identity["gitHubUrl"] == f"https://github.com/{REPOSITORY}", "The runner directory belongs to another registration."
-        guest(f"""
-cd {directory}
-sed -i '/^NODE_OPTIONS=/d' .env
-printf '%s\\n' 'NODE_OPTIONS=--max-old-space-size=1536' >> .env
-./svc.sh start
-# A runner started before it joined the store group cannot write artifacts.
-service=$(cat .service)
-pid=$(systemctl show -p MainPID --value "$service")
-gid=$(getent group {STORE_GROUP} | cut -d: -f3)
-grep '^Groups:' /proc/$pid/status | grep -qw "$gid" || systemctl restart "$service"
-""")
-        if name in FAST:
-            use_fast_lane(name, directory)
+        configure_runner(name, labels, account, directory)
         registered = github(f"repos/{REPOSITORY}/actions/runners")["runners"]
         runner = next(item for item in registered if item["name"] == name)
         subprocess.run(["gh", "api", "-X", "PUT",
@@ -162,10 +141,76 @@ grep '^Groups:' /proc/$pid/status | grep -qw "$gid" || systemctl restart "$servi
     configure_autostart()
 
 
-def use_fast_lane(name, directory):
+def configure_runner(name, labels, account, directory):
+    service = f"actions.runner.{REPOSITORY.replace('/', '-')}.{name}.service"
+
+    def as_runner(script):
+        return guest(f"runuser -u {account} -- /bin/bash -se <<'RUNNER'\n{script}\nRUNNER\n")
+
+    # A partial registration needs operator attention before requesting a token.
+    configured = as_runner(f"""
+if test -f {directory}/.runner; then
+    test ! -L {directory}
+    test -O {directory}
+    echo configured
+else
+    mkdir -m 700 {directory}
+fi
+""").strip()
+    if not configured:
+        guest(f"runuser -u {account} -- tar -xzf - -C {directory} < /var/cache/lux-actions/runner.tar.gz")
+        token = github(f"repos/{REPOSITORY}/actions/runners/registration-token", "-X", "POST")["token"]
+        as_runner(f"""
+cd {directory}
+./config.sh --unattended --url https://github.com/{REPOSITORY} --token {shlex.quote(token)} --name {name} --labels {','.join(labels)} --work _work </dev/null
+""")
+    identity = json.loads(as_runner(f"cd {directory} && cat .runner").lstrip("\ufeff"))
+    if identity["agentName"] != name or identity["gitHubUrl"] != f"https://github.com/{REPOSITORY}":
+        raise RuntimeError("The runner directory belongs to another registration.")
+    as_runner(f"""
+cd {directory}
+install -C -T -m 755 bin/runsvc.sh runsvc.sh
+if ! test -e .service; then
+    (set -C; printf '%s\\n' {service} > .service)
+fi
+sed -i '/^NODE_OPTIONS=/d' .env
+printf '%s\\n' 'NODE_OPTIONS=--max-old-space-size=1536' >> .env
+""")
+    # Install the unit from the pool definition, including on repeat setup.
+    guest(f"""
+unit=$(mktemp /etc/systemd/system/.lux-runner.XXXXXX)
+trap 'rm -f "$unit"' EXIT
+cat > "$unit" <<'UNIT'
+[Unit]
+Description=GitHub Actions Runner ({name})
+After=network-online.target
+[Service]
+User={account}
+WorkingDirectory={directory}
+ExecStart={directory}/runsvc.sh
+KillMode=process
+KillSignal=SIGTERM
+TimeoutStopSec=5min
+[Install]
+WantedBy=multi-user.target
+UNIT
+chmod 644 "$unit"
+mv -fT "$unit" /etc/systemd/system/{service}
+systemctl enable --now {service}
+systemctl is-active --quiet {service}
+# A runner started before it joined the store group cannot write artifacts.
+pid=$(systemctl show -p MainPID --value {service})
+gid=$(getent group {STORE_GROUP} | cut -d: -f3)
+grep '^Groups:' /proc/$pid/status | grep -qw "$gid" || systemctl restart {service}
+""")
+    if name in FAST:
+        use_fast_lane(name, directory, service)
+
+
+def use_fast_lane(name, directory, service):
     """Move one runner into the fast lane. A running job is never interrupted."""
     print(guest(f"""
-service=$(cat {directory}/.service)
+service={service}
 install -d "/etc/systemd/system/$service.d"
 printf '[Service]\\nSlice=luxfast.slice\\n' > "/etc/systemd/system/$service.d/lane.conf"
 systemctl daemon-reload

@@ -1,3 +1,9 @@
+import {
+  messageLinks,
+  mentionsRun,
+  type MessageLinks,
+} from "./message-links.ts";
+import { findingsToShare, sharedFinding } from "./shared-finding.ts";
 import { REPORTABLE_FINDING_SQL } from "./bug-suggestions.ts";
 import type { Finding } from "./domain.ts";
 import { ensure, UserError } from "./domain.ts";
@@ -50,10 +56,13 @@ export type SlackRunMessage =
     };
 
 // The text of each run-thread message. Delivery and the screen inventory share it.
-export function slackRunMessage(message: SlackRunMessage) {
+export function slackRunMessage(
+  message: SlackRunMessage,
+  links?: MessageLinks,
+) {
   const { run } = message;
   const base = message.origin.replace(/\/$/, "");
-  const link = `${base}/#run/${run.id}`;
+  const link = links?.url("run", run.id) ?? `${base}/#run/${run.id}`;
   const name = escapeText(run.snapshot.agent.name);
   if (message.stage === "queued" || message.stage === "running")
     return `<${link}|${message.stage === "queued" ? "Queued" : "Running"}: ${name}>`;
@@ -77,7 +86,7 @@ export function slackRunMessage(message: SlackRunMessage) {
     .slice(0, 8)
     .map(
       (finding) =>
-        `<${base}/#finding/${finding.duplicateOf || finding.id}|${escapeText(finding.title)}>${finding.impact && finding.suggestedFix ? `\n${escapeText(finding.impact)}\nSuggested fix: ${escapeText(finding.suggestedFix)}` : ""}`,
+        `<${links?.url("finding", finding.duplicateOf || finding.id) ?? `${base}/#finding/${finding.duplicateOf || finding.id}`}|${escapeText(finding.title)}>${finding.impact && finding.suggestedFix ? `\n${escapeText(finding.impact)}\nSuggested fix: ${escapeText(finding.suggestedFix)}` : ""}`,
     );
   return [
     `${mention}Run result: ${run.state === "failed" ? "Failed" : run.state === "stopped" ? "Stopped" : "Completed"} — ${name}`,
@@ -164,6 +173,7 @@ async function request(
 }
 
 async function existingMessage(
+  paths: string[],
   channel: string,
   token: string,
   run: Run,
@@ -199,7 +209,7 @@ async function existingMessage(
           : "Run result:";
     const found = messages.find(
       (message) =>
-        message.text.includes(`/#run/${run.id}`) &&
+        mentionsRun(message.text, paths) &&
         (message.text.includes(prefix) ||
           (stage === "root" && message.text.includes("Running:"))),
     );
@@ -228,6 +238,7 @@ async function sendOnce(
   const column = `${stage}_attempted`;
   if (row[column as keyof ThreadRow]) {
     const previous = await existingMessage(
+      (await messageLinks("", "slack", store, [run.id])).paths("run", run.id),
       channel,
       token,
       run,
@@ -271,6 +282,7 @@ async function processThread(
   const run = await store.get("run", row.run_id);
   const origin = process.env.APP_ORIGIN;
   ensure(origin, "APP_ORIGIN is required.", 503);
+  const links = await messageLinks(origin, "slack", store, [run.id]);
   const hook = (
     await store.query(
       "SELECT slack_channel_id,slack_token_box,mention_id FROM lux_webhooks WHERE id=$1 AND owner=$2",
@@ -302,7 +314,7 @@ async function processThread(
       "root",
       channel,
       token,
-      slackRunMessage({ stage: "queued", run, origin }),
+      slackRunMessage({ stage: "queued", run, origin }, links),
       null,
       send,
     );
@@ -328,7 +340,7 @@ async function processThread(
       {
         channel,
         ts: root,
-        text: slackRunMessage({ stage: "running", run, origin }),
+        text: slackRunMessage({ stage: "running", run, origin }, links),
       },
       send,
     );
@@ -345,12 +357,15 @@ async function processThread(
       "blocked",
       channel,
       token,
-      slackRunMessage({
-        stage: "blocked",
-        run,
-        origin,
-        mentionId: hook.mention_id,
-      }),
+      slackRunMessage(
+        {
+          stage: "blocked",
+          run,
+          origin,
+          mentionId: hook.mention_id,
+        },
+        links,
+      ),
       root,
       send,
     );
@@ -366,6 +381,11 @@ async function processThread(
         [row.owner, run.id],
       )
     ).rows as { data: Finding }[];
+    const shown = new Set(
+      findings.length
+        ? (await findingsToShare(store, run)).map((finding) => finding.id)
+        : [],
+    );
     const cost = await runCost(store, run);
     await sendOnce(
       store,
@@ -374,14 +394,22 @@ async function processThread(
       "final",
       channel,
       token,
-      slackRunMessage({
-        stage: "final",
-        run,
-        origin,
-        mentionId: hook.mention_id,
-        findings: findings.map(({ data }) => data),
-        cost,
-      }),
+      slackRunMessage(
+        {
+          stage: "final",
+          run,
+          origin,
+          mentionId: hook.mention_id,
+          findings: findings
+            .filter(({ data }) => shown.has(data.id))
+            .map(({ data }) => sharedFinding(data)),
+          cost,
+        },
+        await messageLinks(origin, "slack", store, [
+          run.id,
+          ...findings.map(({ data }) => data.duplicateOf || data.id),
+        ]),
+      ),
       root,
       send,
     );

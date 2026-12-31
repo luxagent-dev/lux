@@ -1,8 +1,17 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
+
+// These hosted cases share the repository check's disposable PostgreSQL.
+export const automationTests = [
+  "test/enterprise-directory.ts",
+  "test/enterprise-service-accounts.ts",
+  "test/enterprise-run-admission.ts",
+  "test/regression-hosted.test.ts",
+  "test/repair-hosted.test.ts",
+];
 
 async function inputs(entryPoints, platform) {
   const { metafile } = await build({
@@ -27,7 +36,9 @@ export async function pageSelector() {
       [
         "test/repository-finding-browser.ts",
         "test/connect-repository-browser.ts",
+        "test/credits-first-browser.ts",
         "test/repository-investigation.test.ts",
+        ...automationTests,
       ],
       "node",
     ),
@@ -36,7 +47,7 @@ export async function pageSelector() {
     const both = changed.some(
       (path) =>
         web.has(path) ||
-        /^(web\/(style\.css|workspace\.css|index\.html)$|app\/homepage\/fonts\/|public\/(brand\/|integrations\/linear\/|logo\.png$))/.test(
+        /^(web\/(style\.css|workspace\.css|finding-marks\.css|index\.html)$|app\/homepage\/fonts\/|public\/(brand\/|integrations\/linear\/|logo\.png$))/.test(
           path,
         ) ||
         /^(patches\/|package\.json$|bun\.lock$|bunfig\.toml$|tsconfig\.json$|scripts\/(ci-pages\.mjs|build-web\.mjs|ci-browser-tools\.sh)$|\.github\/(actions\/(dependencies|browser-tools)\/|workflows\/check\.yml$))/.test(
@@ -97,16 +108,23 @@ if (
       process.env.GITHUB_OUTPUT,
       "checks=" + checks.join(" ") + "\n",
     );
-  } else if (checks.length) {
-    // The backup runner prepares the browser locally.
-    execFileSync("bash", ["scripts/ci-browser-tools.sh", "browser"], {
+  } else {
+    // The backup runner has no step of its own for the docs.
+    const docs = spawnSync("node", ["scripts/ci-docs.mjs", "--base", base], {
       stdio: "inherit",
     });
-    execFileSync("bun", ["scripts/build-web.mjs"], { stdio: "inherit" });
-    execFileSync(
-      "bun",
-      ["run", "--parallel", "--no-exit-on-error", ...checks],
-      { stdio: "inherit" },
-    );
+    if (docs.status !== 0) process.exitCode = 1;
+    if (checks.length) {
+      // The backup runner prepares the browser locally.
+      execFileSync("bash", ["scripts/ci-browser-tools.sh", "browser"], {
+        stdio: "inherit",
+      });
+      execFileSync("bun", ["scripts/build-web.mjs"], { stdio: "inherit" });
+      execFileSync(
+        "bun",
+        ["run", "--parallel", "--no-exit-on-error", ...checks],
+        { stdio: "inherit" },
+      );
+    }
   }
 }

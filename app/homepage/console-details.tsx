@@ -1,16 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { FindingStateMark } from "../../web/finding-state-mark.tsx";
+import { SeverityMark } from "../../web/severity-mark.tsx";
+import { levelOf } from "./severity-level.ts";
 import { agents, consoleDemo } from "./content/demo.ts";
 import type { Finding, Run } from "./content/types.ts";
 import { RUN_COST_LIMIT, settingsPages } from "./content/settings.ts";
-import {
-  Log,
-  RunMark,
-  SeverityMark,
-  StatusMark,
-  type ConsoleState,
-} from "./console-parts.tsx";
+import { Log, RunMark, stateOf, type ConsoleState } from "./console-parts.tsx";
 import { Jump } from "./console-finding.tsx";
 import { Icon, type IconName } from "./icons.tsx";
 
@@ -137,9 +134,9 @@ export function RunView({ run: r, app }: { run: Run; app: ConsoleState }) {
                       ? `${found.length} ${found.length === 1 ? "bug" : "bugs"}`
                       : "No bugs found",
             ],
-            ["Project", r.project],
             ...((r.pr
               ? [
+                  ["Project", r.project],
                   [
                     "Change",
                     <span key="c" className="flex items-center gap-2">
@@ -239,9 +236,11 @@ export function RunView({ run: r, app }: { run: Run; app: ConsoleState }) {
                   onClick={() => app.go(`findings/${f.id}`)}
                   className="grid w-full cursor-pointer grid-cols-[1rem_minmax(0,1fr)_auto] items-center gap-x-3 py-[0.5625rem] text-left transition-colors duration-100 hover:bg-white/[0.035] focus-visible:-outline-offset-2"
                 >
-                  <StatusMark status={f.status} />
+                  <FindingStateMark
+                    state={stateOf(f.status, app.waiting.includes(f.id))}
+                  />
                   <span className="font-medium text-[#ededeb]">{f.title}</span>
-                  <SeverityMark level={f.severity} />
+                  <SeverityMark level={levelOf(f.severity)} />
                 </button>
               </li>
             ))}
@@ -285,7 +284,7 @@ export function Palette({
       key: `a${a.id}`,
       icon: "bolt" as const,
       title: a.name,
-      note: `Agent, ${a.project}`,
+      note: `Agent, ${a.repo}`,
       to: `agents/${a.id}`,
     })),
     ...app.findings.flatMap((f) =>

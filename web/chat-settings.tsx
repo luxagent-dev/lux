@@ -609,6 +609,9 @@ function EmailDestination({
 }
 
 export function ConnectionsDialog({
+  restart,
+  notice,
+  dismissNotice,
   request,
   canManageEmail,
   close,
@@ -624,17 +627,24 @@ export function ConnectionsDialog({
   notify: (message: string) => void;
   agentId?: string;
   deploymentAgentId?: string;
+  restart?: "github" | "linear";
+  notice?: ReactNode;
+  dismissNotice?: () => void;
   canManageEmail: boolean;
   agents: Agent[];
   projects: Project[];
   hosted: boolean;
 }) {
   const [activeService, setActiveService] = useState<ServiceId>(
-    deploymentAgentId && hosted ? "deployments" : "slack",
+    restart === "linear"
+      ? "linear"
+      : (deploymentAgentId || restart === "github") && hosted
+        ? "deployments"
+        : "slack",
   );
   // On a phone the list and the selected service take turns on screen.
   const [showDetail, setShowDetail] = useState(
-    Boolean(deploymentAgentId && hosted),
+    Boolean(restart || (deploymentAgentId && hosted)),
   );
   const [reported, setReported] = useState<
     Partial<Record<ReportedId, ConnectionSummary>>
@@ -736,11 +746,17 @@ export function ConnectionsDialog({
                   : `${otherStatuses.length} destinations`,
             }
           : { state: "off", detail: "Not connected" },
-    linear: reported.linear ?? { state: "loading" },
+    linear:
+      restart === "linear"
+        ? { state: "attention", detail: "Couldn’t connect" }
+        : (reported.linear ?? { state: "loading" }),
     jira: reported.jira ?? { state: "loading" },
-    deployments: hosted
-      ? (reported.deployments ?? { state: "loading" })
-      : { state: "hidden" },
+    deployments:
+      restart === "github"
+        ? { state: "attention", detail: "Couldn’t connect" }
+        : hosted
+          ? (reported.deployments ?? { state: "loading" })
+          : { state: "hidden" },
   };
   const panels: Record<ServiceId, ReactNode> = {
     slack: null,
@@ -922,6 +938,7 @@ export function ConnectionsDialog({
                               activeService === id ? "true" : undefined
                             }
                             onClick={() => {
+                              if (restart) dismissNotice?.();
                               setActiveService(id);
                               setShowDetail(true);
                             }}
@@ -969,7 +986,10 @@ export function ConnectionsDialog({
               variant="ghost"
               className="connections-back"
               icon={<PreviousIcon aria-hidden="true" />}
-              onClick={() => setShowDetail(false)}
+              onClick={() => {
+                if (restart) dismissNotice?.();
+                setShowDetail(false);
+              }}
             >
               All connections
             </Button>
@@ -984,7 +1004,7 @@ export function ConnectionsDialog({
                   <ServiceMark id={id} size={20} />
                   {serviceNames[id]}
                 </h3>
-                {panels[id]}
+                {activeService === id && notice ? notice : panels[id]}
               </section>
             ))}
           </div>

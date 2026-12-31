@@ -24,7 +24,7 @@ import {
 } from "./workspace-request.ts";
 import type { WorkspaceRequest } from "./workspace-request.ts";
 import { workspaceAutomationAccess } from "./service-accounts.ts";
-import { identityDirectory } from "./identity.ts";
+import { identityDirectory, isPersonOwner } from "./identity.ts";
 import { log } from "./operational-logs.ts";
 import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
 // Current | event | guard | result
@@ -149,6 +149,18 @@ async function withAuthority<T>(
   );
   let delegated = [...saved.delegatedScopes];
   const { source } = requestInput.parse(row.request);
+  // An internal start stores the automation identity without a customer token.
+  if (saved.serviceAccountId && !saved.serviceTokenId) {
+    const automation = await workspaceAutomationAccess(
+      store,
+      await store.get("agent", row.agent_id),
+    );
+    ensure(
+      automation?.serviceAccountId === saved.serviceAccountId,
+      "The workspace automation service account is unavailable.",
+      403,
+    );
+  }
   if (
     store.owner.startsWith("workspace:") &&
     (source === "slack" || source === "discord")
@@ -200,10 +212,13 @@ async function withAuthority<T>(
     "The access that requested this start cannot run agents.",
     403,
   );
-  if (saved.sessionId)
+  if (saved.sessionId) {
     await (
       await identityDirectory()
     ).requireActiveSession(saved.actor, saved.sessionId);
+  } else if (isPersonOwner(saved.actor)) {
+    await (await identityDirectory()).requireActiveAccount(saved.actor);
+  }
   const context: WorkspaceRequest = {
     ...saved,
     owner: store.owner,
@@ -412,7 +427,7 @@ export async function startQueuedRun(store: PostgresStore, agentId: string) {
       const reason = waiting(error);
       if (reason) {
         await store.query(
-          "UPDATE lux_run_admissions SET reason=$3,last_attempt_at=now(),next_attempt_at=now()+interval '15 seconds' WHERE owner=$1 AND id=$2",
+          "UPDATE lux_run_admissions SET reason=$3,failures=0,last_attempt_at=now(),next_attempt_at=now()+interval '15 seconds' WHERE owner=$1 AND id=$2",
           [store.owner, row.id, reason],
         );
         await publish(store, { ...row, reason });

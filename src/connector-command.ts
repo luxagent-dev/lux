@@ -35,13 +35,13 @@ company workspace's settings first; it shows a token once.
 
 init     Save the connector's settings. Set LUX_CONNECTOR_TOKEN, then pass
          --origin <Lux server address>, --image <worker image>, and
-         --allow-origin <site> for each site it may test. Pull the worker
-         image with Podman first; nothing is pulled for you. The Chromium
-         security profile is installed unless you pass --seccomp <path>.
+         --allow-origin <site> for each site it may test. Build or pull the
+         worker image with Podman first. The Chromium security profile is
+         installed unless you pass --seccomp <path>.
 run      Poll for work. --once does one pass and stops.
 rotate   Save a new token after rotating it in workspace settings. Set
          LUX_CONNECTOR_TOKEN.
-upgrade  Use a new worker image. Stop runs, pull the image, pin it in
+upgrade  Use a new worker image. Stop runs, build or pull the image, pin it in
          workspace settings, then pass --image.
 recover  Stop one attempt left on this machine: --run-id <id> --attempt-id
          <id>. Stop the other connector process first.
@@ -102,7 +102,7 @@ async function imageId(reference: string | undefined) {
     reference,
   ]).catch(() => {
     throw new UserError(
-      `Pull ${reference} with Podman first. The connector never pulls images.`,
+      `Build or pull ${reference} with Podman first. The connector never pulls images.`,
     );
   });
   return `sha256:${id.replace(/^sha256:/, "")}`;
@@ -208,7 +208,10 @@ export async function connectorCommand(args: string[]) {
       throw error;
     }
     await file.close();
-    console.log("Connector settings saved. Start it with: lux connector run");
+    console.log(
+      "Connector settings saved. From the Lux checkout, use the same config file to start the connector.",
+    );
+    console.log("bun run lux connector run --config <file>");
     return 0;
   }
 

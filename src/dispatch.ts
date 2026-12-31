@@ -1,9 +1,15 @@
+import { refreshOutcomes, outcomeDueSql } from "./outcome-refresh.ts";
 import { RUN_PROBLEM_ALERT, recentRunProblemSql } from "./run-problems.ts";
 import { checkProjectCostAlerts } from "./project-allowances.ts";
 import { processRunDataDeletions } from "./run-data-deletions.ts";
 import { deliverAuditStreams, pruneWorkspaceAudit } from "./workspace-audit.ts";
 import { pruneIdentityChecks } from "./workspace-identity-checks.ts";
 import { enqueueAutomaticVerification } from "./verification-dispatch.ts";
+import {
+  withAutomationDispatch,
+  runScheduleBatch,
+} from "./automation-grants.ts";
+import { retryDeployments } from "./github-deployments.ts";
 import { settleFixRequests } from "./fix-request.ts";
 import { advancePreviewChecks, previewCheckDueSql } from "./preview-checks.ts";
 import { reportFixCheckToLinear } from "./linear-sync.ts";
@@ -37,7 +43,10 @@ import { ConnectorHost } from "./connector-host.ts";
 import type { WorkerHost, WorkerMachine } from "./worker-host.ts";
 import { modelProvider } from "./models.ts";
 import { AgentsAPI } from "./provider.ts";
-import { enqueueScheduled } from "./hosted-runs.ts";
+import { activeRunCountSql, enqueueScheduled } from "./hosted-runs.ts";
+import { DEFAULT_ACCOUNT_LIMITS, DEFAULT_PLATFORM_LIMITS } from "./pricing.ts";
+import { PLATFORM_OWNER } from "./platform-limits.ts";
+import { HOSTED_RUN_COUNT_SQL } from "./hosted-capacity.ts";
 import { processRunAdmissions } from "./run-admission.ts";
 import { ensure, UserError, type Run } from "./domain.ts";
 import { APIError } from "openai";
@@ -174,6 +183,93 @@ async function rotatingSelection(
   return result.rows;
 }
 
+// These are selection hints only. Admission rechecks every limit under lock.
+// Rank schedules that can use a slot ahead of those blocked by a narrower
+// limit. Within that group a retry keeps its original place in the queue.
+export async function dueSchedules(tick: number) {
+  const result = await database().query<{
+    owner: string;
+    id: string;
+    defer: boolean;
+    cycle: string;
+  }>(
+    `WITH due AS (
+       SELECT owner,id,sequence,data->>'projectId' AS project_id,
+         data->>'execution' IS DISTINCT FROM 'local_worker' AS hosted,
+         (data->>'nextRunAt')::bigint AS due,
+         (data->>'scheduleWaitingSince')::bigint AS waiting,
+         data ?| array['cronExpression','maxScheduledRuns','scheduleEndAt'] AS timed
+       FROM lux_records
+       WHERE kind='agent' AND data->>'archivedAt' IS NULL
+         AND ((data->>'intervalMinutes')::int>0 OR data ? 'cronExpression')
+         AND (data->>'nextRunAt')::bigint<=extract(epoch FROM now())*1000
+     ), workspaces AS MATERIALIZED (
+       SELECT w.owner,least(coalesce(l.concurrent_runs,$4),coalesce(a.concurrent_runs,$4))
+         - (${activeRunCountSql("w.owner")}) AS slots
+       FROM (SELECT DISTINCT owner FROM due) w
+       LEFT JOIN lux_limits l USING(owner) LEFT JOIN lux_allowances a USING(owner)
+     ), projects AS (
+       SELECT p.owner,p.project_id,p.concurrent_runs-count(r.run_id) AS free
+       FROM lux_project_limits p
+       JOIN (SELECT DISTINCT owner,project_id FROM due) d USING(owner,project_id)
+       LEFT JOIN (lux_reservations r JOIN lux_run_attribution a USING(owner,run_id))
+         ON a.owner=p.owner AND a.project_id=p.project_id AND r.settled_at IS NULL
+       WHERE p.concurrent_runs IS NOT NULL
+       GROUP BY p.owner,p.project_id,p.concurrent_runs
+     ), candidates AS (
+       SELECT due.*,coalesce(row_number() OVER (
+         PARTITION BY owner,project_id,hosted ORDER BY coalesce(waiting,due),sequence
+       )>free,false) AS project_full
+       FROM due LEFT JOIN projects USING(owner,project_id)
+     ), capacity AS (
+       SELECT candidates.*,slots,
+         project_full OR (hosted AND row_number() OVER (
+           PARTITION BY owner,hosted ORDER BY project_full,coalesce(waiting,due),sequence
+         )>coalesce((SELECT concurrent_runs FROM lux_platform_limits WHERE owner=$5),$3)
+           - (${HOSTED_RUN_COUNT_SQL})) AS blocked
+       FROM candidates JOIN workspaces USING(owner)
+     ), queues AS (
+       SELECT *,row_number() OVER (PARTITION BY owner ORDER BY blocked,coalesce(waiting,due),sequence) AS place
+       FROM capacity
+     ), ranked AS (
+       SELECT *, (NOT blocked AND place<=slots) OR
+         (waiting IS NULL AND place=min(place) FILTER (WHERE waiting IS NULL) OVER (PARTITION BY owner)) AS priority
+       FROM queues
+     ), rotation AS (
+       -- Rotate whole workspace queues for starts. Rotate individual rows
+       -- for renewals, which cannot take a slot ahead of an omitted retry.
+       SELECT *,rank() OVER (PARTITION BY priority ORDER BY owner) - 1 AS start_pos,
+         row_number() OVER (PARTITION BY priority ORDER BY owner,place)-1 AS pos,
+         count(*) FILTER (WHERE priority) OVER () AS needed,
+         count(*) OVER (PARTITION BY priority) AS total,
+         CASE WHEN bool_or(timed OR waiting IS NOT NULL) OVER () THEN 1 ELSE 2 END AS visits
+       FROM ranked
+     ), selected AS (
+       SELECT *, $1::bigint / greatest(1,(needed+$2-1)/$2) AS cycle
+       FROM rotation
+       ORDER BY priority DESC,
+         CASE WHEN priority THEN (start_pos+$1::bigint*$2) % total
+           ELSE (pos+($1::bigint/visits)*greatest(0,$2-needed)) % total END,place
+       LIMIT $2
+     )
+     SELECT owner,id,cycle,place>row_number() OVER (PARTITION BY owner ORDER BY place) AS defer
+     FROM selected ORDER BY owner,place`,
+    [
+      tick,
+      20,
+      DEFAULT_PLATFORM_LIMITS.concurrentRuns,
+      DEFAULT_ACCOUNT_LIMITS.concurrentRuns,
+      PLATFORM_OWNER,
+    ],
+  );
+  // Rotate first use of the directory budget without changing admission order.
+  const owners = [...new Set(result.rows.map((row) => row.owner))];
+  if (owners.length < 2) return result.rows;
+  const first = owners[Number(result.rows[0]!.cycle) % owners.length];
+  const index = result.rows.findIndex((row) => row.owner === first);
+  return result.rows.slice(index).concat(result.rows.slice(0, index));
+}
+
 export async function automationOwners(
   stage: keyof typeof automationEligibility,
   tick = Math.floor(Date.now() / 60000),
@@ -204,6 +300,7 @@ export async function nextDispatchDue(changedSince: Date | null) {
       SELECT to_timestamp(min((data->>'nextRunAt')::bigint)/1000.0) FROM lux_records
         WHERE kind='agent' AND data->>'archivedAt' IS NULL AND ((data->>'intervalMinutes')::int>0 OR data ? 'cronExpression')
       UNION ALL SELECT min(next_attempt_at) FROM lux_run_admissions
+      UNION ALL SELECT min(next_attempt_at) FROM lux_deployment_events WHERE result='pending'
       UNION ALL SELECT now() WHERE
         EXISTS (SELECT 1 FROM lux_jobs WHERE state NOT IN ('retired','blocked'))
         OR EXISTS (SELECT 1 FROM lux_reservations r JOIN lux_jobs j ON j.run_id=r.run_id AND j.attempt_id=r.attempt_id WHERE r.settled_at IS NULL AND j.state='retired')
@@ -264,6 +361,7 @@ export async function nextDispatchDue(changedSince: Date | null) {
           AND f.data->>'status' IN ('confirmed','suspected')
           AND coalesce(f.data->>'duplicateOf','')='' AND coalesce(f.data->>'repairAutoAttemptedAt','')=''
           AND NOT f.data ? 'pullRequest')
+      UNION ALL ${outcomeDueSql}
       UNION ALL ${previewCheckDueSql}
     ) SELECT min(at) AS at FROM due`,
     [changedSince],
@@ -321,7 +419,9 @@ async function dispatchLocked(
         const rows = changedRows(),
           errors = loggedErrors(),
           started = Date.now();
-        const result = await dispatchCurrent(host, injectedAPI, startWork);
+        const result = await withAutomationDispatch(() =>
+          dispatchCurrent(host, injectedAPI, startWork),
+        );
         const changed = changedRows() > rows;
         await recordReconciliation(health, "completed", changed);
         return {
@@ -348,8 +448,10 @@ async function dispatchCurrent(
 ) {
   const pool = database(),
     started = Date.now();
+  let evidenceFinished = false;
   try {
-    await deleteExpiredEvidence(20, started + 1000);
+    evidenceFinished = (await deleteExpiredEvidence(20, started + 1000))
+      .finished;
     await sweepExpiredEvidence(20, started + 1500);
   } catch (error) {
     log.error("Evidence retention needs another attempt.", error);
@@ -393,24 +495,22 @@ async function dispatchCurrent(
     } catch (error) {
       log.error(`Expired ${name} cleanup needs another attempt.`, error);
     }
-  const scheduled = startWork
-    ? await pool.query(
-        "SELECT owner,id FROM lux_records WHERE kind='agent' AND data->>'archivedAt' IS NULL AND ((data->>'intervalMinutes')::int>0 OR data ? 'cronExpression') AND (data->>'nextRunAt')::bigint<=$1 ORDER BY (data->>'nextRunAt')::bigint,sequence LIMIT 20",
-        [Date.now()],
-      )
-    : { rows: [] };
-  for (const row of scheduled.rows) {
-    const store = new PostgresStore(row.owner);
-    try {
-      await enqueueScheduled(store, row.id);
-    } catch (error) {
-      // A failure leaves this schedule due for the next dispatch.
-      withLogContext({ owner: row.owner }, () =>
-        log.error("A scheduled start needs another attempt.", row.id, error),
-      );
-    }
+  if (startWork) {
+    const scheduled = await dueSchedules(Math.floor(started / 60000));
+    // Leave the last second before the admission deadline for waiting starts.
+    await runScheduleBatch(scheduled, started + 9000, async (row) => {
+      const store = new PostgresStore(row.owner);
+      try {
+        await enqueueScheduled(store, row.id, row.defer);
+      } catch (error) {
+        // A failure leaves this schedule due for the next dispatch.
+        withLogContext({ owner: row.owner }, () =>
+          log.error("A scheduled start needs another attempt.", row.id, error),
+        );
+      }
+    });
+    await processRunAdmissions(20, started + 10000);
   }
-  if (startWork) await processRunAdmissions(20, started + 10000);
   if (startWork) {
     const tick = Math.floor(started / 60000);
     const owners = await automationOwners("verification", tick).catch(
@@ -892,6 +992,12 @@ async function dispatchCurrent(
   } catch (error) {
     log.error("Hosted agent dispatch needs another attempt.", error);
   }
+  // Each retry waits for GitHub. Workers and hosted agents go first, so a slow
+  // answer cannot leave a silent worker running.
+  if (startWork)
+    await retryDeployments(started + 30000).catch((error) =>
+      log.error("Deployment runs need another attempt.", error),
+    );
   // Reconcile workers first. Rotate failed test cleanups so one unresolved
   // target cannot prevent other tests from being cleaned up.
   const expiredTests = await pool.query(
@@ -908,7 +1014,7 @@ async function dispatchCurrent(
       log.error("Test cleanup needs another attempt", row.id, error);
     }
   }
-  if (Date.now() - started < 30000)
+  if (!evidenceFinished && Date.now() - started < 30000)
     try {
       await deleteExpiredEvidence(
         100,
@@ -1009,5 +1115,10 @@ async function dispatchCurrent(
     } catch (error) {
       log.error("Run data deletion needs another attempt.", error);
     }
+  if (startWork && Date.now() - started < 49000)
+    await refreshOutcomes(
+      pool,
+      Math.min(started + 54000, Date.now() + 5000),
+    ).catch(() => log.error("Pull outcomes need another attempt."));
   return { processed };
 }

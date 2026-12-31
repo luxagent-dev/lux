@@ -1,3 +1,4 @@
+import { releaseCases } from "../scripts/test-cases.mjs";
 import "./clerk-accounts.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -36,237 +37,235 @@ try {
       controls: string[],
       menu = false,
     ) {
-      for (const user of users)
-        for (const width of [390, 1440]) {
-          const { page, context } = await app.page(
-            user,
-            workspace,
-            width,
-            width === 390 ? "light" : "dark",
-          );
-          let release!: () => void;
-          const held = new Promise<void>((resolve) => {
-            release = resolve;
-          });
-          try {
-            const holdFixes =
-              user === viewer && controls.includes("Copy agent");
-            if (holdFixes)
-              await page.route("**/chunks/repairs-*.js", async (route) => {
-                await held;
-                await route.continue();
-              });
-            await page.goto(new URL("/#" + path, page.url()).href);
-            const main = page.getByRole("main");
-            await main.locator(ready).waitFor({ timeout: 8000 });
-            const visible = user !== viewer;
-            if (path === "findings") {
+      for (const [user, width] of releaseCases(users, [390, 1440])) {
+        const { page, context } = await app.page(
+          user,
+          workspace,
+          width,
+          width === 390 ? "light" : "dark",
+        );
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        try {
+          const holdFixes = user === viewer && controls.includes("Copy agent");
+          if (holdFixes)
+            await page.route("**/chunks/repairs-*.js", async (route) => {
+              await held;
+              await route.continue();
+            });
+          await page.goto(new URL("/#" + path, page.url()).href);
+          const main = page.getByRole("main");
+          await main.locator(ready).waitFor({ timeout: 8000 });
+          const visible = user !== viewer;
+          if (path === "findings") {
+            await main
+              .locator("[data-bug-feed-empty]")
+              .waitFor({ timeout: 5000 });
+            if (!visible)
               await main
-                .locator("[data-bug-feed-empty]")
+                .getByText("No bugs found yet.", { exact: true })
                 .waitFor({ timeout: 5000 });
+          }
+          for (const name of controls)
+            assert.equal(
+              await main.getByRole("button", { name, exact: true }).count(),
+              visible ? 1 : 0,
+              name,
+            );
+          if (path === "findings" && !controls.length) {
+            // Only people who can edit may choose a repository. Only people
+            // who manage credentials may connect GitHub.
+            const repository = main.getByLabel(/public repository/i);
+            const next = main.getByRole("button", {
+              name: "Continue",
+              exact: true,
+            });
+            assert.equal(await repository.count(), visible ? 1 : 0);
+            assert.equal(await next.count(), visible ? 1 : 0);
+            if (user !== owner)
+              assert.equal(
+                await main
+                  .getByRole("button", { name: "Connect GitHub" })
+                  .count(),
+                0,
+              );
+            if (visible) {
+              await page.route("**/api/repositories/branches?*", (route) =>
+                route.fulfill({
+                  json: {
+                    repository: "northwind/invoices",
+                    defaultBranch: "main",
+                    branches: ["main"],
+                    more: false,
+                  },
+                }),
+              );
+              await repository.fill("northwind/invoices");
+              await next.click();
+              await page
+                .getByRole("dialog", { name: "New investigation" })
+                .getByRole("button", { name: "Start investigation" })
+                .waitFor({ timeout: 5000 });
+            }
+          }
+          if (path.startsWith("agent/")) {
+            const bugs = main.locator(".agent-open-bugs");
+            if (controls.includes("Restore")) {
+              await bugs
+                .getByRole("link", { name: "View result" })
+                .waitFor({ timeout: 5000 });
+            } else if (controls.includes("Edit test settings")) {
               if (!visible)
                 await main
-                  .getByText("No bugs found yet.", { exact: true })
+                  .locator(".agent-configuration")
+                  .getByText("17 minutes", { exact: true })
                   .waitFor({ timeout: 5000 });
-            }
-            for (const name of controls)
-              assert.equal(
-                await main.getByRole("button", { name, exact: true }).count(),
-                visible ? 1 : 0,
-                name,
-              );
-            if (path === "findings" && !controls.length) {
-              // Only people who can edit may choose a repository. Only people
-              // who manage credentials may connect GitHub.
-              const repository = main.getByLabel(/public repository/i);
-              const next = main.getByRole("button", {
-                name: "Continue",
-                exact: true,
-              });
-              assert.equal(await repository.count(), visible ? 1 : 0);
-              assert.equal(await next.count(), visible ? 1 : 0);
-              if (user !== owner)
-                assert.equal(
-                  await main
-                    .getByRole("button", { name: "Connect GitHub" })
-                    .count(),
-                  0,
-                );
-              if (visible) {
-                await page.route("**/api/repositories/branches?*", (route) =>
-                  route.fulfill({
-                    json: {
-                      repository: "northwind/invoices",
-                      defaultBranch: "main",
-                      branches: ["main"],
-                      more: false,
-                    },
-                  }),
-                );
-                await repository.fill("northwind/invoices");
-                await next.click();
-                await page
-                  .getByRole("dialog", { name: "New investigation" })
-                  .getByRole("button", { name: "Start investigation" })
-                  .waitFor({ timeout: 5000 });
-              }
-            }
-            if (path.startsWith("agent/")) {
-              const bugs = main.locator(".agent-open-bugs");
-              if (controls.includes("Restore")) {
-                await bugs
-                  .getByRole("link", { name: "View result" })
-                  .waitFor({ timeout: 5000 });
-              } else if (controls.includes("Edit test settings")) {
-                if (!visible)
-                  await main
-                    .locator(".agent-configuration")
-                    .getByText("17 minutes", { exact: true })
-                    .waitFor({ timeout: 5000 });
-              } else if (visible) {
-                await bugs
-                  .getByText("Run this agent to check for bugs.", {
-                    exact: true,
-                  })
-                  .waitFor({ timeout: 5000 });
-              } else {
-                await main
-                  .locator(".agent-run-history")
-                  .getByText("No runs yet.", { exact: true })
-                  .waitFor({ timeout: 5000 });
-                await bugs.waitFor({ state: "detached", timeout: 5000 });
-                assert.equal(
-                  await main.getByText("No runs yet.", { exact: true }).count(),
-                  1,
-                );
-              }
-              if (holdFixes) {
-                const row = main.locator(".agent-fix-summary");
-                await row
-                  .locator(".pending")
-                  .waitFor({ state: "attached", timeout: 5000 });
-                const before = await row.evaluate((el) => ({
-                  button: el.matches("button"),
-                  height: el.getBoundingClientRect().height,
-                }));
-                assert.equal(
-                  before.button,
-                  false,
-                  "The loading row is read-only",
-                );
-                release();
-                await row
-                  .getByText("Off", { exact: true })
-                  .waitFor({ timeout: 5000 });
-                const height = await row.evaluate(
-                  (el) => el.getBoundingClientRect().height,
-                );
-                assert(Math.abs(before.height - height) < 0.5);
-              }
-              for (const label of [
-                "Schedule",
-                "After deployment",
-                "Verification",
-                "Automatic fixes",
-              ]) {
-                await main
-                  .getByText(label, { exact: true })
-                  .waitFor({ timeout: 5000 });
-                assert.equal(
-                  await main
-                    .getByRole("button", { name: new RegExp("^" + label) })
-                    .count(),
-                  visible ? 1 : 0,
-                  label,
-                );
-              }
-            }
-            if (controls.includes("Copy agent") && visible) {
-              await main
-                .getByRole("button", { name: /^Automatic fixes/ })
-                .click();
-              const dialog = page.getByRole("dialog", {
-                name: "Automatic fixes",
-              });
-              if (user === operator) {
-                for (const label of ["Repository", "Time limit", "Cost limit"])
-                  await dialog
-                    .getByText(label, { exact: true })
-                    .waitFor({ timeout: 5000 });
-                assert.equal(
-                  await dialog.getByRole("button", { name: "Save" }).count(),
-                  0,
-                );
-              } else
-                await dialog
-                  .getByRole("button", { name: "Save", exact: true })
-                  .waitFor({ timeout: 5000 });
-            }
-            if (controls.includes("Send"))
-              assert.equal(
-                await main.getByLabel("Instructions for agent").count(),
-                visible ? 1 : 0,
-              );
-            if (ready === ".budget-recovery") {
-              await main
-                .getByText("Budget reached", { exact: true })
-                .waitFor({ timeout: 5000 });
-              await main
-                .getByText(/Session saved until/)
-                .waitFor({ timeout: 5000 });
-              if (visible) {
-                await main
-                  .getByRole("button", {
-                    name: "Increase budget and continue",
-                    exact: true,
-                  })
-                  .click();
-                const dialog = page.getByRole("dialog");
-                const confirm = dialog.getByRole("button", {
-                  name: "Set budget and continue",
+            } else if (visible) {
+              await bugs
+                .getByText("Run this agent to check for bugs.", {
                   exact: true,
-                });
-                await page.route(
-                  "**/api/runs/*/budget",
-                  (route) =>
-                    route.fulfill({
-                      status: 503,
-                      json: { error: "Temporarily unavailable." },
-                    }),
-                  { times: 1 },
-                );
-                await confirm.focus();
-                await page.keyboard.press("Enter");
-                await dialog
-                  .getByRole("alert")
-                  .filter({ hasText: "Temporarily unavailable." })
-                  .waitFor();
-                assert(
-                  await confirm.evaluate(
-                    (button) => button === document.activeElement,
-                  ),
-                );
-              }
-            }
-            if (menu) {
+                })
+                .waitFor({ timeout: 5000 });
+            } else {
               await main
-                .getByRole("button", { name: "More", exact: true })
-                .click();
-              await page.getByRole("menuitem", { name: "Export" }).waitFor();
+                .locator(".agent-run-history")
+                .getByText("No runs yet.", { exact: true })
+                .waitFor({ timeout: 5000 });
+              await bugs.waitFor({ state: "detached", timeout: 5000 });
               assert.equal(
-                await page
-                  .getByRole("menuitem", { name: "Edit and rerun" })
+                await main.getByText("No runs yet.", { exact: true }).count(),
+                1,
+              );
+            }
+            if (holdFixes) {
+              const row = main.locator(".agent-fix-summary");
+              await row
+                .locator(".pending")
+                .waitFor({ state: "attached", timeout: 5000 });
+              const before = await row.evaluate((el) => ({
+                button: el.matches("button"),
+                height: el.getBoundingClientRect().height,
+              }));
+              assert.equal(
+                before.button,
+                false,
+                "The loading row is read-only",
+              );
+              release();
+              await row
+                .getByText("Off", { exact: true })
+                .waitFor({ timeout: 5000 });
+              const height = await row.evaluate(
+                (el) => el.getBoundingClientRect().height,
+              );
+              assert(Math.abs(before.height - height) < 0.5);
+            }
+            for (const label of [
+              "Schedule",
+              "After deployment",
+              "Verification",
+              "Automatic fixes",
+            ]) {
+              await main
+                .getByText(label, { exact: true })
+                .waitFor({ timeout: 5000 });
+              assert.equal(
+                await main
+                  .getByRole("button", { name: new RegExp("^" + label) })
                   .count(),
                 visible ? 1 : 0,
+                label,
               );
             }
-          } finally {
-            release();
-            await page.unrouteAll({ behavior: "ignoreErrors" });
-            await context.unrouteAll({ behavior: "ignoreErrors" });
-            await context.close();
           }
+          if (controls.includes("Copy agent") && visible) {
+            await main
+              .getByRole("button", { name: /^Automatic fixes/ })
+              .click();
+            const dialog = page.getByRole("dialog", {
+              name: "Automatic fixes",
+            });
+            if (user === operator) {
+              for (const label of ["Repository", "Time limit", "Cost limit"])
+                await dialog
+                  .getByText(label, { exact: true })
+                  .waitFor({ timeout: 5000 });
+              assert.equal(
+                await dialog.getByRole("button", { name: "Save" }).count(),
+                0,
+              );
+            } else
+              await dialog
+                .getByRole("button", { name: "Save", exact: true })
+                .waitFor({ timeout: 5000 });
+          }
+          if (controls.includes("Send"))
+            assert.equal(
+              await main.getByLabel("Instructions for agent").count(),
+              visible ? 1 : 0,
+            );
+          if (ready === ".budget-recovery") {
+            await main
+              .getByText("Budget reached", { exact: true })
+              .waitFor({ timeout: 5000 });
+            await main
+              .getByText(/Session saved until/)
+              .waitFor({ timeout: 5000 });
+            if (visible) {
+              await main
+                .getByRole("button", {
+                  name: "Increase budget and continue",
+                  exact: true,
+                })
+                .click();
+              const dialog = page.getByRole("dialog");
+              const confirm = dialog.getByRole("button", {
+                name: "Set budget and continue",
+                exact: true,
+              });
+              await page.route(
+                "**/api/runs/*/budget",
+                (route) =>
+                  route.fulfill({
+                    status: 503,
+                    json: { error: "Temporarily unavailable." },
+                  }),
+                { times: 1 },
+              );
+              await confirm.focus();
+              await page.keyboard.press("Enter");
+              await dialog
+                .getByRole("alert")
+                .filter({ hasText: "Temporarily unavailable." })
+                .waitFor();
+              assert(
+                await confirm.evaluate(
+                  (button) => button === document.activeElement,
+                ),
+              );
+            }
+          }
+          if (menu) {
+            await main
+              .getByRole("button", { name: "More", exact: true })
+              .click();
+            await page.getByRole("menuitem", { name: "Export" }).waitFor();
+            assert.equal(
+              await page
+                .getByRole("menuitem", { name: "Edit and rerun" })
+                .count(),
+              visible ? 1 : 0,
+            );
+          }
+        } finally {
+          release();
+          await page.unrouteAll({ behavior: "ignoreErrors" });
+          await context.unrouteAll({ behavior: "ignoreErrors" });
+          await context.close();
         }
+      }
     }
     await check("findings", ".finding-inbox[data-inbox-ready]", []);
     const create = async (path: string, body: unknown) => {

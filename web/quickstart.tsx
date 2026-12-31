@@ -65,7 +65,7 @@ function useTestPlan({
 }: {
   request: RequestFn;
   refresh: () => Promise<void>;
-  start: (agentId: string) => void;
+  start: (agent: Agent) => void;
   onApproved: () => void;
 }) {
   const [proposal, setProposal] = useState<Proposal>();
@@ -121,7 +121,7 @@ function useTestPlan({
       setProposal(undefined);
       setValues({});
       onApproved();
-      start(saved.agent.id);
+      start(saved.agent);
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -313,7 +313,7 @@ export function QuickStart({
   // Origins of the workspace's apps. Choosing one adds its URL to the prompt.
   sites: string[];
   refresh: () => Promise<void>;
-  start: (agentId: string) => void;
+  start: (agent: Agent) => void;
   close: () => void;
   // Opens the full agent form, with what was written and chosen here.
   manual: (draft: { task: string; origin?: string }) => void;

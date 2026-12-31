@@ -14,16 +14,19 @@ const LIST = "scripts/old-styles.json";
 const HOMEPAGE = /^app\/homepage\//;
 // Pictures made of code. Their colors belong to the drawing.
 const DRAWINGS = new Set([
-  "app/homepage/light-sweep.tsx",
-  "app/homepage/photo-scene.tsx",
+  "app/homepage/code-background.tsx",
+  "app/homepage/code-gl.ts",
+  "app/homepage/black-hole-gl.ts",
   "app/homepage/marks.tsx",
 ]);
 // The only files that style their own page headings. Others use SectionHeading,
 // or HEADING from reading/prose.tsx on a page people read.
 const HEADINGS = new Set([
+  "app/homepage/blog/post-list.tsx",
+  "app/homepage/blog/post-page.tsx",
+  "app/homepage/footer.tsx",
   "app/homepage/hero.tsx",
   "app/homepage/ui.tsx",
-  "app/homepage/reading/pricing-page.tsx",
   "app/homepage/reading/prose.tsx",
   "app/homepage/reading/reading-page.tsx",
 ]);
@@ -62,6 +65,12 @@ const APPROVED = {
     "#edc26b",
   ],
   size: [
+    "calc(62.6 * var(--u))",
+    // the footer, which sets them in footer.css
+    "var(--name)",
+    "var(--title)",
+    "var(--link)",
+    "var(--note)",
     "2.625rem",
     "3.75rem",
     "2.375rem",
@@ -107,7 +116,7 @@ const APPROVED = {
     "0_0_2.5rem_rgb(243_239_230/0.18)",
     "0 2.5rem 5rem -1rem rgb(0 0 0/0.75)",
   ],
-  weight: ["400", "500", "650", "normal", "inherit"],
+  weight: ["400", "450", "500", "650", "normal", "inherit"],
   font: [
     "var(--font-sans)",
     "var(--font-serif)",
@@ -119,12 +128,43 @@ const APPROVED = {
   ],
 };
 
+// Values that DESIGN.md gives to one part only. Any other file that uses them fails.
+const ONLY = {
+  // what text shows in until its font loads. Nobody sees these letters
+  "app/homepage/landing.css": {
+    font: ["sans fallback", "display fallback", "ui fallback"],
+  },
+  // the top bar
+  "app/homepage/nav.css": {
+    color: ["#ececea", "#b4b4b2", "#f2f2f0", "rgb(4 4 4/0.86)"],
+    size: ["1.375rem", "max(1rem,16px)", "min(1rem,5vw)"],
+    radius: ["1px"],
+  },
+  // the two lines at the end of the homepage, and their arrow
+  "app/homepage/footer.css": {
+    color: ["#7d7a74", "#f2eee6", "#ffa729"],
+    size: ["var(--line)"],
+  },
+  // the title and the cards of the blog
+  "app/homepage/blog/post-list.tsx": {
+    size: ["40px", "32px", "24px"],
+    radius: ["4px"],
+  },
+  // a post, and the replays in it
+  "app/homepage/blog/post-page.tsx": { size: ["40px", "32px", "26px", "14px"] },
+  "app/homepage/blog/contents.tsx": { size: ["14px"], radius: ["4px"] },
+  "app/homepage/blog/replay.tsx": { size: ["14px"], radius: ["4px"] },
+  // the code beside a bug and its fix, from 1024px
+  "app/homepage/features.css": { size: ["12px"] },
+};
+
 const HELP = {
   color:
     "C2, C3, C4: use a color from DESIGN.md, such as text-ink, text-[#858585], bg-card, or text-danger.",
   font: "T1: use serif, font-sans, or font-ui.",
   size: "T2: use a size from the table in DESIGN.md. Anything under 0.9375rem needs a floor, such as text-[max(0.875rem,12px)].",
-  weight: "T3: use font-normal, font-medium, or font-[650].",
+  weight:
+    "T3: use font-normal, font-medium, or font-[650]. Only the links of the footer have 450.",
   radius:
     "S1: use a corner from the table in DESIGN.md, such as rounded-[1.25rem] for a card.",
   shadow:
@@ -187,7 +227,7 @@ function* font(value, index) {
   const parts = value
     .trim()
     .match(
-      /^(?:(\d+|normal|bold)\s+)?([\d.]+[a-z%]+)(?:\s*\/\s*\S+)?\s+(.+)$/i,
+      /^(?:(\d+|normal|bold)\s+)?([\d.]+[a-z%]+|(?:max|min|clamp|calc|var)\([^()]*\))(?:\s*\/\s*\S+)?\s+(.+)$/i,
     );
   if (!parts) {
     yield { kind: "font", value: spell(value), index };
@@ -394,11 +434,11 @@ function remaining(list) {
 
 /** Every use of a value that DESIGN.md doesn't approve, by file and value. */
 function unapproved(root) {
-  const allowed = new Set(
-    Object.entries(APPROVED).flatMap(([kind, values]) =>
+  const keys = (approved) =>
+    Object.entries(approved).flatMap(([kind, values]) =>
       values.map((value) => `${kind} ${spell(value)}`),
-    ),
-  );
+    );
+  const allowed = new Set(keys(APPROVED));
   const files = readdirSync(join(root, "app"), {
     recursive: true,
     withFileTypes: true,
@@ -412,9 +452,11 @@ function unapproved(root) {
   return files.flatMap((file) => {
     const source = readFileSync(join(root, file), "utf8");
     const uses = new Map();
+    const own = new Set(keys(ONLY[file] ?? {}));
     for (const use of usesIn(file, source)) {
       const key = `${use.kind} ${use.value}`;
-      if (!allowed.has(key)) uses.set(key, [...(uses.get(key) ?? []), use]);
+      if (!allowed.has(key) && !own.has(key))
+        uses.set(key, [...(uses.get(key) ?? []), use]);
     }
     return [...uses]
       .sort(([a], [b]) => (a < b ? -1 : 1))

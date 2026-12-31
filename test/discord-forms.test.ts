@@ -421,8 +421,9 @@ test("Every editable agent field has a native form and preserves other fields", 
   await s.save(
     "schedule_limits",
     { totalMinutes: "36", totalCost: "200" },
-    { stopOnFinding: ["true"] },
+    { stopOnFinding: ["true"], schedulePayment: ["prepaid"] },
   );
+  assert.equal(s.agent.schedulePaymentMethod, "prepaid");
   assert.equal(s.agent.maxScheduledMinutes, 36);
   assert.equal(s.agent.maxScheduledCostCents, 200);
   assert.equal(s.agent.stopOnFinding, true);
@@ -511,6 +512,7 @@ test("Every editable agent field has a native form and preserves other fields", 
       "scheduleTimeZone",
       "scheduleStartAt",
       "scheduleEndAt",
+      "schedulePaymentMethod",
       "maxScheduledRuns",
       "maxScheduledMinutes",
       "maxScheduledCostCents",

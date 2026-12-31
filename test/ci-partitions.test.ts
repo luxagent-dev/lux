@@ -135,13 +135,6 @@ test("a release requires the exact union of every suite and standalone gate", ()
       .length,
     3,
   );
-  for (const gate of [
-    "prepare",
-    "images",
-    "contracts",
-    "security",
-    "worker",
-    "local",
-  ])
+  for (const gate of ["prepare", "contracts", "security", "worker", "local"])
     assert(plan.some((p: any) => p.suite === gate));
 });

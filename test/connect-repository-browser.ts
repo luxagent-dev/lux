@@ -22,6 +22,7 @@ import { enterpriseBrowser } from "./enterprise-browser.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { publicGithub } from "./public-github.ts";
 import { INVESTIGATION_TASK } from "../src/test-defaults.ts";
+import { testMatrix } from "../scripts/test-cases.mjs";
 
 const f = await enterpriseFixture("connect-repository");
 const github = publicGithub({
@@ -127,10 +128,16 @@ try {
     (
       [
         ["personal", undefined, 1440, "dark"],
-        ["personal", undefined, 390, "dark"],
-        ["personal", undefined, 390, "light"],
-        ["company", "operator", 1440, "dark"],
-        ["company", "operator", 390, "dark"],
+        ["company", "operator", 390, "light"],
+        // Every kind of account, width and color scheme is above.
+        ...(testMatrix() === "full"
+          ? ([
+              ["personal", undefined, 390, "light"],
+              ["personal", undefined, 390, "dark"],
+              ["company", "operator", 390, "dark"],
+              ["company", "operator", 1440, "dark"],
+            ] as const)
+          : []),
       ] as const
     ).map(async ([who, role, width, scheme]) => {
       const { user, workspace } = await account(role);
@@ -167,6 +174,47 @@ try {
       const report = await app.audit(page, `first-${who}-${width}-${scheme}`);
       assert.deepEqual(report.findings, []);
 
+      // Try again returns to the repository picker in the same workspace.
+      const restart = page.locator("[data-connection-restart]");
+      const retry = restart.getByRole("button", { name: "Try again" });
+      const callback = new URL(page.url());
+      callback.searchParams.set("github", "restart");
+      await page.goto(callback.href);
+      await restart.waitFor();
+      await page.locator("#first-repository").waitFor();
+      assert.doesNotMatch(page.url(), /github=/);
+      assert.equal(await retry.count(), role ? 0 : 1);
+      assert.equal(await connect.count(), 0);
+      assert.equal(await sideways(page), 0);
+      await restart
+        .getByRole("button", { name: "Close notice" })
+        .press("Enter");
+      await restart.waitFor({ state: "hidden" });
+      await oneEdge(page);
+      if (!role) {
+        // Agents without an agent offers GitHub only in the notice too.
+        await page.goto(
+          new URL("/?github=restart&restartFrom=agents#agents", page.url())
+            .href,
+        );
+        await retry.waitFor();
+        await page.locator("#first-repository").waitFor();
+        assert.equal(await connect.count(), 0);
+        await page.goto(callback.href);
+        const path = "**/api/integrations/github/start*";
+        await page.route(path, (r) => r.fulfill({ status: 204 }), { times: 1 });
+        const [request] = await Promise.all([
+          page.waitForRequest(path),
+          retry.click(),
+        ]);
+        assert.equal(
+          new URL(request.url()).searchParams.get("returnTo"),
+          "repositories",
+        );
+        await page.reload();
+      }
+      await page.locator("#first-repository").waitFor();
+      assert.equal(await restart.count(), 0);
       const address = page.locator("#first-repository");
       await address.fill("https://staging.example.com");
       await page.getByRole("button", { name: "Continue" }).click();
@@ -212,7 +260,7 @@ try {
       await form.getByRole("button", { name: "Continue" }).click();
       await form
         .getByText(
-          "Lux can't read northwind/secret. Check its name and that it is public.",
+          "Lux can't read northwind/secret. Check its name. If it is private, it must be added from your connected GitHub account.",
         )
         .waitFor();
       assert.equal(await typed.inputValue(), "github.com/northwind/secret");
@@ -284,6 +332,41 @@ try {
         assert(edit!.height >= 44);
       }
       await shot("saved");
+
+      // Both GitHub actions restart on Agents. A completed connection
+      // still opens the picker on Findings.
+      if (!role) {
+        await page.goto(new URL("/#agents", page.url()).href);
+        for (const [state, name] of [
+          ["offered", "Connect GitHub"],
+          ["connected", "Change access"],
+        ] as const) {
+          await withGithub(page, state);
+          await page.locator("#new-agent").click();
+          const [request] = await Promise.all([
+            page.waitForRequest("**/api/integrations/github/start*"),
+            form.getByRole("button", { name }).click(),
+          ]);
+          const query = new URL(request.url()).searchParams;
+          assert.equal(query.get("returnTo"), "repositories");
+          assert.equal(query.get("restartFrom"), "agents");
+          await page.keyboard.press("Escape");
+          await form.waitFor({ state: "detached" });
+        }
+        await page.goto(
+          new URL("/?github=restart&restartFrom=agents#agents", page.url())
+            .href,
+        );
+        await retry.waitFor();
+        assert.equal(new URL(page.url()).search, "");
+        const [again] = await Promise.all([
+          page.waitForRequest("**/api/integrations/github/start*"),
+          retry.click(),
+        ]);
+        const params = new URL(again.url()).searchParams;
+        assert.equal(params.get("returnTo"), "repositories");
+        assert.equal(params.get("restartFrom"), "agents");
+      }
 
       // A link to a branch chooses it. A known repository keeps one project.
       await page.evaluate(() => {
@@ -394,7 +477,7 @@ try {
 
   // The ways in which setting up goes wrong.
   await Promise.all(
-    ([1440, 390] as const).map(async (width) => {
+    (testMatrix() === "full" ? [1440, 390] : [390]).map(async (width) => {
       const { user, workspace } = await account();
       const { context, page } = await app.page(user, workspace, width, "dark");
       page.setDefaultTimeout(15_000);

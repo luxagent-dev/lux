@@ -1,0 +1,453 @@
+---
+title: Runs API
+description: Start a run, follow it, read its cost, and pause or stop it.
+---
+
+A run is one piece of work by an agent. The agent holds the repository, the branch and the limits, so a request to start a run can be empty.
+
+The examples read [a token](/api) from `LUX_TOKEN`.
+
+To get the ID of an agent, [list agents](/api/agents#list-agents):
+
+<Samples>
+
+```bash
+curl https://luxagent.dev/api/v1/agents \
+  -H "Authorization: Bearer $LUX_TOKEN"
+```
+
+```ts
+const response = await fetch("https://luxagent.dev/api/v1/agents", {
+  headers: { Authorization: `Bearer ${process.env.LUX_TOKEN}` },
+});
+console.log(await response.json());
+```
+
+```python
+import json
+import os
+from urllib.request import Request, urlopen
+
+request = Request(
+    "https://luxagent.dev/api/v1/agents",
+    headers={"Authorization": f"Bearer {os.environ['LUX_TOKEN']}"},
+)
+with urlopen(request) as response:
+    print(json.load(response))
+```
+
+</Samples>
+
+## Start a run
+
+<Operation
+  id="POST /agents/{id}/runs"
+  idempotencyKey="required"
+  explain={{
+    id: "The agent to run.",
+    paymentMethod:
+      "`prepaid` pays with Lux credits and needs an agent on a Claude model. `customer_key` uses your own AI key, and is the default.",
+    providerKeyId:
+      "Which of your saved AI keys to use for this run. Leave it out to use the agent’s.",
+    providerKeyRevision:
+      "The `billingAccount.revision` from a check. Lux refuses to start if the key has changed since.",
+  }}
+>
+
+<Samples>
+
+```bash {5}
+curl https://luxagent.dev/api/v1/agents/$AGENT_ID/runs \
+  -H "Authorization: Bearer $LUX_TOKEN" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -H "Content-Type: application/json" \
+  -d '{"paymentMethod":"prepaid"}'
+```
+
+```ts {9}
+const url = `https://luxagent.dev/api/v1/agents/${process.env.AGENT_ID}/runs`;
+const response = await fetch(url, {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${process.env.LUX_TOKEN}`,
+    "Idempotency-Key": crypto.randomUUID(),
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({ paymentMethod: "prepaid" }),
+});
+console.log(await response.json());
+```
+
+```python {13}
+import json
+import os
+import uuid
+from urllib.request import Request, urlopen
+
+request = Request(
+    f"https://luxagent.dev/api/v1/agents/{os.environ['AGENT_ID']}/runs",
+    headers={
+        "Authorization": f"Bearer {os.environ['LUX_TOKEN']}",
+        "Idempotency-Key": str(uuid.uuid4()),
+        "Content-Type": "application/json",
+    },
+    data=json.dumps({"paymentMethod": "prepaid"}).encode(),
+)
+with urlopen(request) as response:
+    print(json.load(response))
+```
+
+</Samples>
+
+</Operation>
+
+<Note>
+
+If the answer gets lost, send [the same key again](/api#retry-without-doing-it-twice).
+
+</Note>
+
+With `201`, the answer is the run. Save its `id`. The examples here leave some fields out.
+
+```json title="201 Created"
+{
+  "id": "0d9b7a52-6f0e-4c1f-9a55-3f1f0c6f2b11",
+  "agentId": "5b0f3c9e-2a1d-4e57-8c43-7d2c1f9b6a10",
+  "state": "queued",
+  "source": "api",
+  "model": "claude-sonnet-5-5",
+  "createdAt": "2027-01-11T09:00:00.000Z"
+}
+```
+
+With `202`, the run has to wait, for example because your other runs use every slot. Lux starts it as soon as it can.
+
+```json title="202 Accepted"
+{
+  "queued": true,
+  "agentId": "5b0f3c9e-2a1d-4e57-8c43-7d2c1f9b6a10",
+  "reason": "workspace_capacity",
+  "message": "Waiting for workspace capacity. Starts automatically when a run slot is available."
+}
+```
+
+## Check before you start
+
+<Operation
+  id="POST /agents/{id}/preflight"
+  explain={{
+    id: "The agent to check.",
+    paymentMethod: "The way you plan to pay, as in the start request.",
+    providerKeyId: "The saved AI key you plan to use.",
+    providerKeyRevision: "The revision of that key you expect.",
+  }}
+>
+
+<Samples>
+
+```bash
+curl https://luxagent.dev/api/v1/agents/$AGENT_ID/preflight \
+  -H "Authorization: Bearer $LUX_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"paymentMethod":"prepaid"}'
+```
+
+```ts
+const url = `https://luxagent.dev/api/v1/agents/${process.env.AGENT_ID}/preflight`;
+const response = await fetch(url, {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${process.env.LUX_TOKEN}`,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({ paymentMethod: "prepaid" }),
+});
+console.log(await response.json());
+```
+
+```python
+import json
+import os
+from urllib.request import Request, urlopen
+
+request = Request(
+    f"https://luxagent.dev/api/v1/agents/{os.environ['AGENT_ID']}/preflight",
+    headers={
+        "Authorization": f"Bearer {os.environ['LUX_TOKEN']}",
+        "Content-Type": "application/json",
+    },
+    data=json.dumps({"paymentMethod": "prepaid"}).encode(),
+)
+with urlopen(request) as response:
+    print(json.load(response))
+```
+
+</Samples>
+
+</Operation>
+
+This starts nothing. When `ready` is `false`, the checks with the status `fail` say what to change. A `warning` doesn't stop a run.
+
+A small model or [low limits](/limits#too-low-to-find-bugs) add a `Run settings` warning and `settingsAdvice`, which has the settings to use instead.
+
+```json title="Response"
+{
+  "ready": false,
+  "model": "claude-sonnet-5-5",
+  "checks": [
+    {
+      "label": "Credits",
+      "status": "fail",
+      "detail": "This run needs $2.50 in credits. You have $1.00. Buy credits or lower the cost limit."
+    }
+  ]
+}
+```
+
+## Read a run
+
+<Operation
+  id="GET /runs/{id}"
+  explain={{
+    id: "The run to read.",
+    after:
+      "Leaves out the `events` and `evidence` saved before this time. Send the newest `createdAt` you have, to follow a run without reading it all again.",
+    view: "Send `results` to get only the run, its findings and the evidence its tools saved, without activity, model steps, coverage, resources or cost.",
+  }}
+>
+
+<Samples>
+
+```bash
+curl https://luxagent.dev/api/v1/runs/$RUN_ID \
+  -H "Authorization: Bearer $LUX_TOKEN"
+```
+
+```ts
+const url = `https://luxagent.dev/api/v1/runs/${process.env.RUN_ID}`;
+const response = await fetch(url, {
+  headers: { Authorization: `Bearer ${process.env.LUX_TOKEN}` },
+});
+console.log(await response.json());
+```
+
+```python
+import json
+import os
+from urllib.request import Request, urlopen
+
+request = Request(
+    f"https://luxagent.dev/api/v1/runs/{os.environ['RUN_ID']}",
+    headers={"Authorization": f"Bearer {os.environ['LUX_TOKEN']}"},
+)
+with urlopen(request) as response:
+    print(json.load(response))
+```
+
+</Samples>
+
+</Operation>
+
+```json title="Response"
+{
+  "run": {
+    "id": "0d9b7a52-6f0e-4c1f-9a55-3f1f0c6f2b11",
+    "state": "completed",
+    "investigation": {
+      "repository": "acme/storefront",
+      "branch": "main",
+      "commit": "4c1d9e2b7a6f0e3d8c5b2a1f9e8d7c6b5a4f3e2d"
+    }
+  },
+  "findings": [
+    {
+      "code": "STO-12",
+      "title": "Editing an order applies its discount twice",
+      "severity": "high",
+      "rootCause": "`updateOrder` passes `order.totalCents` to `applyDiscount`.",
+      "sourceCode": [
+        {
+          "path": "src/orders/update.ts",
+          "startLine": 30,
+          "endLine": 30,
+          "text": "  next.totalCents = applyDiscount(order.totalCents, order.discount);"
+        }
+      ]
+    }
+  ]
+}
+```
+
+The run is over when `run.state` is one of the last three here, or when it is `blocked` and `run.completedAt` is set:
+
+| State                    | Meaning                                                             |
+| ------------------------ | ------------------------------------------------------------------- |
+| `queued`                 | Saved, and about to start                                           |
+| `running`, `verifying`   | Working                                                             |
+| `pausing`, `paused`      | On hold until you resume it                                         |
+| `stopping`, `cleaning`   | Ending, and removing what it used                                   |
+| `blocked`                | It can't go on by itself. `run.blockers` or `run.error` says why    |
+| `completed`              | Finished                                                            |
+| `stopped`                | Ended early. `run.stopReason` says why, such as a limit             |
+| `failed`                 | Something broke. `run.error` says what                              |
+
+## Read the cost
+
+<Operation
+  id="GET /runs/{id}/cost"
+  explain={{
+    id: "The run to read.",
+  }}
+>
+
+<Samples>
+
+```bash
+curl https://luxagent.dev/api/v1/runs/$RUN_ID/cost \
+  -H "Authorization: Bearer $LUX_TOKEN"
+```
+
+```ts
+const url = `https://luxagent.dev/api/v1/runs/${process.env.RUN_ID}/cost`;
+const response = await fetch(url, {
+  headers: { Authorization: `Bearer ${process.env.LUX_TOKEN}` },
+});
+console.log(await response.json());
+```
+
+```python
+import json
+import os
+from urllib.request import Request, urlopen
+
+request = Request(
+    f"https://luxagent.dev/api/v1/runs/{os.environ['RUN_ID']}/cost",
+    headers={"Authorization": f"Bearer {os.environ['LUX_TOKEN']}"},
+)
+with urlopen(request) as response:
+    print(json.load(response))
+```
+
+</Samples>
+
+</Operation>
+
+Amounts are in millionths of a US dollar, so `1840000` is $1.84.
+
+```json title="Response"
+{
+  "currency": "USD",
+  "status": "estimated",
+  "totalEstimatedMicros": 1840000,
+  "budgetMicros": 2500000
+}
+```
+
+While `status` is `pending`, the number can still go up. `incomplete` means that some usage never arrived. For a run paid with credits, `prepaid.chargedMicros` is what it cost you.
+
+## Pause, resume, stop or guide a run
+
+<Operation
+  id="POST /runs/{id}/control"
+  idempotencyKey="optional"
+  explain={{
+    id: "The run to control.",
+    command:
+      "`pause` and `resume` hold the run and continue it. `stop` ends it, and it can’t be resumed. `message` gives the agent an instruction while it works.",
+    message: "The instruction. Only for the command `message`.",
+  }}
+>
+
+<Samples>
+
+```bash
+curl https://luxagent.dev/api/v1/runs/$RUN_ID/control \
+  -H "Authorization: Bearer $LUX_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"command":"stop"}'
+```
+
+```ts
+const url = `https://luxagent.dev/api/v1/runs/${process.env.RUN_ID}/control`;
+const response = await fetch(url, {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${process.env.LUX_TOKEN}`,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({ command: "stop" }),
+});
+console.log(await response.json());
+```
+
+```python
+import json
+import os
+from urllib.request import Request, urlopen
+
+request = Request(
+    f"https://luxagent.dev/api/v1/runs/{os.environ['RUN_ID']}/control",
+    headers={
+        "Authorization": f"Bearer {os.environ['LUX_TOKEN']}",
+        "Content-Type": "application/json",
+    },
+    data=json.dumps({"command": "stop"}).encode(),
+)
+with urlopen(request) as response:
+    print(json.load(response))
+```
+
+</Samples>
+
+</Operation>
+
+The answer is the run in its new state. The run ends a moment later, so read it again to see `stopped`. If the agent had already finished its report, Lux saves it and the state is `completed`.
+
+## Cancel a waiting run
+
+<Operation
+  id="DELETE /agents/{id}/queued-start"
+  explain={{
+    id: "The agent whose run is waiting.",
+  }}
+>
+
+<Samples>
+
+```bash
+curl -X DELETE https://luxagent.dev/api/v1/agents/$AGENT_ID/queued-start \
+  -H "Authorization: Bearer $LUX_TOKEN"
+```
+
+```ts
+const url = `https://luxagent.dev/api/v1/agents/${process.env.AGENT_ID}/queued-start`;
+const response = await fetch(url, {
+  method: "DELETE",
+  headers: { Authorization: `Bearer ${process.env.LUX_TOKEN}` },
+});
+console.log(await response.json());
+```
+
+```python
+import json
+import os
+from urllib.request import Request, urlopen
+
+request = Request(
+    f"https://luxagent.dev/api/v1/agents/{os.environ['AGENT_ID']}/queued-start",
+    method="DELETE",
+    headers={"Authorization": f"Bearer {os.environ['LUX_TOKEN']}"},
+)
+with urlopen(request) as response:
+    print(json.load(response))
+```
+
+</Samples>
+
+</Operation>
+
+Use this after a `202`, before the run has an ID.
+
+```json title="Response"
+{ "agentId": "5b0f3c9e-2a1d-4e57-8c43-7d2c1f9b6a10", "queued": false }
+```

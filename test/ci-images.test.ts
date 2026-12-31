@@ -1,6 +1,8 @@
-// Failures: a mutable tag, wrong registry/platform/source, changed build inputs,
-// a receipt from another integration attempt is reused for a release, or the
-// self-hosted image is built with a Bun that its own build step refuses.
+// Failures: the self-hosted image is built with a Bun that its own build step
+// refuses; the worker is built on a tag that can move; a sign-in or network error
+// passes for missing packages; the tests get an image of another commit; the test
+// machine publishes something; packages go to a public or foreign registry; new
+// packages are not reported, so every later release builds them again.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -8,10 +10,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import {
-  validateImageReceipt,
-  dependencyCacheHit,
-} from "../scripts/ci-images.mjs";
+import { dependencyCacheHit } from "../scripts/ci-images.mjs";
 
 test("dependency lookup accepts a pulled image and rebuilds only a missing manifest", () => {
   assert.equal(dependencyCacheHit(null), false);
@@ -40,44 +39,6 @@ test("dependency lookup accepts a pulled image and rebuilds only a missing manif
     assert.throws(
       () => dependencyCacheHit({ status: 125, stderr }),
       /lookup failed/,
-    );
-});
-
-test("image handoff accepts only an immutable digest bound to this exact build", () => {
-  const identity = {
-    sha: "a".repeat(40),
-    tree: "b".repeat(40),
-    runId: "42",
-    runAttempt: "1",
-  };
-  const receipt = {
-    ...identity,
-    kind: "worker",
-    inputs: "c".repeat(64),
-    platform: "linux/amd64",
-    image: `ghcr.io/luxagent-dev/lux-ci-worker@sha256:${"d".repeat(64)}`,
-  };
-  const expected = {
-    ...identity,
-    kind: "worker",
-    inputs: receipt.inputs,
-    repository: "ghcr.io/luxagent-dev/lux-ci-worker",
-    platform: "linux/amd64",
-  };
-  validateImageReceipt(receipt, expected);
-  for (const change of [
-    { sha: "e".repeat(40) },
-    { tree: "e".repeat(40) },
-    { runId: "43" },
-    { runAttempt: "2" },
-    { inputs: "e".repeat(64) },
-    { platform: "linux/arm64" },
-    { kind: "discord" },
-    { image: "ghcr.io/luxagent-dev/lux-ci-worker:latest" },
-    { image: `ghcr.io/other/worker@sha256:${"d".repeat(64)}` },
-  ])
-    assert.throws(() =>
-      validateImageReceipt({ ...receipt, ...change }, expected),
     );
 });
 
@@ -158,8 +119,19 @@ import * as fs from "node:fs";
 const args = process.argv.slice(2);
 const digest = "sha256:" + "a".repeat(64);
 if (args[0] === "image") console.log(JSON.stringify([{
+  Id: digest, Os: "linux", Architecture: "amd64",
   RepoDigests: ["ghcr.io/luxagent-dev/lux-ci-worker@" + digest],
+  Config: {
+    Labels: { "org.opencontainers.image.revision": process.env.IMAGE_SHA },
+    User: "node", WorkingDir: "/app", Cmd: ["node", "src/worker.ts"],
+  },
 }]));
+if (args[0] === "pull" && process.env.PULL_ERROR) {
+  console.error(process.env.PULL_ERROR);
+  process.exit(125);
+}
+if (args[0] === "build")
+  fs.appendFileSync(process.env.IMAGE_CALLS + ".builds", args.join(" ") + "\\n");
 if (args[0] === "images") console.log("[]");
 if (args[0] === "push") {
   fs.appendFileSync(process.env.IMAGE_CALLS, (args.at(-1).includes(":deps-") ? "deps" : "worker") + "\\n");
@@ -169,56 +141,87 @@ if (args[0] === "push") {
     { mode: 0o755 },
   );
 
-  for (const [states, cold, expected, error] of [
-    ["public", true, ["metadata"], /CI images must remain private/],
-    ["wrong-owner", false, ["metadata"], /373232872/],
-    ["missing", true, ["metadata"], /Command failed/],
+  const environment = (extra: Record<string, string>) => ({
+    ...process.env,
+    PATH: root + ":" + process.env.PATH,
+    IMAGE_CALLS: calls,
+    IMAGE_SHA: sha,
+    GH_TOKEN: "synthetic-registry-token",
+    GITHUB_ACTIONS: "true",
+    GITHUB_REPOSITORY: "luxagent-dev/lux",
+    GITHUB_REF: "refs/heads/main",
+    LUX_CI_DIAGNOSTIC: "false",
+    CANDIDATE: sha,
+    ...extra,
+  });
+  const images = (args: string[], extra: Record<string, string>) =>
+    execFileSync(
+      process.execPath,
+      [
+        "--import",
+        join(root, "linux.mjs"),
+        resolve("scripts/ci-images.mjs"),
+        ...args,
+      ],
+      {
+        cwd: root,
+        env: environment(extra),
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: 10000,
+      },
+    );
+
+  // The machine that tests the worker builds it, and never publishes.
+  const base = `ghcr.io/luxagent-dev/lux-ci-worker@sha256:${"a".repeat(64)}`;
+  const tested = (extra: Record<string, string> = {}) => {
+    writeFileSync(calls, "");
+    writeFileSync(calls + ".builds", "");
+    images(["load-worker"], { LUX_CI_COLD_CACHE: "false", ...extra });
+    assert.equal(readFileSync(calls, "utf8"), "");
+    const saved = JSON.parse(
+      readFileSync(join(root, "test-results/ci-worker-image.json"), "utf8"),
+    );
+    assert.equal(saved.sha, sha);
+    return {
+      reused: saved.reused,
+      build: readFileSync(calls + ".builds", "utf8"),
+    };
+  };
+  const reused = tested();
+  assert.equal(reused.reused, true);
+  assert.match(reused.build, new RegExp(`--build-arg WORKER_BASE=${base}`));
+  for (const missing of [
+    { PULL_ERROR: "manifest unknown: not found" },
+    { LUX_CI_COLD_CACHE: "true" },
+  ] as Record<string, string>[]) {
+    const built = tested(missing);
+    assert.equal(built.reused, false);
+    assert.doesNotMatch(built.build, /WORKER_BASE/);
+  }
+  assert.throws(() => tested({ PULL_ERROR: "unauthorized" }), /lookup failed/);
+  assert.throws(
+    () => tested({ IMAGE_SHA: "b".repeat(40) }),
+    /from another commit/,
+  );
+
+  // Saving new packages checks the package first, and uploads nothing else.
+  for (const [states, expected, error] of [
+    ["public", ["metadata"], /CI images must remain private/],
+    ["wrong-owner", ["metadata"], /373232872/],
+    ["missing", ["metadata"], /Command failed/],
     [
       "private,public",
-      true,
       ["metadata", "deps", "metadata"],
       /CI images must remain private/,
     ],
-    [
-      "private,private,private",
-      true,
-      ["metadata", "deps", "metadata", "worker", "metadata"],
-      null,
-    ],
+    ["private,private", ["metadata", "deps", "metadata"], null],
   ] as const) {
     writeFileSync(calls, "");
     const run = () =>
-      execFileSync(
-        process.execPath,
-        [
-          "--import",
-          join(root, "linux.mjs"),
-          resolve("scripts/ci-images.mjs"),
-          "build",
-          "worker",
-        ],
-        {
-          cwd: root,
-          env: {
-            ...process.env,
-            PATH: root + ":" + process.env.PATH,
-            IMAGE_CALLS: calls,
-            PACKAGE_STATES: states,
-            GH_TOKEN: "synthetic-registry-token",
-            GITHUB_ACTIONS: "true",
-            GITHUB_REPOSITORY: "luxagent-dev/lux",
-            GITHUB_REF: "refs/heads/main",
-            LUX_CI_DIAGNOSTIC: "false",
-            CANDIDATE: sha,
-            LUX_CI_COLD_CACHE: String(cold),
-          },
-          encoding: "utf8",
-          stdio: ["ignore", "pipe", "pipe"],
-          timeout: 10000,
-        },
-      );
+      images(["publish-dependencies"], { PACKAGE_STATES: states });
     if (error) assert.throws(run, error);
-    else assert.match(run(), /Prepared worker image/);
+    else run();
     assert.deepEqual(readFileSync(calls, "utf8").trim().split("\n"), expected);
   }
 });
@@ -237,6 +240,8 @@ esac
 `,
     { mode: 0o755 },
   );
+  // The build changes how much processor time containers get. Not here.
+  writeFileSync(join(root, "sudo"), "#!/bin/sh\n", { mode: 0o755 });
   const build = (runner: string, fail = "none") => {
     writeFileSync(calls, "");
     execFileSync(process.execPath, ["scripts/build-test-server.mjs"], {
@@ -256,7 +261,7 @@ esac
   assert.deepEqual(build("self-hosted"), ["build " + args]);
   const hosted = build("github-hosted");
   assert.equal(hosted.length, 3);
-  assert.equal(hosted[0], "build --jobs=2 --layers=false " + args);
+  assert.equal(hosted[0], "build --jobs=2 --layers=false --rm=false " + args);
   assert.match(hosted[1]!, /^pull docker\.io\/library\/postgres:/);
   assert.match(hosted[2]!, /^pull ghcr\.io\/coollabsio\/minio@/);
   for (const failure of ["build", "postgres", "minio"])

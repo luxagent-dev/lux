@@ -64,7 +64,7 @@ export async function savedPrepaidRun(store: PostgresStore, agentId: string) {
     );
     await recordReservation(
       store,
-      run.id,
+      run,
       attempt,
       agent.maxMinutes + 10,
       agent.maxCostCents,

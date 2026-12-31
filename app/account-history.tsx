@@ -14,6 +14,8 @@ export function AccountHistory() {
       if (!event.state && left()) window.location.reload();
     };
     window.addEventListener("popstate", moved);
+    // The page listened by itself until now (early in auth-page.tsx).
+    window.onpopstate = null;
     return () => window.removeEventListener("popstate", moved);
   }, []);
   return null;

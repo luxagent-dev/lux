@@ -117,6 +117,26 @@ test("a new value on the homepage fails and names the rule", () => {
   );
 });
 
+test("the values of the top bar pass there and nowhere else", () => {
+  const bar = readFileSync(homepage("nav.css"), "utf8");
+  for (const value of ["#b4b4b2", "1.375rem", "max(1rem, 16px)"])
+    assert.ok(bar.includes(value), value);
+  for (const [value, rule] of [
+    [".x { color: #f2f2f0; }", "C2"],
+    [".x { font-size: 1.375rem; }", "T2"],
+    [".x { font: 500 max(1rem, 16px) / 1 var(--font-ui); }", "T2"],
+    [".x { font: 500 max(1.3rem, 16px) / 1 var(--font-ui); }", "T2"],
+    [".x { border-radius: 1px; }", "S1"],
+  ] as const) {
+    writeFileSync(homepage("sample.css"), value);
+    assert.match(check().text, new RegExp(`sample\\.css:1 .*${rule}[:,]`));
+  }
+  writeFileSync(homepage("sample.css"), "");
+  // The bar has no free choice either.
+  appendFileSync(homepage("nav.css"), ".x { color: #7fdcff; }\n");
+  assert.match(check().text, /nav\.css:\d+ "#7fdcff"/);
+});
+
 test("a new page heading, stylesheet, or font fails", () => {
   writeFileSync(
     homepage("sample.tsx"),
@@ -129,23 +149,23 @@ test("a new page heading, stylesheet, or font fails", () => {
 });
 
 test("old code can move, and the list of old styles can't grow", () => {
-  // "#8c8c8a" is one old gray in the replay player.
-  const player = homepage("replay-player.tsx");
-  const source = readFileSync(player, "utf8");
-  assert.equal(source.split("#8c8c8a").length, 2);
-  writeFileSync(player, source.replace("#8c8c8a", "#858585"));
-  writeFileSync(homepage("marker.tsx"), component("bg-[#8c8c8a]", "i"));
+  // "#bcbcba" is one old gray in the console.
+  const parts = homepage("console-parts.tsx");
+  const source = readFileSync(parts, "utf8");
+  assert.equal(source.split("#bcbcba").length, 2);
+  writeFileSync(parts, source.replace("#bcbcba", "#858585"));
+  writeFileSync(homepage("marker.tsx"), component("bg-[#bcbcba]", "i"));
   assert.match(check().text, /old-styles\.json is out of date.*--shrink/);
   check("--shrink");
   assert.ok(check().passed, "Moving an old style must pass.");
 
   // Another use of it is new.
-  appendFileSync(homepage("marker.tsx"), component("bg-[#8c8c8a]", "b"));
-  assert.match(check().text, /marker\.tsx:2 "#8c8c8a"/);
+  appendFileSync(homepage("marker.tsx"), component("bg-[#bcbcba]", "b"));
+  assert.match(check().text, /marker\.tsx:2 "#bcbcba"/);
   // Writing it into the list by hand doesn't help.
   const path = join(root, "scripts/old-styles.json");
   const list = JSON.parse(readFileSync(path, "utf8"));
-  list["app/homepage/marker.tsx"]["color #8c8c8a"] = 2;
+  list["app/homepage/marker.tsx"]["color #bcbcba"] = 2;
   writeFileSync(path, JSON.stringify(list));
   assert.match(check().text, /The list only gets shorter/);
 
@@ -153,8 +173,8 @@ test("old code can move, and the list of old styles can't grow", () => {
   writeFileSync(homepage("marker.tsx"), component("bg-[#858585]"));
   check("--shrink");
   assert.ok(check().passed);
-  appendFileSync(homepage("marker.tsx"), component("bg-[#8c8c8a]"));
-  assert.match(check().text, /marker\.tsx:2 "#8c8c8a"/);
+  appendFileSync(homepage("marker.tsx"), component("bg-[#bcbcba]"));
+  assert.match(check().text, /marker\.tsx:2 "#bcbcba"/);
 });
 
 test("public routes use shared headings, classes and stylesheets", () => {
@@ -204,8 +224,8 @@ test("styles in helpers, components and stylesheets follow the same rules", () =
 
 test("two independent cleanups can merge without editing a shared count", () => {
   for (const [file, color] of [
-    ["replay-player.tsx", "#8c8c8a"],
-    ["how-it-works.tsx", "#7b7b7b"],
+    ["console-dialog.tsx", "#5a5a5a"],
+    ["console-parts.tsx", "#bcbcba"],
   ] as const) {
     const path = homepage(file);
     const text = readFileSync(path, "utf8");
@@ -246,10 +266,10 @@ test("two files can retire the same color independently", () => {
 
 test("a cleanup leaves no allowance for a different style", () => {
   const path = join(root, "scripts/old-styles.json");
-  const player = homepage("replay-player.tsx");
+  const parts = homepage("console-parts.tsx");
   writeFileSync(
-    player,
-    readFileSync(player, "utf8").replace("#8c8c8a", "#858585"),
+    parts,
+    readFileSync(parts, "utf8").replace("#bcbcba", "#858585"),
   );
   assert.ok(check("--shrink").passed);
   writeFileSync(homepage("extra.tsx"), component("text-[#123456]"));

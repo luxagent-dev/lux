@@ -1112,6 +1112,7 @@ export async function createLux(
         "/kumo.css": ["dist/web/kumo.css", "text/css"],
         "/style.css": ["web/style.css", "text/css"],
         "/workspace.css": ["web/workspace.css", "text/css"],
+        "/finding-marks.css": ["web/finding-marks.css", "text/css"],
         ...Object.fromEntries(
           ["Inter", "InstrumentSans"].map((name) => [
             `/app/homepage/fonts/${name}.woff2`,
