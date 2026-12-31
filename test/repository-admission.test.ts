@@ -137,52 +137,73 @@ test(
         assert.equal((await two.store.active()).length, 1);
       },
     );
-    await t.test(
-      "a retry logs the failed account check without its contents",
-      async (t) => {
-        const { store, create, start, release } = await workspace();
-        t.after(release);
-        const a = await create("main"),
-          b = await create("main");
-        assert.equal((await start(a)).status, 201);
-        assert.equal((await start(b)).status, 202);
-        await release();
-        const privateText =
-          "private-project alice@example.test Bearer secret-value";
-        t.mock.method(
-          await identityDirectory(),
-          "requireActiveAccount",
-          async () => {
-            throw new ClerkAPIResponseError(privateText, {
-              status: 503,
-              data: [{ code: "unexpected_error", message: privateText }],
-            });
-          },
-        );
-        const lines: string[] = [];
-        t.mock.method(console, "error", (line: string) => lines.push(line));
-        await startQueuedRun(store, b);
-        assert.equal(
-          (await store.get("agent", b)).queuedStart?.reason,
-          "retry",
-        );
-        assert.equal((await store.list("run")).length, 1);
-        const retries = lines.filter((line) =>
-          line.includes("Run admission will retry"),
-        );
-        assert.equal(retries.length, 1);
-        assert.deepEqual(JSON.parse(retries[0]!).error, {
-          step: "check access",
-          reason: "Clerk request failed",
-          code: "unexpected_error",
-          status: 503,
-        });
-        assert.doesNotMatch(
-          retries[0]!,
-          /private-project|alice@example|secret-value/,
-        );
-      },
-    );
+    const privateText =
+      "private-project alice@example.test Bearer secret-value";
+    const failure = new ClerkAPIResponseError(privateText, {
+      status: 503,
+      cause: new Error(privateText),
+      data: [{ code: "unexpected_error", message: privateText }],
+    });
+    failure.stack = `Error: ${privateText}\n    at ${privateText}`;
+    for (const error of [failure, null, undefined])
+      await t.test(
+        `the final failure logs the same step and reason as retries (${error?.name ?? String(error)})`,
+        async (t) => {
+          const { store, create, start, release } = await workspace();
+          t.after(release);
+          const a = await create("main"),
+            b = await create("main");
+          assert.equal((await start(a)).status, 201);
+          const queued = await start(b);
+          assert.equal(queued.status, 202);
+          await release();
+          t.mock.method(
+            await identityDirectory(),
+            "requireActiveAccount",
+            async () => {
+              throw error;
+            },
+          );
+          const lines: string[] = [];
+          t.mock.method(console, "error", (line: string) => lines.push(line));
+          for (let attempt = 1; attempt <= 4; attempt++) {
+            await startQueuedRun(store, b);
+            assert.equal(
+              (await store.get("agent", b)).queuedStart?.reason,
+              "retry",
+            );
+          }
+          await startQueuedRun(store, b);
+          const saved = await store.get("agent", b);
+          assert.equal(saved.queuedStart, undefined);
+          assert.match(saved.queuedStartError!, /after five attempts/);
+          assert.equal((await store.list("run")).length, 1);
+          const retries = lines.filter((line) =>
+            line.includes("Run admission will retry"),
+          );
+          const final = lines.filter((line) =>
+            line.includes("Run admission needs review."),
+          );
+          assert.equal(retries.length, 4);
+          assert.equal(final.length, 1);
+          const expected = error
+            ? {
+                step: "check access",
+                reason: "Clerk request failed",
+                code: "unexpected_error",
+                status: 503,
+              }
+            : { step: "check access", reason: "Unexpected error", status: 500 };
+          for (const line of [...retries, ...final]) {
+            assert.doesNotMatch(
+              line,
+              /private-project|alice@example|secret-value/,
+            );
+            assert.deepEqual(JSON.parse(line).error, expected);
+          }
+          assert.equal(JSON.parse(final[0]!).detail.requestId, queued.data.id);
+        },
+      );
     await t.test(
       "a new default changes the next run, never the one already admitted",
       async (t) => {
