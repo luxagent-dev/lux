@@ -175,12 +175,13 @@ test(
     );
     assert.equal(await deliverProjectIssue(f.pool), false);
     await finding({ severity: "low" });
+    const attemptedAt = new Date().toISOString();
     const hosted = await finding({
       status: "suspected",
       impact: "Charge",
       suggestedFix: "Remember the request",
       evidenceIds: [randomUUID()],
-      verificationAutoAttemptedAt: new Date().toISOString(),
+      verificationAutoAttemptedAt: attemptedAt,
     });
     assert.equal((await preview(hosted)).status, 200);
     const metrics = (await call(settings)).data;
@@ -262,7 +263,7 @@ test(
         state: "completed",
         fixResult: { status },
         uncertainWrite,
-        createdAt: new Date(Date.now() - 1000).toISOString(),
+        createdAt: attemptedAt,
       });
     await reproduce(hosted, "still_failing", true);
     assert.equal(await deliverProjectIssue(f.pool), false);
