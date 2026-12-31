@@ -226,7 +226,7 @@ test("isolated repair preserves a failing check, runs checks, and binds files an
 
 import { publishRepair } from "../src/repair-github.ts";
 import { settleRepair } from "../src/repair-settle.ts";
-import { reviewEvidence } from "../src/reviews.ts";
+import { reviewDescription, reviewEvidence } from "../src/reviews.ts";
 import { Store } from "./sqlite-store.ts";
 import { projectSchema, agentSchema } from "../src/domain.ts";
 
@@ -411,13 +411,19 @@ test("draft publication is commit-bound, preserves the base tree, and does not p
     assert(visible.includes(`![Before](${evidence?.before})`));
     assert(visible.includes(`![After](${evidence?.after})`));
     const log = visible.match(/^```text\n([\s\S]*?)\n```$/m)?.[1] || "";
-    assert.match(
-      log,
-      /^Before the fix \(failed\)\nAssertionError: expected green, got red\n/,
+    assert.equal(log, "Regression before fix: AssertionError\nunit: 12 passed");
+    assert.doesNotMatch(visible, /expected green|noise|PASS:|patch-review/);
+    assert(!visible.includes("\u001b"));
+    assert.match(visible, /Regression before fix \| Failed/);
+    assert.match(visible, /Regression after fix \| Passed/);
+    assert.match(visible, /`unit` \| Passed/);
+    const conversation = reviewDescription(pr.body)!;
+    assert.match(conversation, /green stays selected/);
+    assert.match(conversation, /Regression before fix — Failed/);
+    assert.doesNotMatch(
+      conversation,
+      /raw.github|patch-review|AssertionError|<details>|\|/,
     );
-    assert.match(log, /\nAfter the fix \(passed\)\n[^]*PASS: green stays\n/);
-    assert.match(log, /\nunit \(passed\)\n[^]*12 passed$/);
-    assert(log.length < 2000);
     assert.match(
       visible,
       /Found and fixed by \[Lux\]\(https:\/\/luxagent\.dev\)/,

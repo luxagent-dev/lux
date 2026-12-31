@@ -85,6 +85,25 @@ export function reviewEvidence(body: string | undefined, sha: string) {
     return null;
   }
 }
+// Conversation already has a commit-bound comparison. ReviewMarkdown
+// supports lists but not GitHub tables or collapsible sections.
+export function reviewDescription(body: string | null | undefined) {
+  if (body == null) return;
+  const prose = body
+    .split("<!-- lux-details -->", 1)[0]!
+    .replace(
+      /<!-- lux-comparison -->[\s\S]*?(?:<!-- \/lux-comparison -->|$)/,
+      "",
+    )
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, "")
+    .split(/^## Evidence\s*$|^```patch-review/m, 1)[0]!
+    .trim();
+  if (!body.includes("<!-- lux-comparison -->")) return prose;
+  return prose
+    .replace(/^\| Check \| Result \|\r?\n\| --- \| --- \|\r?\n/m, "")
+    .replace(/^\| ([^|\r\n]+) \| (Passed|Failed) \|$/gm, "- $1 — $2")
+    .replace(/(\r?\n){3,}/g, "\n\n");
+}
 export type ReviewEvidence = NonNullable<ReturnType<typeof reviewEvidence>>;
 export type Review = {
   id: string;
@@ -361,11 +380,7 @@ export async function listReviews(
       mergeReady: !pr.draft && !mergeBlocker,
       checksPassed,
       checks: checks && { total: checks.total, items: checks.items },
-      // Lux appends the visual comparison and private manifest after the PR prose.
-      description: pr.body
-        ?.replace(/<!--[\s\S]*?(?:-->|$)/g, "")
-        .split(/^## Evidence\s*$|^```patch-review/m, 1)[0]
-        ?.trim(),
+      description: reviewDescription(pr.body),
       commits: pr.commits,
       reviewers: pr.requested_reviewers && [
         ...pr.requested_reviewers.map(({ login }) => login),

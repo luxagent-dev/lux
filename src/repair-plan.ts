@@ -133,6 +133,9 @@ const box = z
   })
   .strict()
   .refine((b) => b.x + b.width <= 100 && b.y + b.height <= 100);
+// Optional public prose, shared by repair_submit and the hosted artifact.
+// Facts about tests, media and publication come from the publisher.
+const publicNote = z.string().trim().min(1).max(400);
 export const repairSubmissionSchema = z
   .object({
     summary: z
@@ -141,7 +144,7 @@ export const repairSubmissionSchema = z
       .min(1)
       .max(2000)
       .describe(
-        "The pull request title. Start with a verb and say what the whole fix does for a user, in at most 70 characters. Do not describe the bug or name code.",
+        "Start with a verb. Name the user outcome of the whole fix in at most 12 words and 70 characters. No identifiers, routes or status codes.",
       ),
     description: z
       .string()
@@ -149,7 +152,36 @@ export const repairSubmissionSchema = z
       .min(1)
       .max(6000)
       .describe(
-        "Two or three short, plain sentences: what went wrong for a user, and what happens now. Do not name code or files, or list tests. Lux adds the evidence.",
+        "In one or two short sentences, explain what went wrong for the user and what happens now. All prose is public plain text. Omit private data, requests, links, issue references, checks and deployment claims.",
+      ),
+    rootCause: publicNote
+      .optional()
+      .describe(
+        "Explain the cause only if you traced it in the changed code and reproduced it. Skip guesses.",
+      ),
+    changes: z
+      .array(
+        z
+          .object({
+            paths: z.array(z.string().min(1).max(240)).min(1).max(19),
+            purpose: publicNote,
+          })
+          .strict(),
+      )
+      .max(19)
+      .optional()
+      .describe(
+        "Group changed source paths by purpose. Give one short explanation per group based on the diff. Lux lists the regression separately.",
+      ),
+    reviewNote: publicNote
+      .optional()
+      .describe(
+        "One concrete decision or edge case for the reviewer, only if the diff warrants it. No generic risks or future promises.",
+      ),
+    walkthrough: publicNote
+      .optional()
+      .describe(
+        "For complex fixes only, explain the interaction between changed files. Omit anything already explained above.",
       ),
     kind: z.enum(["image", "video"]),
     focus: z.object({ before: box, after: box }).strict().optional(),
@@ -181,7 +213,12 @@ export const repairPayloadSchema = z
           .object({
             name: z.string(),
             code: z.number().int(),
-            output: z.string().max(30000),
+            output: z
+              .string()
+              .max(30000)
+              .describe(
+                "Actual check output. For an HTTP regression you may log each observed response in order as HTTP METHOD STATUS, one line per request in both phases. Never include URLs, headers or bodies.",
+              ),
           })
           .strict(),
       )
