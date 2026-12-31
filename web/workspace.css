@@ -12690,6 +12690,10 @@ a.finding-log-row:hover {
 }
 .finding-fix-panel > .expired-review-link {
   justify-self: end;
+}
+/* Its page colors and underlines links; this one is a button. */
+.expired-review-link.arc-button.arc-primary {
+  color: var(--console-strong-ink);
   text-decoration: none;
 }
 .fix-heading {

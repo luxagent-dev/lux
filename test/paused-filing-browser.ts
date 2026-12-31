@@ -275,6 +275,30 @@ try {
               await link.getAttribute("href"),
               `https://github.com/${repository}/pull/7`,
             );
+            // The page's own link color must not hide the button's label.
+            const contrast = await link.evaluate((element) => {
+              const canvas = document.createElement("canvas");
+              canvas.width = canvas.height = 1;
+              const context = canvas.getContext("2d")!;
+              const light = (color: string) => {
+                context.fillStyle = color;
+                context.fillRect(0, 0, 1, 1);
+                const [r, g, b] = [
+                  ...context.getImageData(0, 0, 1, 1).data,
+                ].map((value) => {
+                  const part = value / 255;
+                  return part <= 0.04045
+                    ? part / 12.92
+                    : ((part + 0.055) / 1.055) ** 2.4;
+                });
+                return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! + 0.05;
+              };
+              const style = getComputedStyle(element);
+              const ink = light(style.color);
+              const fill = light(style.backgroundColor);
+              return Math.max(ink, fill) / Math.min(ink, fill);
+            });
+            assert(contrast >= 4.5, `${where} button contrast ${contrast}`);
           } else {
             await alone.waitFor();
             assert.equal(await link.count(), 0);
