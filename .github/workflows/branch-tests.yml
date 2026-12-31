@@ -1,0 +1,51 @@
+name: Branch checks
+on:
+  push:
+    branches: [ci/tests-checks-arc1863-127e615e]
+permissions:
+  contents: read
+env:
+  BASE: 28a8492deaf54658a56ef6d7e77d03a35a33b2ac
+jobs:
+  validation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 127e615ef196236d254852d94004f54298e44140
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - run: test "$(git rev-parse HEAD)" = 127e615ef196236d254852d94004f54298e44140
+      - uses: ./.github/actions/dependencies
+      - run: bun run --parallel --no-exit-on-error lint format:check check
+      - if: ${{ !cancelled() }}
+        run: node scripts/ci-feedback.mjs --base "$BASE"
+      - if: ${{ !cancelled() }}
+        run: node scripts/ci-size.mjs --base "$BASE"
+  pages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 127e615ef196236d254852d94004f54298e44140
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - uses: ./.github/actions/dependencies
+      - id: pages
+        run: node scripts/ci-pages.mjs --base "$BASE" --plan
+      - uses: ./.github/actions/browser-tools
+        if: steps.pages.outputs.checks != ''
+        with:
+          mode: pages
+      - if: steps.pages.outputs.checks != ''
+        run: bun scripts/build-web.mjs
+      - if: steps.pages.outputs.checks != ''
+        run: bun run --parallel --no-exit-on-error $CHECKS
+        env:
+          CHECKS: ${{ steps.pages.outputs.checks }}
+      - if: ${{ !cancelled() && steps.pages.outcome == 'success' }}
+        run: node scripts/ci-docs.mjs --base "$BASE"
