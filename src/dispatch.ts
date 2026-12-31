@@ -318,12 +318,18 @@ export async function dueSchedules(tick: number) {
          slots<=0 OR total>2*($2-needed)
          OR (timed AND waiting IS NOT NULL AND due<$6)
        ))
+     ), ordered AS (
+       -- Ready schedules already get first choice of start slots. Give
+       -- the other schedules first choice of wait-only checks.
+       SELECT *,row_number() OVER (
+         PARTITION BY standby ORDER BY priority,due,sequence
+       ) AS wait_order
+       FROM options
      ), selected AS (
-       -- Keep the oldest two waits for normal overflow. Beyond those,
+       -- Keep the first two waits for normal overflow. Beyond those,
        -- replacements only help if they do not need the failing directory.
-       SELECT * FROM options
-       ORDER BY standby, (directory AND row_number() OVER (
-         PARTITION BY standby ORDER BY due,sequence)>2),due,sequence
+       SELECT * FROM ordered
+       ORDER BY standby,(directory AND wait_order>2),wait_order
        LIMIT $2*2
      )
      SELECT owner,id,cycle,standby,directory,
@@ -332,7 +338,7 @@ export async function dueSchedules(tick: number) {
          ELSE slot>count(*) FILTER (WHERE NOT uncertain) OVER batch END AS defer
      FROM selected
      WINDOW batch AS (PARTITION BY owner,standby ORDER BY place)
-     ORDER BY standby,CASE WHEN standby THEN due END,CASE WHEN standby THEN sequence END,owner,place`,
+     ORDER BY standby,CASE WHEN standby THEN wait_order END,owner,place`,
     [
       tick,
       20,
