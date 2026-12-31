@@ -4,7 +4,11 @@
   max-width: 15rem;
   padding: var(--space-3) var(--space-4);
   border: 1px solid
-    color-mix(in oklab, var(--background, var(--arc-background)) 14%, var(--foreground, var(--arc-foreground)));
+    color-mix(
+      in oklab,
+      var(--background, var(--arc-background)) 14%,
+      var(--foreground, var(--arc-foreground))
+    );
   border-radius: var(--radius-control);
   background: var(--foreground, var(--arc-foreground));
   color: var(--background, var(--arc-background));
