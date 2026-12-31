@@ -72,6 +72,14 @@ test(
     let pending = false,
       moved = false;
     const reviews: unknown[] = [];
+    const mergePulls = new Map<
+      string,
+      typeof pr & {
+        merged: boolean;
+        merged_at?: string;
+        merge_commit_sha?: string;
+      }
+    >();
     globalThis.fetch = async (input, init) => {
       const req = new Request(input, init);
       assert(req.url.startsWith("https://api.github.com/"));
@@ -89,6 +97,7 @@ test(
         });
       if (path === "/repos/owner/repo")
         return Response.json({
+          id: 1,
           default_branch: "main",
           permissions: { push: true },
           allow_squash_merge: true,
@@ -118,6 +127,12 @@ test(
             },
           },
         });
+      }
+      if (mergePulls.has(path)) return Response.json(mergePulls.get(path));
+      if (path === "/repos/owner/repo/pulls/25/merge") {
+        assert.equal(req.method, "PUT");
+        assert.equal(body.sha, sha);
+        return Response.json({ merged: true, sha: "e".repeat(40) });
       }
       if (path === "/repos/owner/repo/pulls/7/merge")
         return Response.json({ merged: true });
@@ -806,6 +821,62 @@ test(
         immediate.issue,
         code.issue,
       ]);
+      // Both a fresh squash and a retry after GitHub merged the pull must
+      // retain the original publication, repository and production revision.
+      for (const number of [25, 26]) {
+        const { issue, run, pull } = await publish(number);
+        const alreadyMerged = number === 26;
+        const path = "/repos/owner/repo/pulls/" + number;
+        const priorTime = "2026-01-02T03:04:05Z";
+        mergePulls.set(path, {
+          ...pull,
+          merged: alreadyMerged,
+          state: alreadyMerged ? "closed" : "open",
+          merged_at: alreadyMerged ? priorTime : undefined,
+          merge_commit_sha: alreadyMerged ? mergedCommit : undefined,
+        });
+        const before = Date.now();
+        const response = await call(
+          "/reviews/decision",
+          "POST",
+          {
+            ...ready,
+            number,
+            action: "merge",
+            requestId: randomUUID(),
+            targetBranch: "main",
+          },
+          ["review", "run"],
+        );
+        assert.equal(response.status, 200);
+        assert.equal(
+          (await response.json()).verification,
+          "waiting_for_deploy",
+        );
+        const request = (await store.get("finding", issue)).fixRequest!;
+        assert.equal(request.mergedRevision, sha);
+        assert.equal(request.mergedRepositoryId, 1);
+        assert.equal(request.mergedRepository, input.repository);
+        assert.equal(
+          request.mergeCommit,
+          alreadyMerged ? mergedCommit : "e".repeat(40),
+        );
+        if (alreadyMerged) assert.equal(request.mergedAt, priorTime);
+        else
+          assert(
+            Date.parse(request.mergedAt!) >= before &&
+              Date.parse(request.mergedAt!) <= Date.now(),
+          );
+        assert.equal(request.autoCheckedAt, undefined);
+        assert.equal(
+          (await store.get("run", run)).mergeVerification,
+          "waiting_for_deploy",
+        );
+        assert.equal(
+          calls.filter((c) => c.path === path + "/merge").length,
+          alreadyMerged ? 0 : 1,
+        );
+      }
       const mediaPath = feed.bugs[0].evidence.before.replace("/api/v1", "");
       const media = await call(mediaPath, "GET", undefined, ["read"], owner, {
         range: "bytes=2-5",
