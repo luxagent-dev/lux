@@ -131,7 +131,7 @@ export function ReviewsView({
               repo={repo(f.project)}
               facts={
                 <>
-                  {f.fix.files.length} <Counts {...sum(f)} quiet />
+                  {f.fix.files.length} files <Counts {...sum(f)} quiet />
                 </>
               }
               state={fixName(f.fix.state)}

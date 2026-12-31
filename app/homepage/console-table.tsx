@@ -1,6 +1,6 @@
 "use client";
 
-import type { KeyboardEvent, ReactNode } from "react";
+import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import type { Run } from "./content/types.ts";
 import type { ConsoleState } from "./console-parts.tsx";
 import { Icon } from "./icons.tsx";
@@ -103,6 +103,14 @@ export function Tabs<T extends string>({
   value: T;
   onChange: (value: T) => void;
 }) {
+  const box = useRef<HTMLDivElement>(null);
+  // on a narrow phone the tabs scroll sideways, and the open one stays in view
+  useEffect(() => {
+    const on = box.current?.querySelector<HTMLElement>(
+      '[aria-selected="true"]',
+    );
+    if (on) box.current!.scrollLeft = on.offsetLeft - 16;
+  }, [value]);
   const move = (e: KeyboardEvent<HTMLDivElement>) => {
     const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
     if (!step) return;
@@ -114,10 +122,11 @@ export function Tabs<T extends string>({
   };
   return (
     <div
+      ref={box}
       role="tablist"
       aria-label={label}
       onKeyDown={move}
-      className={`mt-4 flex gap-1 ${rule}`}
+      className={`relative mt-4 flex gap-1 overflow-x-auto [scrollbar-width:none] ${rule}`}
     >
       {tabs.map(([name, count]) => {
         const on = name === value;
@@ -129,11 +138,15 @@ export function Tabs<T extends string>({
             aria-selected={on}
             tabIndex={on ? 0 : -1}
             onClick={() => onChange(name)}
-            className={`-mb-px flex h-10 cursor-pointer items-center gap-2 whitespace-nowrap border-b-2 px-2 transition-colors focus-visible:-outline-offset-2 max-lg:h-11 sm:px-3 ${on ? "border-ink text-white" : "border-transparent text-[#a4a4a2] hover:text-white"}`}
+            className={`flex h-10 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap border-b-2 px-2 transition-colors focus-visible:-outline-offset-2 max-lg:h-11 sm:px-3 ${on ? "border-ink text-white" : "border-transparent text-[#a4a4a2] hover:text-white"}`}
           >
             {name}
             {count ? (
-              <span className={`tabular-nums ${small}`}>{count}</span>
+              <span
+                className={`tabular-nums ${tabs.length > 3 ? "max-sm:hidden" : ""} ${small}`}
+              >
+                {count}
+              </span>
             ) : null}
           </button>
         );

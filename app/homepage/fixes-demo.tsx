@@ -31,6 +31,15 @@ export function FixesDemo() {
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [Diffs, setDiffs] = useState<ComponentType<{ finding: Fixed }>>();
 
+  // the code needs a wide screen, so a phone starts with what the fix does
+  const [start, setStart] = useState<"Files changed" | "Conversation">(
+    "Files changed",
+  );
+  useEffect(() => {
+    if (!window.matchMedia("(min-width: 1024px)").matches)
+      setStart("Conversation");
+  }, []);
+
   // the full diffs are heavy, so they come after the rest
   useEffect(() => {
     let closed = false;
@@ -111,7 +120,12 @@ export function FixesDemo() {
         </ul>
       </div>
       <div className="console-main min-h-0 min-w-0 lg:overflow-y-auto">
-        <FixPane key={id} finding={open} app={app} start="Files changed" />
+        <FixPane
+          key={`${id} ${start}`}
+          finding={open}
+          app={app}
+          start={start}
+        />
       </div>
     </div>
   );

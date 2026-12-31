@@ -82,6 +82,8 @@ const FIXES = Object.fromEntries(
   FINDINGS.flatMap((f) => (f.fix ? [[f.id, f.fix.state]] : [])),
 ) as Record<string, FixState>;
 
+const groups = [...new Set(settingsPages.map((p) => p.group))];
+
 const tool =
   "flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-[0.4375rem] text-[#a4a4a2] transition-colors hover:bg-white/[0.035] hover:text-white max-lg:size-11";
 const navRow =
@@ -894,13 +896,55 @@ export function ConsoleDemo() {
       <>
         <div className={`${bar} lg:hidden`}>
           {backButton}
-          <p className="font-medium text-[#ededeb]">Settings</p>
+          {id ? (
+            <Menu
+              label="Settings"
+              align="start"
+              className="min-w-[15rem]"
+              trigger={
+                <button
+                  type="button"
+                  className="flex h-11 min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 px-2 font-medium text-[#ededeb]"
+                >
+                  {settingsPages.find((p) => p.id === id)?.name}
+                  <Icon name="open" className="size-4 text-[#858585]" />
+                </button>
+              }
+            >
+              <MenuChoices
+                value={id}
+                onChange={openSettings}
+                choices={settingsPages.map((p) => ({
+                  value: p.id,
+                  name: p.name,
+                }))}
+              />
+            </Menu>
+          ) : (
+            <p className="font-medium text-[#ededeb]">Settings</p>
+          )}
         </div>
+        <p className={`${bar} gap-2 px-6 text-[#858585] max-lg:hidden`}>
+          Settings <span aria-hidden="true">/</span>
+          {settingsPages.find((p) => p.id === (id ?? "workspace"))?.group}
+          <span aria-hidden="true">/</span>
+          <span className="text-[#ededeb]">{workspace}</span>
+        </p>
         {!id && (
           <ul className="lg:hidden">
             {settingsPages.map((p) => (
               <li key={p.id}>{settingsLink(p)}</li>
             ))}
+            <li>
+              <button
+                type="button"
+                onClick={startProject}
+                className="flex h-12 w-full cursor-pointer items-center gap-[0.625rem] px-4 text-left text-[#a4a4a2] transition-colors hover:text-white"
+              >
+                <Icon name="add" className="size-[1.0625rem] shrink-0" />
+                Add repository
+              </button>
+            </li>
           </ul>
         )}
         <div
@@ -1123,7 +1167,7 @@ export function ConsoleDemo() {
       ref={frame}
       id="console"
       onKeyDown={onKeyDown}
-      className={`anchor relative isolate flex min-h-[calc(100svh-6.5rem)] flex-col overflow-clip rounded-[1.25rem] border border-line-strong bg-card font-ui text-[max(0.9375rem,13px)] text-[#c4c4c2] lg:grid lg:min-h-0 lg:h-[49.25rem] lg:grid-rows-[minmax(0,1fr)] lg:bg-page lg:py-2 lg:pr-2 ${collapsed && !inSettings ? "lg:grid-cols-[4rem_minmax(0,1fr)]" : "lg:grid-cols-[13.5rem_minmax(0,1fr)]"}`}
+      className={`anchor relative isolate flex max-lg:[--tabs:4rem] min-h-[calc(100svh-6.5rem)] flex-col overflow-clip rounded-[1.25rem] border border-line-strong bg-card font-ui text-[max(0.9375rem,13px)] text-[#c4c4c2] lg:grid lg:min-h-0 lg:h-[49.25rem] lg:grid-rows-[minmax(0,1fr)] lg:bg-page lg:py-2 lg:pr-2 ${collapsed && !inSettings ? "lg:grid-cols-[4rem_minmax(0,1fr)]" : "lg:grid-cols-[13.5rem_minmax(0,1fr)]"}`}
     >
       <aside
         className={`relative flex min-w-0 flex-col lg:px-3 ${inSettings ? "lg:hidden" : ""} ${paneOpen ? "max-lg:hidden" : ""}`}
@@ -1322,7 +1366,16 @@ export function ConsoleDemo() {
             Back to Findings
           </button>
           <nav aria-label="Settings" className="mt-3 flex flex-col gap-px">
-            {settingsPages.map(settingsLink)}
+            {groups.map((group) => (
+              <div key={group} className="mt-3 first:mt-0">
+                <p className="px-2 py-1 text-[max(0.8125rem,12px)] text-[#858585]">
+                  {group}
+                </p>
+                {settingsPages
+                  .filter((p) => p.group === group)
+                  .map(settingsLink)}
+              </div>
+            ))}
           </nav>
         </aside>
       )}
@@ -1367,13 +1420,13 @@ export function ConsoleDemo() {
       )}
       {creating && creator && (
         <creator.NewProject
-          taken={names}
+          taken={projects}
           onClose={() => setCreating(false)}
           onCreate={(p) => {
             setProjects((all) => [...all, p]);
             setProjectsOpen(true);
             visit("findings", p.name);
-            say("Project created");
+            say("Repository added");
           }}
         />
       )}

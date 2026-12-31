@@ -133,7 +133,7 @@ export const title =
   "font-sans text-[1.625rem] font-[650] leading-[2rem] tracking-[-0.01em] text-ink outline-none";
 /** What can be done stays in reach, however long the page is. */
 export const actions =
-  "sticky bottom-16 z-10 lg:bottom-0 -mx-4 mt-6 border-t border-line bg-card px-4 py-[0.6875rem] lg:-mx-6 lg:px-6";
+  "sticky bottom-[var(--tabs,0px)] z-10 -mx-4 mt-6 border-t border-line bg-card px-4 py-[0.6875rem] lg:-mx-6 lg:px-6";
 
 function BeforeAndNow({ shot: s }: { shot: NonNullable<Finding["shot"]> }) {
   return (

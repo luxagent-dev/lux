@@ -1514,6 +1514,37 @@ try {
         await product.getByRole("button", { name: "All runs" }).click();
         await runs.first().waitFor();
         assert.equal(await runs.count(), 2, size);
+        // A draft has to be marked ready before it can be merged.
+        await tab("Reviews");
+        await product
+          .locator('[data-row="SUN-65"]')
+          .filter({ visible: true })
+          .click();
+        const files = product.getByRole("tab", { name: /^Files changed/ });
+        await files.click();
+        const edges = await files.evaluate((el) => {
+          const own = el.getBoundingClientRect();
+          const box = el.parentElement!.getBoundingClientRect();
+          return [own.left - box.left, box.right - own.right];
+        });
+        assert.ok(
+          edges.every((edge) => edge >= -1),
+          `${size}: ${edges}`,
+        );
+        const merge = product.getByRole("button", { name: "Merge to main" });
+        assert.equal(await merge.count(), 0, size);
+        await product
+          .getByRole("button", { name: "Mark ready for review" })
+          .click();
+        await merge.click();
+        await product
+          .getByRole("dialog")
+          .getByRole("button", { name: "Merge to main" })
+          .click();
+        await product
+          .getByRole("status")
+          .getByText("Merged #135", { exact: true })
+          .waitFor();
         assert.deepEqual(errors, [], size);
         await context.close();
       }),

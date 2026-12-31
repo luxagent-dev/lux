@@ -24,15 +24,12 @@
     "color #626262": 1,
     "color #6a737d": 14,
     "color #6e6e6e": 1,
-    "color #767676": 1,
     "color #7c7c7c": 1,
     "color #7ee787": 1,
-    "color #8a8a8a": 1,
-    "color #8f8f8d": 5,
+    "color #8f8f8d": 2,
     "color #9a9a98": 5,
     "color #9a9a9a": 4,
     "color #a40e26": 2,
-    "color #b4b4b2": 2,
     "color #bcbcba": 1,
     "color #c8c8c6": 1,
     "color #c9e6cf": 1,
@@ -40,7 +37,7 @@
     "color #d0d7de": 7,
     "color #d2d2d0": 1,
     "color #dafbe1": 1,
-    "color #dcdcda": 5,
+    "color #dcdcda": 2,
     "color #e0e0de": 1,
     "color #e1e2e4": 1,
     "color #e1e4e8": 2,
@@ -78,7 +75,6 @@
     "shadow inset 0 0 0 1px rgb(243 239 230/0.55)": 1,
     "shadow inset 0 0 0 4rem #0a0a0a": 1,
     "size 1.1875rem": 1,
-    "size 1.5rem": 1,
     "size calc(18 * var(--u))": 1,
     "size clamp(81.25%,40.625% + min(0.5556vw,0.78125svh),150%)": 1,
     "size max(0.6875rem,11px)": 1,
@@ -179,13 +175,7 @@
     "color #8f8f8d": 1
   },
   "app/homepage/console-settings.tsx": {
-    "color #080808": 1,
-    "color #767676": 1,
-    "color #8a8a8a": 1,
-    "color #8f8f8d": 3,
-    "color #b4b4b2": 2,
-    "color #dcdcda": 3,
-    "size 1.5rem": 1
+    "color #080808": 1
   },
   "app/homepage/diff-line.tsx": {
     "color #8f8f8d": 1,
