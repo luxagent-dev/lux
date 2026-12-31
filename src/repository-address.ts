@@ -60,13 +60,29 @@ export const targetName = (origin: string) =>
  * GitHub, because no owner has a dot in its name. */
 export function typedAddress(text: string) {
   const value = text.trim().replace(/^<|>$/g, "");
+  const scheme = /^[a-z][a-z0-9+.-]*:\/\//i.exec(value)?.[0];
+  const rest = value.slice(scheme?.length ?? 0);
+  if (rest.includes("://") || /[,;\s]/.test(rest) || rest.endsWith("."))
+    return undefined;
   const address = /^[\w-]+\/[\w.-]+$/.test(value)
     ? repositoryUrl(value)
-    : /^[a-z][a-z0-9+.-]*:/i.test(value)
+    : scheme
       ? value
       : `https://${value}`;
   const url = URL.canParse(address) ? new URL(address) : undefined;
-  return url?.hostname.includes(".") || url?.hostname === "localhost"
+  if (!url?.hostname || url.hostname.endsWith(".")) return undefined;
+  const host = url.hostname;
+  // An owner page would otherwise start a run against all of github.com.
+  if (/^(?:www\.)?github\.com$/.test(host) && !repositoryAt(url.href))
+    return undefined;
+  // URL expands even a version like 1.5 to an IP address. Only accept an
+  // IPv4 address written in full, with a scheme.
+  if (/^[\d.]+$/.test(host))
+    return scheme && rest.split(/[/:]/, 1)[0] === host ? url : undefined;
+  // A full URL can also name an internal host or a site such as readme.md.
+  if (scheme || host === "localhost") return url;
+  if (/\.(?:[jt]sx?|md|json|html|css|py|txt)$/.test(host)) return undefined;
+  return /^(?:[a-z0-9-]+\.)+(?:[a-z]{2,}|xn--[a-z0-9-]+)$/.test(host)
     ? url
     : undefined;
 }
