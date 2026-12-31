@@ -46,6 +46,8 @@ test("native artifact retention reads linked bodies only when needed", async () 
         }
         return findings.find((f) => f.id === id);
       },
+      withUploads: (_evidence: Evidence[], work: (uploads: []) => unknown) =>
+        work([]),
       async insert(_kind: string, data: Evidence) {
         return { ...data, id: "retained" };
       },
@@ -121,6 +123,8 @@ async function keepFiles(
         kind === "finding" ? [finding] : (options.saved ?? []),
       get: async (kind: string) =>
         kind === "finding" ? finding : { observation: { body } },
+      withUploads: (_evidence: Evidence[], work: (uploads: []) => unknown) =>
+        work([]),
       insert: async (_kind: string, data: Evidence) => {
         const item = { ...data, id: `retained-${retained.length + 1}` };
         retained.push(item);
@@ -280,6 +284,8 @@ test("linked steps are read a few at a time, without looking them up again", asy
           item.id === "step-30" ? "/workspace/outputs/proof.png" : "";
         return { ...item, observation: { body } };
       },
+      withUploads: (_evidence: Evidence[], work: (uploads: []) => unknown) =>
+        work([]),
       insert: async (_kind: string, data: Evidence) => {
         saved.push(String(data.action.path));
         return { ...data, id: "retained" };
