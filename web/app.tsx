@@ -3010,14 +3010,16 @@ export function Dashboard({
                 ) : null}
                 <span className="toolbar-refresh" ref={setRefreshSlot}>
                   {!state.bounded ? (
-                    <Button
-                      variant="secondary"
-                      shape="square"
-                      aria-label={`Refresh ${route.name}`}
-                      onClick={() => void refresh()}
-                    >
-                      <RefreshIcon />
-                    </Button>
+                    <ControlTooltip label="Refresh" placement="below">
+                      <Button
+                        variant="secondary"
+                        shape="square"
+                        aria-label={`Refresh ${route.name}`}
+                        onClick={() => void refresh()}
+                      >
+                        <RefreshIcon />
+                      </Button>
+                    </ControlTooltip>
                   ) : null}
                 </span>
               </div>

@@ -7360,8 +7360,13 @@ g[data-partial][data-dim] > .overview-bar {
   .agent-primary-controls button,
   .agent-configuration button,
   .agent-open-bugs a[data-kumo-component],
-  .agent-open-bugs > .agent-section-heading {
+  .agent-open-bugs > .agent-section-heading h2 {
     min-height: 44px;
+  }
+
+  .agent-open-bugs > .agent-section-heading h2 {
+    display: flex;
+    align-items: center;
   }
 
   .agent-result-title {
