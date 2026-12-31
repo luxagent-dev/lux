@@ -263,8 +263,10 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "GET /reviews": { roles: ["admin", "operator", "viewer"] },
   "POST /reviews/repositories": { roles: ["admin", "operator", "viewer"] },
   // Queue, finding context and direct status use the open workspace and its GitHub installation.
+  // Files and discussion follow the workspace publication, including read-only members.
   "POST /reviews/search": { roles: ["admin", "operator", "viewer"] },
   // Merge verification also requires run access. Deferred checks use deployment admission.
+  // Comments and approvals use the connected account, just like merge and ready.
   "POST /reviews/decision": { roles: ["admin"] },
   "GET /projects/{id}/repairs": { roles: ["admin", "operator", "viewer"] },
   "PUT /projects/{id}/repairs": { roles: ["admin"], policy: "credentials" },

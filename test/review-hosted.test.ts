@@ -60,6 +60,8 @@ test(
       html_url: "https://github.com/owner/repo/pull/7",
       created_at: "2026-10-27T00:00:00Z",
       state: "open",
+      mergeable: true,
+      mergeable_state: "clean",
       draft: false,
       title: "Keep blue selected",
       head: { sha },
@@ -67,6 +69,9 @@ test(
       body: manifest,
       user: { login: "lux" },
     };
+    let pending = false,
+      moved = false;
+    const reviews: unknown[] = [];
     globalThis.fetch = async (input, init) => {
       const req = new Request(input, init);
       assert(req.url.startsWith("https://api.github.com/"));
@@ -117,10 +122,37 @@ test(
       if (path === "/repos/owner/repo/pulls/7/merge")
         return Response.json({ merged: true });
       if (path === "/repos/owner/repo/pulls/7") return Response.json(pr);
+      if (path.endsWith("/files")) {
+        if (moved) pr.head.sha = "b".repeat(40);
+        return Response.json([
+          {
+            filename: "app.ts",
+            status: "modified",
+            additions: 1,
+            deletions: 1,
+            patch: "@@ -1 +1 @@\n-old\n+new",
+          },
+        ]);
+      }
+      if (path.endsWith("/reviews") || path.endsWith("/pulls/7/comments")) {
+        if (req.method === "GET") return Response.json(reviews);
+        const saved = {
+          ...body,
+          user: { login: "human" },
+          state: body.event === "APPROVE" ? "APPROVED" : undefined,
+        };
+        reviews.push(saved);
+        return Response.json(saved);
+      }
       if (path.endsWith("/check-runs"))
         return Response.json({
           total_count: 1,
-          check_runs: [{ status: "completed", conclusion: "success" }],
+          check_runs: [
+            {
+              status: pending ? "queued" : "completed",
+              conclusion: pending ? null : "success",
+            },
+          ],
         });
       if (path.endsWith("/status"))
         return Response.json({ total_count: 0, state: "pending" });
@@ -290,7 +322,67 @@ test(
       assert.equal(selected.publication.findingId, finding);
       assert.equal(selected.checked, true);
       assert.equal(selected.mergeBlocker, undefined);
+      const codeRequest = { ...input, number: 7, changes: { sha, page: 1 } };
+      const decide = (action: string, extra = {}) =>
+        call(
+          "/reviews/decision",
+          "POST",
+          { ...ready, requestId: randomUUID(), action, ...extra },
+          ["review"],
+        );
+      pr.body = "";
+      const withoutEvidence = (
+        await (await call("/reviews/search", "POST", codeRequest)).json()
+      ).bugs.find((item: { id: string }) => item.id === "7");
+      assert.equal(withoutEvidence.evidence, null);
+      assert.equal(withoutEvidence.changes.files[0].filename, "app.ts");
+      assert.equal(withoutEvidence.mergeReady, false);
+      assert.equal((await decide("merge")).status, 409);
+      pr.body = manifest;
+      moved = true;
+      assert.equal(
+        (await call("/reviews/search", "POST", codeRequest)).status,
+        409,
+      );
+      moved = false;
+      pr.head.sha = sha;
+      pending = true;
+      assert.equal((await decide("merge")).status, 409);
+      const comment = {
+        feedback: "@sam check this",
+        location: { path: "app.ts", line: 1, side: "RIGHT" },
+        requestId: randomUUID(),
+      };
+      assert.equal((await decide("comment", comment)).status, 200);
+      assert.equal((await decide("comment", comment)).status, 200);
+      assert.equal(reviews.length, 1);
+      assert.equal((await decide("approve")).status, 200);
+      assert.equal(
+        (await decide("changes", { feedback: "Fix it" })).status,
+        200,
+      );
+      assert.equal(comments.length, 1);
+      comments.length = 0;
+      assert.equal(
+        calls.find((c) => c.path.endsWith("/reviews") && c.method === "POST")
+          .body.commit_id,
+        sha,
+      );
+      pending = false;
+      pr.mergeable_state = "blocked";
+      assert.equal((await decide("merge")).status, 409);
+      pr.mergeable_state = "clean";
+      pr.user.login = "human";
+      assert.equal((await decide("approve")).status, 409);
+      pr.user.login = "lux";
       pr.head.sha = "b".repeat(40);
+      for (const action of ["approve", "comment", "changes", "deny"]) {
+        assert.equal(
+          (await decide(action, { sha: pr.head.sha, feedback: "Stale" }))
+            .status,
+          409,
+        );
+      }
       const changed = await call("/reviews/search", "POST", {
         ...input,
         number: 7,

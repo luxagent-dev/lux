@@ -1,4 +1,9 @@
 import { createHash } from "node:crypto";
+import {
+  readChanges,
+  postReview,
+  type ReviewChanges,
+} from "./review-changes.ts";
 import { verifyMergedPull } from "./fix-request.ts";
 import {
   reviewPublications,
@@ -90,6 +95,16 @@ export type Review = {
   draft: boolean;
   mergeBlocker?: string;
   checked?: boolean;
+  canWrite?: boolean;
+  canApprove?: boolean;
+  mergeReady?: boolean;
+  checksPassed?: boolean;
+  conflicts?: boolean;
+  branch?: string;
+  files?: number;
+  additions?: number;
+  deletions?: number;
+  changes?: ReviewChanges;
   author?: string;
   publication?: Partial<ReviewContext> & {
     findingId: string;
@@ -150,6 +165,7 @@ async function passingChecks(
     ),
   ]);
   return (
+    checks.total_count === checks.check_runs.length &&
     checks.total_count <= 100 &&
     status.total_count <= 100 &&
     (checks.check_runs.some(
@@ -163,6 +179,10 @@ async function passingChecks(
     ) &&
     (!status.total_count || status.state === "success")
   );
+}
+
+function mergeAllowed(pr: z.infer<typeof gh.pull>) {
+  return pr.mergeable === true && pr.mergeable_state === "clean";
 }
 
 export async function listReviews(
@@ -249,27 +269,69 @@ export async function listReviews(
   }
   if (publications && input.number)
     ensure(
-      eligible.some(
-        (pr) =>
-          pr.number === input.number &&
-          reviewEvidence(pr.body ?? undefined, pr.head.sha),
-      ),
+      eligible.some((pr) => pr.number === input.number),
       "This pull request is not in this review queue.",
       404,
     );
-  let mergeBlocker: string | undefined;
+  let detail: Partial<Review> = {};
   if (record && requested) {
-    if (!repo.permissions?.push || repo.archived || repo.disabled)
-      mergeBlocker = "GitHub write access is required.";
-    else if (!requested.draft) {
+    // List responses omit mergeability, line totals and changed file counts.
+    const pr = gh.pull.parse(await api(`${root}/pulls/${requested.number}`));
+    ensure(
+      matchesPublication(record, pr) &&
+        pr.state === "open" &&
+        pr.base.ref === repo.default_branch &&
+        pr.base.repo.full_name.toLowerCase() ===
+          input.repository.toLowerCase() &&
+        pr.head.sha === record.commit_sha &&
+        (!input.changes || input.changes.sha === pr.head.sha),
+      "This pull request changed. Refresh the review.",
+      409,
+    );
+    Object.assign(requested, pr);
+    const canWrite =
+      !!repo.permissions?.push && !repo.archived && !repo.disabled;
+    const [checksPassed, login, changes] = await Promise.all([
+      passingChecks(api, root, pr.head).catch(() => undefined),
+      canWrite && !pr.draft
+        ? api("/user")
+            .then((value) => gh.user.parse(value).login)
+            .catch(() => undefined)
+        : undefined,
+      input.changes
+        ? readChanges(api, root, pr, input.changes.page)
+        : undefined,
+    ]);
+    let mergeBlocker: string | undefined;
+    if (!canWrite) mergeBlocker = "GitHub write access is required.";
+    else if (!reviewEvidence(pr.body ?? undefined, pr.head.sha))
+      mergeBlocker = "No comparison for this commit.";
+    else if (!pr.draft) {
       if (!repo.allow_squash_merge)
         mergeBlocker = "Squash merges are disabled. Merge on GitHub.";
-      else if (
-        !(await passingChecks(api, root, requested.head).catch(() => false))
-      )
+      else if (pr.mergeable === false)
+        mergeBlocker = "Resolve conflicts on GitHub.";
+      else if (!checksPassed)
         mergeBlocker =
           "Waiting for successful commit checks. Check GitHub for details.";
+      else if (!mergeAllowed(pr))
+        mergeBlocker = "Check branch rules and merge status on GitHub.";
     }
+    detail = {
+      checked: true,
+      canWrite,
+      canApprove:
+        !!login && login.toLowerCase() !== pr.user.login.toLowerCase(),
+      mergeBlocker,
+      mergeReady: !pr.draft && !mergeBlocker,
+      checksPassed,
+      conflicts: pr.mergeable == null ? undefined : !pr.mergeable,
+      branch: pr.head.ref,
+      files: pr.changed_files,
+      additions: pr.additions,
+      deletions: pr.deletions,
+      changes,
+    };
   }
   return {
     repository: input.repository,
@@ -288,7 +350,7 @@ export async function listReviews(
         createdAt: pr.created_at,
         url: `https://github.com/${input.repository}/pull/${pr.number}`,
         draft: Boolean(pr.draft),
-        ...(record && requested === pr && { checked: true, mergeBlocker }),
+        ...(record && requested === pr && detail),
         author: pr.user.login,
         ...(publications && {
           publication: {
@@ -300,7 +362,7 @@ export async function listReviews(
         }),
         evidence: reviewEvidence(pr.body ?? undefined, pr.head.sha),
       }))
-      .filter((pr: Review) => pr.evidence !== null)
+      .filter((pr: Review) => pr.publication || pr.evidence !== null)
       .sort(oldestReviewFirst),
   };
 }
@@ -358,7 +420,7 @@ async function applyReviewDecision(
       "This pull request is not in this review queue.",
       404,
     );
-  if (store && input.action === "merge")
+  if (store)
     ensure(
       publication?.commit_sha === input.sha,
       "Refresh the queue. The published commit changed.",
@@ -438,6 +500,11 @@ async function applyReviewDecision(
       "All commit checks must pass before merge. Open GitHub if the check list is too large.",
       409,
     );
+    ensure(
+      !store || mergeAllowed(pr),
+      "Check branch rules and merge status on GitHub.",
+      409,
+    );
     // shortcut: Use squash merges; add other methods when a repository requires them.
     ensure(
       repo.allow_squash_merge,
@@ -460,6 +527,8 @@ async function applyReviewDecision(
     await api(`${root}/pulls/${input.number}`, "PATCH", { state: "closed" });
   else {
     const marker = `<!-- lux-review:${createHash("sha256").update(input.requestId).digest("hex")} -->`;
+    if (input.action === "approve" || input.action === "comment")
+      return postReview(api, root, pr, input, marker);
     const body = `Changes requested for commit ${input.sha}:\n\n${input.feedback}\n\n${marker}`;
     const [user, comments] = await Promise.all([
       api("/user").then((value) => gh.user.parse(value)),

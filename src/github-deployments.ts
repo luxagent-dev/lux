@@ -98,6 +98,11 @@ const pull = z.object({
   html_url: z.string(),
   created_at: z.string(),
   comments: z.number().optional(),
+  changed_files: z.number().int().nonnegative().optional(),
+  additions: z.number().int().nonnegative().optional(),
+  deletions: z.number().int().nonnegative().optional(),
+  mergeable: z.boolean().nullish(),
+  mergeable_state: z.string().optional(),
   user: login,
   head: z.object({ ref: z.string().optional(), sha: z.string() }),
   base: z.object({
