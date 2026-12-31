@@ -409,7 +409,8 @@ async function waitingCrons(
       ...agentSchema.parse({
         projectId: project.id,
         execution: "local_worker",
-        maxCostCents: 100,
+        // Leave room in the fixture's monthly allowance for all 80 starts.
+        maxCostCents: 25,
         schedulePaymentMethod: "customer_key",
         cronExpression: `${time.getUTCMinutes()} ${time.getUTCHours()} * * *`,
       }),
@@ -484,7 +485,7 @@ async function waitingCrons(
             saved.skippedScheduledRuns
           )
             failures.push(
-              `${count} cron(s), start ${start}: gap ${cron.gap}, last ${cron.last}, ${runs.length} starts, ${saved.lastScheduleSkipReason ?? "no skip"}`,
+              `${count} cron(s), start ${start}: gap ${cron.gap}, last ${cron.last}, ${runs.length} starts, ${saved.lastScheduleSkipReason ?? saved.scheduleDisabledReason ?? "no skip"}`,
             );
           else {
             assert.equal(runs[0]!.agentId, cron.id);
