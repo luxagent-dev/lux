@@ -1256,7 +1256,7 @@ export const customerGuide = {
       "POST",
       "/history/search",
       "read",
-      "Read a bounded page of projects, agents, runs, or finding summaries. Supply kind, optional projectId, agentId, search or exact name, pageSize up to 100, and nextCursor or previousCursor as cursor to continue. With kind:'run', add runOutcomes, a list of findings, failed, active, passed or stopped, to keep only runs with those results. Filter runs independently by runType (Scan, Verify, Fix), runState, runResult (Bugs found, No bugs found, Bug still present, Fix verified, PR opened, Inconclusive), startedFrom (inclusive) and startedBefore (exclusive). Use UTC timestamps for both bounds. New inserts appear after refreshing the first page.",
+      "Read a bounded page of projects, agents, runs, or finding summaries. Supply kind, optional projectId, agentId, search or exact name, pageSize up to 100, and nextCursor or previousCursor as cursor to continue. For runs, search matches agent names and linked finding titles. With kind:'run', add runOutcomes, a list of findings, failed, active, passed or stopped, to keep only runs with those results. Filter runs independently by runType (Scan, Verify, Fix), runState, runResult (Bugs found, No bugs found, Bug still present, Fix verified, PR opened, Inconclusive), startedFrom (inclusive) and startedBefore (exclusive). Use UTC timestamps for both bounds. New inserts appear after refreshing the first page.",
     ],
     [
       "GET",

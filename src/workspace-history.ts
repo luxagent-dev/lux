@@ -223,12 +223,16 @@ export function historyRunSummary(run: Run, newBugs = 0, repeatBugs = 0) {
 }
 // A saved run is large. Adding '{}' unpacks it once, not once for each field.
 const unpackedRun = "r.data||'{}'::jsonb AS data";
+// Ordinary scans have no linked finding. Skip the index lookup for those rows.
+const findingTitle = `CASE WHEN h.data ?| ARRAY['repair','nativeCheck','fixCheck'] THEN (SELECT f.data->>'title' FROM lux_records f
+  WHERE f.owner=h.owner AND f.kind='finding' AND f.id=COALESCE(
+    h.data#>>'{repair,findingId}',h.data#>>'{nativeCheck,findingId}',h.data#>>'{fixCheck,findingId}')::uuid) END`;
 const runSummary = `jsonb_strip_nulls(jsonb_build_object(
   'id',h.data->'id','agentId',h.data->'agentId','state',h.data->'state',
   'stopReason',h.data->'stopReason','createdAt',h.data->'createdAt','updatedAt',h.data->'updatedAt',
   'actions',h.data->'actions','projectId',h.data#>'{snapshot,project,id}',
   'projectName',h.data#>'{snapshot,project,name}',
-  'agentName',h.data#>'{snapshot,agent,name}',
+  'agentName',h.data#>'{snapshot,agent,name}','findingTitle',${findingTitle},
   'completedAt',h.data->'completedAt','uncertainWrite',h.data->'uncertainWrite',
   'fixCheck',COALESCE(h.data->'nativeCheck',h.data->'fixCheck'),'fixResult',h.data->'fixResult',
   'repairFindingId',h.data#>'{repair,findingId}','repairResult',h.data->'repairResult',
@@ -310,7 +314,7 @@ export async function workspaceHistory(
   const matching = `${row}.owner=$1 AND ${row}.kind=$2 AND ${row}.sequence<=${ceilingSql}
     AND ($5::text IS NULL OR CASE WHEN ${row}.kind='run' THEN ${row}.data#>>'{snapshot,project,id}' WHEN ${row}.kind='project' THEN ${row}.id::text ELSE ${row}.data->>'projectId' END=$5)
     AND ($6::text IS NULL OR ${row}.data->>'agentId'=$6)
-    AND ($8='' OR strpos(lower(concat_ws(' ',CASE WHEN length($8)>=8 THEN h.id::text END,h.data->>'name',h.data->>'task',h.data->>'title',h.data->>'surface',h.data->>'state',h.data->>'stopReason',h.data#>>'{snapshot,agent,name}',h.data->>'origin')),lower($8))>0)
+    AND ($8='' OR strpos(lower(concat_ws(' ',CASE WHEN length($8)>=8 THEN h.id::text END,h.data->>'name',h.data->>'task',h.data->>'title',h.data->>'surface',h.data->>'state',h.data->>'stopReason',h.data#>>'{snapshot,agent,name}',h.data->>'origin'${input.kind === "run" ? `,${findingTitle}` : ""})),lower($8))>0)
     AND ($9::text IS NULL OR h.id::text=$9 OR h.data->>'duplicateOf'=$9)
     AND (NOT $10::boolean OR h.data->>'duplicateOf' IS NULL)
     AND ($11::text IS NULL OR h.data->>'status'=$11)

@@ -454,4 +454,4 @@ Use this after a `202`, before the run has an ID.
 
 ## Filter run history
 
-Send `POST /history/search` with `{"kind":"run","runType":"Verify","runState":"completed","runResult":"Bug still present"}` to find checks that finished and reproduced the bug. Omit any filter to broaden the search. To limit when runs started, set `startedFrom` (inclusive) and `startedBefore` (exclusive) to UTC timestamps. Keep the filters unchanged when sending the next page's cursor.
+Send `POST /history/search` with `{"kind":"run","runType":"Verify","runState":"completed","runResult":"Bug still present"}` to find checks that finished and reproduced the bug. Set `search` to match an agent name or the finding title shown for a Verify or Fix run. Omit any filter to broaden the search. To limit when runs started, set `startedFrom` (inclusive) and `startedBefore` (exclusive) to UTC timestamps. Keep the filters unchanged when sending the next page's cursor.

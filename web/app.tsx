@@ -5973,6 +5973,11 @@ function RunFilters({
   );
 }
 
+function runName(run: RunSummary, titles: Map<string, string>) {
+  const finding = run.repairFindingId ?? run.fixCheck?.findingId;
+  return run.findingTitle || (finding && titles.get(finding)) || run.agentName;
+}
+
 function RunsView(props: Parameters<typeof WorkspaceView>[0]) {
   const filters = runBounds(props.runFilters);
   const counts = useMemo(
@@ -6009,6 +6014,7 @@ function RunsView(props: Parameters<typeof WorkspaceView>[0]) {
         </PagedHistory>
       </>
     );
+  const titles = findingTitles(props.state.findings).byId;
   const runs = props.state.runs.filter(
     (run) =>
       (!props.projectFilter || run.projectId === props.projectFilter) &&
@@ -6020,7 +6026,7 @@ function RunsView(props: Parameters<typeof WorkspaceView>[0]) {
         },
         filters,
       ) &&
-      `${run.agentName} ${run.id} ${run.state} ${run.stopReason ?? ""}`
+      `${run.agentName} ${run.id} ${run.state} ${run.stopReason ?? ""} ${runName(run, titles)}`
         .toLowerCase()
         .includes(props.search.toLowerCase()),
   );
@@ -6103,9 +6109,7 @@ function RunList({
                 };
                 const type = historyType(run);
                 const result = historyResult(facts);
-                const finding = run.repairFindingId ?? run.fixCheck?.findingId;
-                const name =
-                  (finding && titles.byId.get(finding)) || run.agentName;
+                const name = runName(run, titles.byId);
                 const pull = run.repairResult;
                 const bugs = facts.newBugs + facts.repeatBugs;
                 const failed =

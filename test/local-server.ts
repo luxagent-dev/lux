@@ -181,9 +181,11 @@ export async function createLux(
       input.kind === "agent"
         ? sortAgents(store.list("agent"), "custom", "active")
         : [];
+    const titles = new Map<string, string>();
     const counts = new Map<string, { fresh: number; repeat: number }>();
     if (input.kind === "run")
       for (const finding of store.list("finding")) {
+        titles.set(finding.id, finding.title);
         const count = counts.get(finding.runId) ?? { fresh: 0, repeat: 0 };
         if (newBugFinding(finding)) count.fresh++;
         else if (repeatBugFinding(finding)) count.repeat++;
@@ -205,7 +207,12 @@ export async function createLux(
         return {
           position: String(row.position),
           data: summary
-            ? summary
+            ? {
+                ...summary,
+                findingTitle: titles.get(
+                  summary.repairFindingId ?? summary.fixCheck?.findingId ?? "",
+                ),
+              }
             : input.kind === "agent"
               ? {
                   ...data,

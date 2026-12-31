@@ -50,6 +50,7 @@ export type RunSummary = Pick<
   fixCheck?: { findingId: string };
   fixResult?: Run["fixResult"];
   repairFindingId?: string;
+  findingTitle?: string;
   repairResult?: Run["repairResult"];
   // The total budget the run paused at, while it waits for a higher one.
   budgetPauseCents?: number;
