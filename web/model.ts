@@ -1,3 +1,4 @@
+import type { TokenCreator } from "../src/service-account-inputs.ts";
 import { isSearchPath } from "../src/page-address.ts";
 import { dashboardAddress, replaceAddress, pushAddress } from "./address.ts";
 import type { Execution } from "../src/execution.ts";
@@ -355,6 +356,9 @@ export interface TokenRecord {
   scopes: string[];
   expires_at: string;
   revoked_at: string | null;
+  // Only for the tokens of a service account.
+  creators?: TokenCreator[];
+  stopped?: boolean;
 }
 
 export interface AlertRecipient {
@@ -412,6 +416,7 @@ export type RequestFn = <T>(
   method?: string,
   data?: unknown,
   headers?: Record<string, string>,
+  signal?: AbortSignal,
 ) => Promise<T>;
 
 export const workspaceSections = [

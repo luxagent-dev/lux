@@ -33,6 +33,8 @@ export async function organizeAgent(store: Storage, id: string, raw: unknown) {
       return store.update("agent", id, {
         archivedAt: new Date().toISOString(),
         nextRunAt: undefined,
+        scheduleWaitingSince: undefined,
+        scheduleBranchRetryAt: undefined,
         queuedStart: undefined,
         queuedStartError: undefined,
       });
@@ -43,6 +45,8 @@ export async function organizeAgent(store: Storage, id: string, raw: unknown) {
       return store.update("agent", id, {
         archivedAt: undefined,
         nextRunAt: initialScheduleTime(restored),
+        scheduleWaitingSince: undefined,
+        scheduleBranchRetryAt: undefined,
       });
     }
     ensure(!agent.archivedAt, "Restore this agent before reordering it.", 409);
