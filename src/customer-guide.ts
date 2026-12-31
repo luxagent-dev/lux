@@ -1564,3 +1564,31 @@ export const customerGuide = {
       "Keep passed, failed, and untested steps separate. Local tests do not prove cloud operation. Request acceptance does not prove deployment readiness.",
   },
 };
+
+// Discovery follows the server settings. Permission checks and routing still
+// use the full operation list, including when a server turns a feature off.
+export function privateRepositoryOperation(path: string) {
+  return (
+    path === "/repositories/private" ||
+    path === "/repositories/private/branches" ||
+    path === "/findings/{id}/code"
+  );
+}
+
+export function publishedGuide(privateRepositories: boolean) {
+  if (privateRepositories) return customerGuide;
+  const inputSchemas = { ...customerGuide.inputSchemas };
+  const operations = customerGuide.operations.filter(([method, path]) => {
+    if (!privateRepositoryOperation(path!)) return true;
+    delete inputSchemas[`${method} ${path}`];
+    return false;
+  });
+  return {
+    ...customerGuide,
+    repositories: customerGuide.repositories.split(
+      " Private repositories:",
+    )[0]!,
+    operations,
+    inputSchemas,
+  };
+}

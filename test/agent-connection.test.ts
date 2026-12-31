@@ -142,6 +142,76 @@ test("OAuth discovery, public registration, callback binding, PKCE, resource and
   );
 });
 
+test("the guide and MCP list private repository options only when available", async (t) => {
+  const settings = {
+    GITHUB_APP_SLUG: "lux-test",
+    GITHUB_APP_ID: "123",
+    GITHUB_APP_CLIENT_ID: "client",
+    GITHUB_APP_CLIENT_SECRET: "test",
+    GITHUB_APP_PRIVATE_KEY: "test",
+    GITHUB_APP_WEBHOOK_SECRET: "test",
+    LUX_PRIVATE_REPOSITORIES: "",
+  };
+  for (const [name, value] of Object.entries(settings)) {
+    const before = process.env[name];
+    t.after(() => {
+      if (before === undefined) delete process.env[name];
+      else process.env[name] = before;
+    });
+    process.env[name] = value;
+  }
+  const access = {
+    owner: "clerk:alice",
+    id: randomUUID(),
+    scopes: ["read", "write", "credentials"],
+  };
+  const sdk = new Client({ name: "Lux test client", version: "1" });
+  const transport = new StreamableHTTPClientTransport(new URL(resource), {
+    fetch: async (input, init) =>
+      customerMCP(new Request(input, init), access, hostedAPI),
+  });
+  t.after(() => sdk.close());
+  await sdk.connect(transport);
+  const check = async (enabled: boolean) => {
+    const response = await hostedAPI(
+      new Request("https://lux.example.test/api/v1"),
+      access.owner,
+      access,
+    );
+    const guide: typeof customerGuide = await response.json();
+    assert.match(guide.repositories, /public GitHub repository/);
+    assert.equal(guide.repositories.includes("/repositories/private"), enabled);
+    assert.equal(
+      guide.repositories.includes("privateRepository.lost"),
+      enabled,
+    );
+    assert.equal("POST /repositories/private" in guide.inputSchemas, enabled);
+    const { tools } = await sdk.listTools();
+    const names = new Set(tools.map((tool) => tool.name));
+    assert(names.has("lux_get_repositories_branches"));
+    for (const [path, name] of [
+      ["/repositories/private", "lux_post_repositories_private"],
+      [
+        "/repositories/private/branches",
+        "lux_get_repositories_private_branches",
+      ],
+      ["/findings/{id}/code", "lux_get_findings_by_id_code"],
+    ] as const) {
+      assert.equal(
+        guide.operations.some((op) => op[1] === path),
+        enabled,
+        path,
+      );
+      assert.equal(names.has(name), enabled, name);
+    }
+  };
+  await check(false);
+  process.env.LUX_PRIVATE_REPOSITORIES = "on";
+  await check(true);
+  delete process.env.GITHUB_APP_ID;
+  await check(false);
+});
+
 test("MCP SDK discovery and tool schemas cover the customer guide with no arbitrary API proxy", async () => {
   assert.equal(mcpOperations.length, customerGuide.operations.length);
   for (const operation of mcpOperations) {

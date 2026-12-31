@@ -46,8 +46,6 @@ Without a GitHub App, people can enter the address of a public repository. For t
 
 Then set `GITHUB_APP_SLUG`, `GITHUB_APP_ID`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, `GITHUB_APP_PRIVATE_KEY` and `GITHUB_APP_WEBHOOK_SECRET`.
 
-`LUX_PRIVATE_REPOSITORIES=on` lets people add private repositories. The app then needs read access to contents.
-
 ## Slack
 
 Create a Slack app with [incoming webhooks](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/). Set the redirect URL to `/api/integrations/notifications/slack/callback`, the interactivity URL to `/api/integrations/slack/actions` and the events URL to `/api/integrations/slack/events`, for the event `app_mention`. Then set `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET` and `SLACK_SIGNING_SECRET`.
@@ -59,12 +57,6 @@ Create [a Discord application with a bot](https://docs.discord.com/developers/qu
 ## Linear
 
 Create [a Linear OAuth application](https://linear.app/developers/oauth-2-0-authentication) and set `LINEAR_CLIENT_ID`. To keep issues in step, point its webhook at `/api/integrations/linear/webhook` for issue events, and set `LINEAR_WEBHOOK_SECRET`.
-
-## Repository tests
-
-`LUX_REPOSITORY_TEST_PROVIDERS` lists the companies whose sandbox may run a repository's own tests: `openai`, `anthropic` or `google`, with commas between them. It's empty at first, and then nobody can turn on [draft fixes for code](/draft-fixes).
-
-Before you add one, use a test project to see that a test really runs there.
 
 ## Limits
 
