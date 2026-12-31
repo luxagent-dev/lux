@@ -1473,6 +1473,57 @@ try {
           "A slow payment looks like a failed one",
           "Two people can buy the last bag",
         ];
+        // Only the digit that changes rolls, and its text is plain at every moment.
+        await tab("Findings");
+        await product
+          .locator("[data-row]")
+          .filter({ hasText: bugs[0]!, visible: true })
+          .first()
+          .click();
+        const place = product
+          .getByText(/^\d+ of \d+$/)
+          .filter({ visible: true });
+        const step = async (name: string) => {
+          const watch = await place.evaluateHandle((el) => {
+            const seen = { texts: [] as string[], rolling: 0 };
+            new MutationObserver(() => {
+              seen.texts.push(el.textContent!);
+              seen.rolling = Math.max(
+                seen.rolling,
+                new Set(
+                  [...el.querySelectorAll("[data-face]")].map(
+                    (face) => face.parentElement,
+                  ),
+                ).size,
+              );
+            }).observe(el, {
+              childList: true,
+              characterData: true,
+              subtree: true,
+            });
+            return seen;
+          });
+          await product
+            .getByRole("button", { name })
+            .filter({ visible: true })
+            .click();
+          await page.waitForFunction(
+            (seen) =>
+              seen.texts.length > 0 && !document.querySelector("[data-face]"),
+            watch,
+          );
+          return watch.jsonValue();
+        };
+        const [first, last] = (await place.innerText()).split(" of ");
+        const next = `${Number(first) + 1} of ${last}`;
+        const forward = await step("Next finding");
+        assert.equal(forward.rolling, 1, `${size}: one digit rolls`);
+        assert.deepEqual([...new Set(forward.texts)], [next], size);
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        const back = await step("Previous finding");
+        assert.equal(back.rolling, 0, `${size}: reduced motion stands still`);
+        assert.equal(await place.innerText(), `${first} of ${last}`, size);
+        await page.emulateMedia({ reducedMotion: null });
         await tab("Agents");
         // Each agent says what starts it, and one is at work.
         await shop.getByText("Every day at 2:00 AM").waitFor();
