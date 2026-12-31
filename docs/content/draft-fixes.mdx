@@ -5,23 +5,9 @@ description: Let Lux write the fix, test it, and open a draft pull request for y
 
 Lux writes a fix only after a test shows the bug. The same test has to pass with the fix, and so do your project's own checks. Then you get [a draft pull request](/github#review-draft-fixes). Lux never merges.
 
-## Let Lux run your tests
-
-1. Open the repository's agent.
-2. Under **After it finds a bug**, turn on Run this repository's tests. In a company workspace, only an administrator can.
-
-From then on, the agent that [checks a finding](/check-fixes#check-a-finding-before-you-fix-it) also writes one new test and runs it on your code. The test has to fail three times, with a message about this bug, so a crash or a flaky test doesn't count. The finding shows the test and its output.
-
-Lux can do this for JavaScript and TypeScript repositories that have:
-
-- a `package-lock.json`, `npm-shrinkwrap.json` or `pnpm-lock.yaml`
-- tests for Vitest, Jest, Mocha, AVA or Node.js
-
-The code runs in the sandbox without your saved credentials. Tests can only reach `localhost`. Packages come from the npm registry, and their install scripts don't run.
-
 ## Turn on fixes
 
-1. On the same page, open **Automatic fixes**. If GitHub isn't connected, select **Connect GitHub** and give Lux write access to contents and pull requests.
+1. On your web app’s agent, open **Automatic fixes**. If GitHub isn't connected, select **Connect GitHub** and give Lux write access to contents and pull requests.
 2. Choose the repository and turn on **Draft fixes**.
 3. Set the limits for each fix. They start at 10 minutes and $1.
 4. Your `test` script has to pass, and Lux may change files in `src`. If your project is different, change the checks and the folders.
