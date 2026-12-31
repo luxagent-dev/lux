@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mock } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { changeAllowance } from "../src/account-allowances.ts";
+import {
+  changeAllowance,
+  settleReservation,
+} from "../src/account-allowances.ts";
 import {
   AutomationLookupError,
   runScheduleBatch,
@@ -357,6 +360,7 @@ export async function directorySchedules(
         [40, 2],
       ] as const)
         await healthyCrons(ready, waiting, failures);
+      await healthyCrons(20, 2, failures, true);
       for (const count of [20, 10]) {
         await clearSchedules();
         for (const [i, company] of original.slice(0, count).entries()) {
@@ -485,25 +489,7 @@ async function waitingCrons(
       await store.update("agent", id, { execution: "openai_hosted" });
       assert.equal(Number(await activeRunCount(store)), 0);
     }
-    if (limit === "project") {
-      const target = await store.get("agent", id);
-      await store.query(
-        "INSERT INTO lux_project_limits(owner,project_id,concurrent_runs) VALUES($1,$2,1)",
-        [store.owner, target.projectId],
-      );
-      const other = await store.insert("agent", {
-        ...agentSchema.parse({
-          ...target,
-          role: "independent",
-          maxCostCents: 1,
-        }),
-        nextRunAt: Date.now() - 1000,
-      });
-      await enqueueScheduled(store, other.id);
-      assert.equal(Number(await activeRunCount(store)), 1);
-      const [run] = await store.active();
-      blockers.push({ store, id: run!.id });
-    }
+    if (limit === "project") blockers.push(await fillProject(store, id));
     crons.push({
       store,
       id,
@@ -527,14 +513,18 @@ async function waitingCrons(
       directory.membershipFailureAfter = tick < 3 ? 0 : undefined;
       if (tick === 12 && blockers.length) {
         for (const { store, id } of blockers.slice(0, count)) {
-          await store.update("run", id, { state: "completed" });
-          await store.query(
-            "UPDATE lux_reservations SET settled_at=now() WHERE owner=$1 AND run_id=$2",
+          const run = await store.update("run", id, {
+            state: "completed",
+            completedAt: new Date().toISOString(),
+          });
+          const jobs = await store.query(
+            "UPDATE lux_jobs SET state='retired' WHERE owner=$1 AND run_id=$2 RETURNING attempt_id",
             [store.owner, id],
           );
-          await store.query(
-            "DELETE FROM lux_jobs WHERE owner=$1 AND run_id=$2",
-            [store.owner, id],
+          await settleReservation(
+            store,
+            id,
+            run.sessionAttempt ?? jobs.rows[0]!.attempt_id,
           );
         }
         if (limit === "hosted")
@@ -665,23 +655,53 @@ async function personalCron(store: PostgresStore, due: number, fill: boolean) {
   return { id, release: slots.rows[0]!.run_id };
 }
 
+async function fillProject(store: PostgresStore, id: string) {
+  const target = await store.get("agent", id);
+  await store.query(
+    "INSERT INTO lux_project_limits(owner,project_id,concurrent_runs) VALUES($1,$2,1)",
+    [store.owner, target.projectId],
+  );
+  const other = await store.insert("agent", {
+    ...agentSchema.parse({
+      ...target,
+      role: "independent",
+      maxCostCents: 1,
+    }),
+    nextRunAt: Date.now() - 1000,
+  });
+  await enqueueScheduled(store, other.id);
+  assert.equal(Number(await activeRunCount(store)), 1);
+  const [run] = await store.active();
+  return { store, id: run!.id };
+}
+
 async function healthyCrons(
   ready: number,
   waiting: number,
   failures: string[],
+  freshProject = false,
 ) {
   const minute = 60000;
-  const first = Math.floor(Date.now() / minute) - 10;
+  // Start the full projects at the front of the rotation. They must
+  // not displace any of the twenty ready schedules on the first tick.
+  const first = freshProject
+    ? Math.floor(Date.now() / minute / 22) * 22 - 22
+    : Math.floor(Date.now() / minute) - 10;
   const due = first * minute;
   const owners: string[] = [];
   const waits: string[] = [];
+  const blockers: string[] = [];
   for (let i = 0; i < ready + waiting; i++) {
-    const store = new PostgresStore(`clerk:${randomUUID()}`);
-    owners.push(store.owner);
     const full = i >= ready;
-    const { id } = await personalCron(store, full ? due - minute : due, full);
-    if (full) {
-      waits.push(id);
+    const store = new PostgresStore(
+      `clerk:${freshProject && full ? "a" : "z"}${randomUUID()}`,
+    );
+    owners.push(store.owner);
+    const retry = full && !freshProject;
+    const { id } = await personalCron(store, retry ? due - minute : due, retry);
+    if (full) waits.push(id);
+    if (full && freshProject) blockers.push((await fillProject(store, id)).id);
+    if (retry) {
       await store.update("agent", id, {
         scheduleWaitingSince: due - minute,
         nextRunAt: due - 30000,
@@ -719,7 +739,9 @@ async function healthyCrons(
         [owners],
       );
       assert.ok(runs.rows.every((r) => !waits.includes(r.data.agentId)));
-      starts.push(runs.rows.length);
+      starts.push(
+        runs.rows.filter((r) => !blockers.includes(r.data.id)).length,
+      );
     }
     const agents = await db.query(
       "SELECT data FROM lux_records WHERE kind='agent' AND owner=ANY($1)",
