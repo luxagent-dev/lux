@@ -327,6 +327,24 @@ test(
         assert.deepEqual(await agentTools(reader), [403, 403]);
         for (const search of searches(personal.finding))
           await finds(search, { user: owner, access }, team);
+        // Another project files in another team. The agent has no part in it.
+        const other = await workspace(`clerk:${owner}`);
+        await choose(other.project);
+        await f.pool.query(
+          "UPDATE lux_issue_routes SET destination=$1 WHERE project_id=$2",
+          [linear.otherTeam.id, other.project],
+        );
+        Object.assign(linear.otherTeam, { private: true });
+        await finds(searches(other.finding)[0]!, { user: owner }, both);
+        assert.deepEqual(await agentTools(access), [[id], [id]]);
+        await finds(searches(other.finding)[0]!, { user: owner, access }, team);
+        await f.pool.query("DELETE FROM lux_issue_routes WHERE project_id=$1", [
+          other.project,
+        ]);
+        await f.pool.query(
+          "UPDATE lux_records SET owner=owner||':gone' WHERE id=ANY($1)",
+          [[other.project, other.finding]],
+        );
         assert.equal((await allow(false)).status, 200);
         assert.deepEqual(await agentTools(access), [403, 403]);
       },
