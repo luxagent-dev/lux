@@ -12,7 +12,6 @@ import {
 import { navigationItems } from "../../web/navigation-items.ts";
 import { BugIcon, SettingsIcon, SidebarIcon } from "../../web/icons.tsx";
 import { InboxRow } from "./console-inbox.tsx";
-import { Dialog, Field } from "./console-dialog.tsx";
 import type { Search } from "./console-details.tsx";
 import {
   consoleDemo,
@@ -157,8 +156,6 @@ export function ConsoleDemo() {
     projects: [],
   });
   const [collapsed, setCollapsed] = useState(false);
-  const [profile, setProfile] = useState("Your profile");
-  const [editing, setEditing] = useState<string>();
   const [read, setRead] = useState(READ);
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [started, setStarted] = useState<"no" | "running" | "done">("no");
@@ -239,7 +236,6 @@ export function ConsoleDemo() {
       setRunProject(saved.runProject);
       setRunQuery(saved.runQuery);
       setCreating(false);
-      setEditing(undefined);
       moved.current = { row: id, top: saved.scroll, fromLink: true };
       setTrail(saved.trail);
       requestAnimationFrame(() => {
@@ -1159,7 +1155,7 @@ export function ConsoleDemo() {
       ref={frame}
       id="console"
       onKeyDown={onKeyDown}
-      className={`anchor relative isolate flex min-h-[calc(100svh-6.5rem)] flex-col overflow-clip rounded-[1.25rem] border border-line-strong bg-card font-ui text-[max(0.9375rem,13px)] text-[#c4c4c2] lg:grid lg:min-h-0 lg:h-[47.25rem] lg:grid-rows-[minmax(0,1fr)] lg:bg-page lg:py-2 lg:pr-2 ${collapsed && !inSettings ? "lg:grid-cols-[4rem_minmax(0,1fr)]" : "lg:grid-cols-[13.5rem_minmax(0,1fr)]"}`}
+      className={`anchor relative isolate flex min-h-[calc(100svh-6.5rem)] flex-col overflow-clip rounded-[1.25rem] border border-line-strong bg-card font-ui text-[max(0.9375rem,13px)] text-[#c4c4c2] lg:grid lg:min-h-0 lg:h-[49.25rem] lg:grid-rows-[minmax(0,1fr)] lg:bg-page lg:py-2 lg:pr-2 ${collapsed && !inSettings ? "lg:grid-cols-[4rem_minmax(0,1fr)]" : "lg:grid-cols-[13.5rem_minmax(0,1fr)]"}`}
     >
       <aside
         className={`relative flex min-w-0 flex-col lg:px-3 ${inSettings ? "lg:hidden" : ""} ${paneOpen ? "max-lg:hidden" : ""}`}
@@ -1193,20 +1189,9 @@ export function ConsoleDemo() {
               </button>
             }
           >
-            <Submenu label="Preferences">
-              <MenuItem
-                className="max-lg:hidden"
-                onSelect={() => setCollapsed((c) => !c)}
-              >
+            <Submenu label="Preferences" className="max-lg:hidden">
+              <MenuItem onSelect={() => setCollapsed((c) => !c)}>
                 {collapsed ? "Expand sidebar" : "Collapse sidebar"}
-              </MenuItem>
-              <MenuItem
-                className="lg:hidden"
-                onSelect={() =>
-                  setEditing(profile === "Your profile" ? "" : profile)
-                }
-              >
-                Edit profile
               </MenuItem>
             </Submenu>
             <MenuItem onSelect={() => go("settings/workspace")}>
@@ -1344,31 +1329,12 @@ export function ConsoleDemo() {
                 <SidebarIcon />
               </button>
             ) : (
-              <Menu
-                label="Your profile"
-                align="start"
-                trigger={
-                  <button
-                    type="button"
-                    className={`${navRow} !h-11 ${navLook(false)}`}
-                  >
-                    <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[#262626]">
-                      {profile[0]}
-                    </span>
-                    <span className="truncate">{profile}</span>
-                    <Icon name="open" className="ml-auto size-4 shrink-0" />
-                  </button>
-                }
-              >
-                <MenuItem
-                  icon="new"
-                  onSelect={() =>
-                    setEditing(profile === "Your profile" ? "" : profile)
-                  }
-                >
-                  Edit profile
-                </MenuItem>
-              </Menu>
+              <p className="flex h-11 items-center gap-[0.625rem] px-2 text-[#a4a4a2]">
+                <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[#262626]">
+                  Y
+                </span>
+                Your profile
+              </p>
             )}
           </div>
         </nav>
@@ -1420,23 +1386,6 @@ export function ConsoleDemo() {
           );
         })}
       </nav>
-      {editing !== undefined && (
-        <Dialog
-          title="Edit profile"
-          confirm="Save changes"
-          ready={!!editing.trim()}
-          onConfirm={() => setProfile(editing.trim())}
-          onClose={() => setEditing(undefined)}
-        >
-          <Field
-            label="Full name"
-            autoFocus
-            value={editing}
-            maxLength={100}
-            onChange={(e) => setEditing(e.target.value)}
-          />
-        </Dialog>
-      )}
       {/* in the empty part of the sidebar, where it covers nothing */}
       {toast && (
         <div className="absolute bottom-[3.75rem] left-3 z-20 w-[12rem] max-lg:hidden">

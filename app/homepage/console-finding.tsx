@@ -200,7 +200,7 @@ export function FindingPane({
           steps: f.steps.join("\n"),
         }}
       />
-      <section className="py-4">
+      <section className="py-4 lg:py-2">
         <Head>Root cause</Head>
         <p className="leading-[1.5]">{f.rootCause}</p>
       </section>
@@ -225,7 +225,7 @@ export function FindingPane({
       )}
 
       {f.code && (
-        <section className="mt-4">
+        <section className="mt-4 lg:mt-2">
           <Head>Code</Head>
           <div className="mt-1">
             <Excerpt code={f.code} />

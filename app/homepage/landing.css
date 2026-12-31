@@ -764,6 +764,19 @@ html[data-signed-in] .landing .bar .for-members {
     line-height: 1.35;
     color: #a4a4a2;
   }
+  /* On a wide screen the wrong line of the first finding shows without scrolling. */
+  @media (width >= 64rem) {
+    .console-report .finding-content > section {
+      margin-top: 1rem;
+    }
+    .console-report .finding-impact,
+    .console-report .reproduction-steps {
+      margin-top: 0.5rem;
+    }
+    .console-report .finding-comparison {
+      margin-top: 0.25rem;
+    }
+  }
   .console-report .finding-observed p {
     color: var(--color-danger);
   }

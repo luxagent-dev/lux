@@ -66,7 +66,11 @@ export const agents: Agent[] = [
 
 /** Newest first. */
 export const findings: Finding[] = [
-  story,
+  {
+    ...story,
+    // the line that is wrong shows without scrolling
+    code: { ...story.code!, from: 21, lines: story.code!.lines.slice(2) },
+  },
   {
     id: "SUN-66",
     severity: "High",

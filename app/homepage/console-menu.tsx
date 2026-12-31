@@ -57,14 +57,16 @@ export function Menu({
 
 export function Submenu({
   label,
+  className = "",
   children,
 }: {
   label: string;
+  className?: string;
   children: ReactNode;
 }) {
   return (
     <Dropdown.Sub>
-      <Dropdown.SubTrigger className={item}>
+      <Dropdown.SubTrigger className={`${item} ${className}`}>
         {label}
         <Icon name="chevron" className="ml-auto size-4 text-[#858585]" />
       </Dropdown.SubTrigger>
