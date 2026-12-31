@@ -386,6 +386,67 @@ test("the build never gets the Vercel token, and private files cross only encryp
       assert(step.with.key.startsWith("queue-sealed-"));
 });
 
+test("cleanup tries both encrypted files and retries only the ones left", async () => {
+  const { jobs } = parse(
+    await readFile(".github/workflows/queue-integration.yml", "utf8"),
+  );
+  const step = jobs["remove-sealed"].steps[0];
+  const cwd = await mkdtemp(join(tmpdir(), "lux-cleanup-"));
+  try {
+    for (const failure of ["once", "always", "list", "none"]) {
+      const result = spawnSync(
+        "bash",
+        [
+          "-e",
+          "-c",
+          `
+        rm -f tried
+        touch 11 22
+        sleep() { :; }
+        gh() {
+          if [ "$3" = DELETE ]; then
+            id="\${4##*/}"
+            echo "$id"
+            if [ "$id" = 11 ] && [ "$FAIL" != none ] && { [ "$FAIL" = always ] || [ ! -f tried ]; }; then
+              touch tried
+              echo "HTTP 502" >&2
+              return 1
+            fi
+            rm "$id"
+          else
+            if [ "$FAIL" = list ] && [ ! -f 22 ]; then return 1; fi
+            for id in 11 22; do
+              if [ -f "$id" ]; then echo "$id"; fi
+            done
+          fi
+        }
+        ${step.run}
+      `,
+        ],
+        {
+          cwd,
+          env: { NODE_ENV: "test", FAIL: failure, PATH: "/usr/bin:/bin" },
+          encoding: "utf8",
+          timeout: 5000,
+        },
+      );
+      assert.equal(
+        result.status,
+        failure === "once" || failure === "none" ? 0 : 1,
+        result.stderr,
+      );
+      assert.deepEqual(
+        result.stdout.match(/^\d+$/gm),
+        failure === "list" || failure === "none"
+          ? ["11", "22"]
+          : ["11", "22", "11"],
+      );
+    }
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
 // A stalled download may be tried once more. A file that fails its check may not.
 test("only the download of the encrypted build is tried a second time", async () => {
   const { jobs } = parse(
