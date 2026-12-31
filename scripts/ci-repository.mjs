@@ -141,7 +141,9 @@ try {
   const passed = await Promise.all([
     run(["--test", "--test-concurrency=1", ...automationTests], url),
     run(["--test", "test/repository-investigation.test.ts"], url),
-    run(["test/repository-finding-browser.ts"], url),
+    run(["test/repository-finding-browser.ts"], url).then(
+      async (found) => (await run(["test/docs-pictures.ts"], url)) && found,
+    ),
     // One after the other. A fourth test at once slows the schedule timing
     // checks in enterprise-directory.ts below their limit.
     run(["test/connect-repository-browser.ts"], url).then(
