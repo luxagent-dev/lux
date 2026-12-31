@@ -36,7 +36,25 @@ test("the schedule queue starts each recorded time at most once", async (t) => {
   t.after(() => storage.close());
   const github = publicGithub({ "acme/shop": ["main", "next"] });
   t.after(() => github.restore());
-  process.env.LUX_HOSTED_ANTHROPIC_API_KEY = "sk-ant-offline-test";
+  const settings = {
+    // Agents on local workers need no provider, so more than the hosted limit
+    // can start in one test.
+    LUX_RUNTIME: "local",
+    LUX_HOSTED_ANTHROPIC_API_KEY: "sk-ant-offline-test",
+    NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_offline",
+    CLERK_SECRET_KEY: "sk_test_offline",
+    CLERK_WEBHOOK_SIGNING_SECRET: "offline",
+    CRON_SECRET: "offline",
+  };
+  const previous = Object.keys(settings).map(
+    (key) => [key, process.env[key]] as const,
+  );
+  t.after(() => {
+    for (const [key, value] of previous)
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+  });
+  Object.assign(process.env, settings);
   const transport = globalThis.fetch;
   t.mock.method(
     globalThis,

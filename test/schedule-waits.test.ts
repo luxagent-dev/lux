@@ -138,8 +138,11 @@ async function checkObservations(f: Awaited<ReturnType<typeof pageFixture>>) {
   assert.equal(Number(edited[0]!.observed_since), due);
   assert.equal(Number(edited[1]!.observed_since), due + 180000);
   assert.notDeepEqual(edited[1]!.revision, retry.revision);
-  await captureScheduleWaits(pool, due + 300001);
-  assert.equal(Number((await waits())[0]!.observed_since), due + 300001);
+  // One missed dispatch keeps the wait. A longer gap does not.
+  await captureScheduleWaits(pool, due + 330000);
+  assert.equal(Number((await waits())[0]!.observed_since), due);
+  await captureScheduleWaits(pool, due + 480001);
+  assert.equal(Number((await waits())[0]!.observed_since), due + 480001);
   await requestAccountDeletion(new PostgresStore(owner, pool));
   assert.deepEqual(
     (await waits()).map((row) => row.owner),
@@ -147,16 +150,16 @@ async function checkObservations(f: Awaited<ReturnType<typeof pageFixture>>) {
   );
 
   await store.update("agent", id, { archivedAt: new Date().toISOString() });
-  await captureScheduleWaits(pool, due + 360000);
+  await captureScheduleWaits(pool, due + 540000);
   assert.deepEqual(await waits(), []);
   const disabled = await f.save("agent", schedule);
-  await captureScheduleWaits(pool, due + 420000);
+  await captureScheduleWaits(pool, due + 600000);
   assert.equal((await waits())[0]!.agent_id, disabled);
   await store.update("agent", disabled, {
     cronExpression: undefined,
     intervalMinutes: 0,
   });
-  await captureScheduleWaits(pool, due + 480000);
+  await captureScheduleWaits(pool, due + 660000);
   assert.deepEqual(await waits(), []);
   await captureScheduleWaits(pool, due + 3600000);
   assert.equal((await waits())[0]!.agent_id, future);
