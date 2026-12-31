@@ -4,6 +4,7 @@ import {
   reviewPublications,
   matchesPublication,
   type PublishedPull,
+  type ReviewContext,
 } from "./review-publications.ts";
 import { oldestReviewFirst } from "./review-order.ts";
 import * as z from "zod";
@@ -90,7 +91,10 @@ export type Review = {
   mergeBlocker?: string;
   checked?: boolean;
   author?: string;
-  publication?: { findingId: string; current: boolean };
+  publication?: Partial<ReviewContext> & {
+    findingId: string;
+    current: boolean;
+  };
   evidence: ReviewEvidence | null;
 };
 export type ReviewFeed = {
@@ -289,6 +293,8 @@ export async function listReviews(
         ...(publications && {
           publication: {
             findingId: publications.get(pr.number)!.finding_id,
+            project: publications.get(pr.number)!.project,
+            severity: publications.get(pr.number)!.severity,
             current: publications.get(pr.number)!.commit_sha === pr.head.sha,
           },
         }),

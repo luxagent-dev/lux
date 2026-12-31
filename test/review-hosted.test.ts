@@ -221,7 +221,14 @@ test(
           ],
         );
       await insert("run", source, { state: "completed" });
-      await insert("finding", finding, { runId: source, status: "confirmed" });
+      const reviewProjectId = randomUUID();
+      await insert("project", reviewProjectId, { name: "Checkout" });
+      await insert("finding", finding, {
+        runId: source,
+        status: "confirmed",
+        projectId: reviewProjectId,
+        severity: "high",
+      });
       for (const number of [3, 5, 6, 7]) {
         const run = randomUUID();
         await insert("run", run, {
@@ -242,6 +249,8 @@ test(
       assert.equal(list.status, 200);
       const feed = await list.json();
       assert.equal(feed.bugs.length, 2);
+      assert.equal(feed.bugs[0].publication.project, "Checkout");
+      assert.equal(feed.bugs[0].publication.severity, "high");
       assert.deepEqual(
         feed.bugs.map((pr: { id: string }) => pr.id),
         ["3", "7"],
