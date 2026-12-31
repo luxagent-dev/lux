@@ -175,6 +175,7 @@ export async function checkFixesAfterDeploy(
       `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding'
        AND data ? 'fixRequest' AND NOT (data->'fixRequest' ? 'settledAt')
        AND NOT (data->'fixRequest' ? 'autoCheckedAt') AND data->>'projectId'=$2
+       AND NOT (data->'fixRequest' ? 'mergedRevision')
        AND NOT data ? 'pullRequest'
        ORDER BY data#>>'{fixRequest,requestedAt}' LIMIT $3`,
       [store.owner, projectId, DEPLOY_FIX_CHECK_LIMIT],
