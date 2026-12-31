@@ -25,8 +25,11 @@ const policies = {
 export function workspaceAccess(
   method: string,
   guidePath: string,
+  prefix: "/api" | "/api/v1" = "/api",
 ): WorkspaceAccess {
-  const path = `/api${guidePath.replace(/\{\w+\}/g, "00000000-0000-4000-8000-000000000000")}`;
+  const path =
+    prefix +
+    guidePath.replace(/\{\w+\}/g, "00000000-0000-4000-8000-000000000000");
   if (actsForPerson(path)) return "person";
   const roles = workspaceRoles.filter((role) =>
     rolePermissions[role].includes(workspacePermission(method, path, role)),
@@ -35,7 +38,7 @@ export function workspaceAccess(
     roles.map((role) => policyOperation(method, path, role)).filter(Boolean),
   );
   if (found.size > 1)
-    throw new Error(`${method} ${guidePath} falls under several policies.`);
+    throw new Error(`${method} ${path} falls under several policies.`);
   const [policy] = [...found];
   return policy ? { roles, policy: policies[policy] } : { roles };
 }
