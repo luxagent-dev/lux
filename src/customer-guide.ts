@@ -821,7 +821,7 @@ export const customerGuide = {
       "GET",
       "/operator/overview",
       "observe",
-      "Read whether production Lux is healthy: a status headline, request, error and latency series, grouped recent errors and warnings, synthetic check results, metered database compute hours against their daily budget, background work and run activity, with the runs Lux could not finish counted by reason. No check starts a run, so a healthy status does not show that runs work: read work.data.runs.lastSucceededAt for when one last succeeded, and synthetics.data.latest.full.checkedAt for when the API, MCP and sign-in were last checked. window is 15m, 1h (default), 6h, 24h or 7d. Results are cached for 10 seconds to 5 minutes by window. Requires a platform operator and observe scope.",
+      "Read whether production Lux is healthy: a status headline, request, error and latency series, grouped recent errors and warnings, synthetic check results, metered database compute hours against their daily budget, background work and run activity, with the runs Lux could not finish counted by reason. Traffic includes p50, p95 and p99 latency. The comparison covers the same elapsed portion of the preceding window. Server failures are grouped by status and route where available. Current job samples include agent IDs, states and start times. No check starts a run, so a healthy status does not show that runs work: read work.data.runs.lastSucceededAt for when one last succeeded, and synthetics.data.latest.full.checkedAt for when the API, MCP and sign-in were last checked. window is 15m, 1h (default), 6h, 24h or 7d. Results are cached for 10 seconds to 5 minutes by window. Requires a platform operator and observe scope.",
     ],
     [
       "GET",
