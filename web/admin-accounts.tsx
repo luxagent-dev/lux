@@ -130,6 +130,8 @@ export default function AdminAccounts({
           </div>
           {shown.map((account) => {
             const { usedCents, monthlyCents, concurrentRuns } = account.limits;
+            const spent = moneyText(usedCents);
+            const limit = moneyText(monthlyCents);
             const mins =
               account.lastActiveAt && now
                 ? Math.max(
@@ -158,13 +160,12 @@ export default function AdminAccounts({
                 <div className="account-spend" role="cell">
                   <Detail
                     className="account-budget"
-                    label={account.name + " spending"}
+                    label={`${account.name} spending, ${spent} of ${limit}`}
                     info={
                       <Budget used={usedCents} limit={monthlyCents} now={now} />
                     }
                   >
-                    {moneyText(usedCents)}{" "}
-                    <span>of {moneyText(monthlyCents)}</span>
+                    {spent} <span>of {limit}</span>
                     <span className="account-track">
                       <span
                         style={{

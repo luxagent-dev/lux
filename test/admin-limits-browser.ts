@@ -307,10 +307,46 @@ try {
   // Neither company has run anything yet.
   for (const name of ["Acme Trading", "Other Company"])
     await row(name).getByText("$0.00 of $100.00").waitFor();
+  const spending = async (name: string) => {
+    const amount = await row(name).locator(".account-budget").innerText();
+    await row(name)
+      .getByRole("button", {
+        name: `${name} spending, ${amount.trim()}`,
+        exact: true,
+      })
+      .waitFor();
+  };
+  await spending(ana.email);
+  await spending("Acme Trading");
   await audit(page, "accounts");
+  const types = page.getByRole("group", { name: "Account type" });
+  const search = page.getByLabel("Find an account");
   // An intrinsically sized action column used to shift personal rows on phones.
   for (const width of [1440, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
+    const tabs = await types.getByRole("button").evaluateAll((items) =>
+      items.map((item) => {
+        const { left, right } = item.getBoundingClientRect();
+        return { left, right };
+      }),
+    );
+    assert.equal(tabs.length, 3);
+    assert(tabs[0]!.left >= 0 && tabs[2]!.right <= width);
+    for (const [index, tab] of tabs.slice(1).entries())
+      assert(tab.left - tabs[index]!.right >= 8);
+    if (width < 1024) {
+      await search.click();
+      await search.pressSequentially("ANA@");
+      await types.getByRole("button", { name: "Companies 0" }).waitFor();
+      await row(ana.email).waitFor();
+      assert.equal(await row("Acme Trading").count(), 0);
+      await button(page, "Clear search").click();
+      assert.equal(await search.inputValue(), "");
+      assert(
+        await search.evaluate((field) => field === document.activeElement),
+      );
+      await row("Acme Trading").waitFor();
+    }
     const geometry = await page
       .locator(".account-row:not(.admin-labels)")
       .evaluateAll((rows) =>
@@ -338,7 +374,6 @@ try {
     }
   }
   await page.setViewportSize({ width: 1440, height: 900 });
-  const types = page.getByRole("group", { name: "Account type" });
   await types.getByRole("button", { name: /Companies/ }).click();
   await page.getByLabel("Find an account").fill("ANA@");
   await types.getByRole("button", { name: "Companies 0" }).waitFor();
@@ -360,6 +395,7 @@ try {
   await audit(page, "account-limits");
   await save(page, "Change limits", "Paid plan");
   await row(ana.email).getByText("of $250.00").waitFor();
+  await spending(ana.email);
   const own = (await call(ana, "GET", "/account")).body;
   assert.match(JSON.stringify(own), /"monthlyCents":25000/);
   await page.getByLabel("Find an account").fill("");
@@ -368,6 +404,7 @@ try {
   await page.getByLabel("Most they can spend each month (USD)").fill("800");
   await save(page, "Change limits", "Contract signed");
   await row("Acme Trading").getByText("$0.00 of $800.00").waitFor();
+  await spending("Acme Trading");
   await row("Other Company").getByText("$0.00 of $100.00").waitFor();
   await page.getByLabel("Find an account").fill("nobody@");
   await page.getByText(/No account matches/).waitFor();

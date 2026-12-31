@@ -16045,6 +16045,15 @@ fieldset.fix-settings {
   .admin-main input {
     font-size: var(--text-lg);
   }
+  .admin-directory .admin-bar .arc-search input {
+    font-size: var(--text-console);
+  }
+  /* Keep the field at 16px on iPhones to avoid zooming on focus. */
+  @supports (-webkit-touch-callout: none) {
+    .admin-directory .admin-bar .arc-search input {
+      font-size: var(--text-lg);
+    }
+  }
   .account-row,
   .limit-row,
   .change-row,
@@ -16089,6 +16098,9 @@ fieldset.fix-settings {
   background: var(--console-raised);
   padding: var(--space-1);
   border-radius: var(--radius-frame);
+}
+.admin-directory .admin-bar .admin-tabs {
+  gap: var(--space-2);
 }
 .admin-shell .admin-tabs button {
   flex: 1 0 auto;
@@ -16697,7 +16709,7 @@ fieldset.fix-settings {
 .admin-list .account-spend .account-budget {
   display: block;
   color: inherit;
-  font: inherit;
+  font-weight: inherit;
 }
 .account-budget .account-track {
   display: block;
