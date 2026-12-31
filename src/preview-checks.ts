@@ -36,6 +36,7 @@ import { checkPictureUrl } from "./check-pictures.ts";
 import { runCost } from "./costs.ts";
 import type { Picture } from "./picture-frame.ts";
 import { runFinished } from "./run-transitions.ts";
+import { claimTogether } from "./settled.ts";
 import { activeLuxTest } from "./self-test.ts";
 
 // A preview check tests one pull request commit on its preview deployment and
@@ -736,19 +737,23 @@ export async function advancePreviewChecks(
   deadline = Date.now() + 15000,
 ) {
   let advanced = 0;
-  while (advanced < limit && Date.now() < deadline) {
+  const claim = async (busy: string[]) => {
+    if (Date.now() >= deadline) return;
     // The lease keeps a second worker off this check while GitHub responds.
     // created_at order lets the newest commit go last and replace the others.
-    const check = (
+    return (
       await database().query(
         `UPDATE lux_preview_checks SET next_attempt_at=now()+interval '${LEASE}' WHERE id=(
            SELECT c.id FROM lux_preview_checks c WHERE c.next_attempt_at<=now() AND ${READY}
+           AND NOT c.owner=ANY($1::text[])
            ORDER BY c.created_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *`,
+        [busy],
       )
     ).rows[0] as Check | undefined;
-    if (!check) break;
+  };
+  const step = (check: Check) => {
     advanced++;
-    await withLogContext({ owner: check.owner }, async () => {
+    return withLogContext({ owner: check.owner }, async () => {
       const store = new PostgresStore(check.owner);
       const advance = {
         waiting: advanceWaiting,
@@ -760,7 +765,14 @@ export async function advancePreviewChecks(
         log.error("A preview check needs another attempt.", check.id, error),
       );
     });
-  }
+  };
+  // One customer's checks stay in order. The other customers don't wait while
+  // GitHub answers for them. A start holds a database connection, so keep some
+  // free for other work.
+  await claimTogether(limit, claim, step, {
+    group: (check) => check.owner,
+    atOnce: 3,
+  });
   return advanced;
 }
 

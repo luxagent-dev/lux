@@ -1314,7 +1314,7 @@ export const customerGuide = {
       "GET",
       "/runs/{id}",
       "read",
-      "State, worker expiry, actions used, sessionsStarted, findings, coverage, resources, evidence summaries. To follow a live run, pass after (the newest createdAt among the events and evidence you hold): events and evidence then hold only records saved at or after it, and recordsDigest is the hex SHA-256 of all sorted event IDs joined by commas, then |, then all sorted evidence IDs joined by commas. Read without after again when your merged IDs do not match it. With view=results, the answer holds only the run, its findings, and the evidence its tools saved: no activity, model steps, coverage, resources, or cost.",
+      "State, worker expiry, actions used, sessionsStarted, findings, coverage, resources, evidence summaries. To follow a live run, pass after (the newest createdAt among the events and evidence you hold): events and evidence then hold only records saved at or after it, and recordsDigest is the hex SHA-256 of all sorted event IDs joined by commas, then |, then all sorted evidence IDs joined by commas. Read without after again when your merged IDs do not match it. With view=results, the answer holds only the run, its findings, and the evidence its tools saved: no activity, model steps, coverage, resources, cost, or prompts (the instructions Lux gave its agent).",
     ],
     [
       "GET",
