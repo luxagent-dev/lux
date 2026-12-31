@@ -13305,12 +13305,6 @@ body {
   min-width: 0;
   max-width: 100%;
 }
-/* Use the gap for the hit area without moving the labels. */
-.run-filter.arc-filter button::before {
-  content: "";
-  position: absolute;
-  inset: 0 calc(var(--space-1) * -0.75);
-}
 .arc-filter button {
   cursor: pointer;
 }
@@ -15052,6 +15046,7 @@ body input[type="number"]::-webkit-outer-spin-button {
   border: 0;
 }
 .run-actions {
+  min-height: var(--control-height-md);
   min-width: 0;
   margin-left: auto;
 }

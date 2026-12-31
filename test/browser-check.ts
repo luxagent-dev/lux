@@ -355,6 +355,62 @@ try {
     receipts.push({ check: "run-columns", edges });
     await page.close();
   }
+  // Check text spacing on desktop and the full tap target on touch screens.
+  for (const hasTouch of [false, true]) {
+    const page = await browser.newPage({
+      viewport: { width: hasTouch ? 390 : 1440, height: 900 },
+      hasTouch,
+    });
+    await page.goto(`${app.origin}/#search`);
+    const tabs = page.getByRole("group", { name: "Show" }).getByRole("button");
+    await tabs.first().waitFor();
+    assert.equal(await tabs.count(), 5);
+    await page.evaluate(() => document.fonts.ready);
+    if (hasTouch) {
+      for (const tab of await tabs.all()) {
+        await tab.scrollIntoViewIfNeeded();
+        const reachable = await tab.evaluate((button) => {
+          const box = button.getBoundingClientRect();
+          return (
+            box.width >= 44 &&
+            box.height >= 44 &&
+            [-21, 21].every((offset) =>
+              button.contains(
+                document.elementFromPoint(
+                  box.left + box.width / 2 + offset,
+                  box.top + box.height / 2,
+                ),
+              ),
+            )
+          );
+        });
+        assert.ok(
+          reachable,
+          `${await tab.innerText()} needs a 44px tap target`,
+        );
+      }
+      receipts.push({ check: "filter-tab-touch" });
+    } else {
+      const labels = await tabs.evaluateAll((buttons) =>
+        buttons.map((button) => {
+          const range = document.createRange();
+          range.selectNodeContents(button.querySelector("span:last-child")!);
+          const { left, right } = range.getBoundingClientRect();
+          return { left, right };
+        }),
+      );
+      const gaps = labels
+        .slice(1)
+        .map((tab, index) => Math.round(tab.left - labels[index]!.right));
+      assert.equal(
+        new Set(gaps).size,
+        1,
+        `Uneven tab gaps: ${gaps.join(", ")}`,
+      );
+      receipts.push({ check: "filter-tab-spacing", gaps });
+    }
+    await page.close();
+  }
   await writeFile(
     `${output}/receipt.json`,
     JSON.stringify(
