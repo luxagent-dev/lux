@@ -9,7 +9,10 @@ import {
   FindingEvidence,
   FindingLog,
 } from "./finding-evidence.tsx";
-import { describeEvidence, timeOfDay, type RequestFn } from "./model.ts";
+import { Link } from "@cloudflare/kumo/components/link";
+import { runLogHref } from "./run-logs.tsx";
+import { clock } from "./run-log-timeline.tsx";
+import { describeEvidence, type RequestFn } from "./model.ts";
 
 import { StatusBadge } from "./ui.tsx";
 import { FindingText, ReproductionSteps } from "./finding-links.tsx";
@@ -189,14 +192,28 @@ export function FindingContent({
             <EvidenceGallery evidence={shots} title={finding.title} />
           ) : !shots.length && !recording && requests.length > 1 ? (
             <section className="run-requests">
-              <h3>Requests ({requests.length})</h3>
-              {requests.slice(0, 5).map((item) => {
+              <h3>
+                Requests (
+                {requests.length > 5
+                  ? `5 of ${requests.length}`
+                  : requests.length}
+                )
+              </h3>
+              {requests.slice(0, 5).map((item, index) => {
                 const facts = describeEvidence(item);
                 return (
                   <div key={item.id}>
-                    <time dateTime={item.createdAt}>
-                      {timeOfDay(item.createdAt)}
-                    </time>
+                    <span>
+                      <Link
+                        href={runLogHref(finding.runId, finding.id, item.id)}
+                        aria-label={`Open request ${index + 1}, record ${item.id}`}
+                      >
+                        #{index + 1} · {item.id.slice(0, 8)}
+                      </Link>
+                      <time dateTime={item.createdAt}>
+                        {clock(item.createdAt)}
+                      </time>
+                    </span>
                     <span>
                       {facts.action}{" "}
                       {facts.target === "Target not saved" ? "" : facts.target}

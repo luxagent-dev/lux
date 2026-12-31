@@ -15315,6 +15315,20 @@ body input[type="number"]::-webkit-outer-spin-button {
   }
 }
 
+.run-requests time {
+  display: block;
+  color: var(--color-kumo-subtle);
+}
+.run-requests a {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: underline;
+}
+@media (max-width: 1023px) {
+  .run-requests a {
+    min-height: var(--space-10);
+  }
+}
 .run-requests > div {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);

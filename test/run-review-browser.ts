@@ -142,6 +142,20 @@ try {
     );
     for (const old of [/Reported/, /Confirmed/, /Suspected/])
       assert.equal(await page.getByText(old).count(), 0);
+    const marks = page.locator(".run-finding-option [data-run-severity] svg");
+    assert.equal(await marks.count(), 3);
+    assert.equal(
+      new Set(
+        await marks.evaluateAll((nodes) => nodes.map((node) => node.innerHTML)),
+      ).size,
+      3,
+    );
+    assert.equal(
+      await page
+        .locator(".finding-report-meta [data-run-severity]")
+        .getAttribute("data-run-severity"),
+      "high",
+    );
     // The spend bar shows the share of the limit in color.
     const spend = page.getByRole("meter", {
       name: "Estimated cost",
@@ -302,6 +316,32 @@ try {
     assert.deepEqual(errors, []);
     await page.close();
   }
+  // Two identical responses in the same second must lead to different records.
+  const retry = app.store.insert("evidence", {
+    runId: run.id,
+    phase: "explore",
+    kind: "http",
+    contextId: run.id,
+    action: evidence.action,
+    observation: evidence.observation,
+  });
+  app.store.update("finding", finding.id, {
+    evidenceIds: [evidence.id, retry.id],
+  });
+  const requestsPage = await newPage();
+  await requestsPage.goto(`${app.origin}/#run/${run.id}`);
+  const links = requestsPage.locator(".run-requests a");
+  await links.nth(1).waitFor();
+  assert.equal(new Set(await links.allTextContents()).size, 2);
+  for (const record of [evidence, retry]) {
+    assert.equal(
+      await links
+        .filter({ hasText: record.id.slice(0, 8) })
+        .getAttribute("href"),
+      `#logs/${run.id}?finding=${finding.id}&record=${record.id}`,
+    );
+  }
+  await requestsPage.close();
   const screenshotPage = await newPage({
     viewport: { width: 480, height: 280 },
   });
