@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AnimatePresence,
   animate,
@@ -13,6 +13,7 @@ import {
   type Transition,
   type Variants,
 } from "motion/react";
+import { useReducedMotion as useMotionPreference } from "../../../app/homepage/motion";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./animated-counter.module.css";
 
@@ -126,7 +127,9 @@ function Glyph({
   position,
   digit,
   base,
+  decorative,
 }: {
+  decorative?: boolean;
   position: MotionValue<number>;
   digit: number;
   base: number;
@@ -144,9 +147,10 @@ function Glyph({
     <motion.span
       className={styles.glyph}
       aria-hidden="true"
+      data-face={decorative ? digit : undefined}
       style={{ y, opacity }}
     >
-      {digit}
+      {decorative ? null : digit}
     </motion.span>
   );
 }
@@ -175,12 +179,20 @@ export function useRollDirection(value: number) {
 export function DigitFaces({
   position,
   base = 10,
+  decorative,
 }: {
+  decorative?: boolean;
   position: MotionValue<number>;
   base?: number;
 }) {
   return DIGITS.slice(0, base).map((item) => (
-    <Glyph key={item} position={position} digit={item} base={base} />
+    <Glyph
+      decorative={decorative}
+      key={item}
+      position={position}
+      digit={item}
+      base={base}
+    />
   ));
 }
 
@@ -197,10 +209,13 @@ function turn(
     state.revealed = true;
     return;
   }
-  state.target +=
-    direction < 0 && state.revealed
-      ? -((state.digit - digit + base) % base)
-      : (digit - state.digit + base) % base;
+  // On reversal, start at the visible position, even halfway through a carry.
+  const current = position.get();
+  const forward = (((digit - current) % base) + base) % base;
+  state.target = Math.round(
+    current +
+      (direction < 0 && state.revealed && forward ? forward - base : forward),
+  );
   state.digit = digit;
   if (reduced) position.jump(state.target);
   else
@@ -335,6 +350,84 @@ export function RollingDigit({
       <span className={styles.sizer}>{digit}</span>
       <DigitFaces position={position} base={base} />
     </>
+  );
+}
+
+/** Mount the ten decorative faces only while this place is changing. */
+function ReadoutDigit({
+  digit,
+  direction,
+}: {
+  digit: number;
+  direction: number;
+}) {
+  const position = useMotionValue(digit);
+  const wheel = useRef({ digit, target: digit, revealed: true });
+  const [moving, setMoving] = useState(false);
+  const filter = useTransform(position, (v) =>
+    Number.isInteger(v)
+      ? "none"
+      : `blur(${Math.abs(Math.sin(Math.PI * v)) * 0.75}px)`,
+  );
+  useLayoutEffect(() => {
+    if (wheel.current.digit === digit) return;
+    setMoving(true);
+    turn(position, wheel.current, {
+      digit,
+      direction,
+      reduced: false,
+      transition: {
+        duration: 0.19,
+        ease: "easeOut",
+        onComplete: () => setMoving(false),
+      },
+    });
+  }, [digit, direction, position]);
+  return (
+    <span className={styles.place}>
+      <span className={moving ? styles.sizer : undefined}>{digit}</span>
+      {moving && (
+        <span aria-hidden="true">
+          <motion.span className={styles.faces} style={{ filter }}>
+            <DigitFaces position={position} decorative />
+          </motion.span>
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** Use the underlying quantity for direction and the caller's exact text for display and copy. */
+export function Readout({
+  value,
+  text = String(value),
+}: {
+  value: number;
+  text?: string;
+}) {
+  const direction = useRollDirection(value);
+  const reduced = useMotionPreference();
+  // Keep integer places anchored at the decimal point when precision changes.
+  const decimal = text.indexOf(".");
+  let place = (
+    text.slice(0, decimal < 0 ? text.length : decimal).match(/[0-9]/g) ?? []
+  ).length;
+  return (
+    <span className={styles.readout}>
+      {reduced
+        ? text
+        : Array.from(text, (char) =>
+            /[0-9]/.test(char) ? (
+              <ReadoutDigit
+                key={--place}
+                digit={Number(char)}
+                direction={direction}
+              />
+            ) : (
+              char
+            ),
+          )}
+    </span>
   );
 }
 
