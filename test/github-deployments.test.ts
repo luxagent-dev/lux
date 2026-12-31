@@ -511,6 +511,27 @@ test("repository connection returns to the review queue without changing agent s
   );
   const id = randomUUID();
   assert.equal(githubReturnDestination(id, "reviews").hash, `#agent/${id}`);
+  const project = randomUUID();
+  for (const outcome of [
+    "connected",
+    "failed",
+    "restart",
+    "cancelled",
+  ] as const) {
+    const result = connectionDestination(
+      githubReturnDestination(undefined, "fixes-" + project, outcome),
+      "northwind",
+    );
+    assert.equal(result.hash, "#workspace/automatic-fixes?detail=" + project);
+    assert.equal(
+      result.searchParams.get("github"),
+      outcome === "connected" ? null : outcome,
+    );
+  }
+  assert.equal(
+    githubReturnDestination(undefined, "fixes-" + project + "/bad").hash,
+    "#agents",
+  );
 });
 
 test("zero-padded GitHub installation IDs still require owner approval to disconnect", async () => {

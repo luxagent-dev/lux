@@ -1,3 +1,4 @@
+import { fixSettingsProject } from "../../../../../src/integration-workspace";
 import { withIntegrationWorkspace } from "../../workspace-request";
 import { withWorkspaceRequest } from "../../../../../src/workspace-request";
 import { currentIdentity } from "../../../../identity";
@@ -19,12 +20,13 @@ async function execute(request: NextRequest) {
       undefined,
       async (context) => context.owner,
     );
-    const returnTo = [
-      "reviews",
-      "checks",
-      "repositories",
-      "repositories-agents",
-    ].find((page) => page === request.nextUrl.searchParams.get("returnTo"));
+    const page = request.nextUrl.searchParams.get("returnTo");
+    const returnTo =
+      page && fixSettingsProject(page)
+        ? page
+        : ["reviews", "checks", "repositories", "repositories-agents"].find(
+            (item) => item === page,
+          );
     const restartFrom = request.nextUrl.searchParams.get("restartFrom");
     const { url, cookie } = installationStart(
       workspace,

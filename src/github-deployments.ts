@@ -2,6 +2,7 @@ import { verifyMergedPull } from "./fix-request.ts";
 import { notifyPull } from "./outcome-github.ts";
 import {
   ConnectionRestart,
+  fixSettingsProject,
   connectionState,
   githubRestartPage,
 } from "./integration-workspace.ts";
@@ -1267,6 +1268,11 @@ export function githubReturnDestination(
     return page;
   }
   const destination = new URL(appOrigin());
+  const project = fixSettingsProject(returnTo);
+  if (!agentId && project) {
+    destination.hash = "workspace/automatic-fixes?detail=" + project;
+    return destination;
+  }
   if (!agentId && (returnTo === "reviews" || returnTo === "checks")) {
     destination.hash = returnTo;
     return destination;
