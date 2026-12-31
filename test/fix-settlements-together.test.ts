@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { settleFixRequests } from "../src/fix-request.ts";
 import { pageFixture, person } from "./page-fixture.ts";
+import { workTogether } from "./work-together.ts";
 
 test("fix results of several customers are settled together", async (t) => {
   const f = await pageFixture();
@@ -48,19 +49,19 @@ test("fix results of several customers are settled together", async (t) => {
     for (const owner of owners.slice(1)) await add(owner);
     const open = new Set<string>();
     const reported: string[] = [];
-    let most = 0;
+    const reports = workTogether();
+    reports.expect(3);
     const report = async (store: { owner: string }, finding: string) => {
       assert(!open.has(store.owner), "One customer goes one at a time.");
       open.add(store.owner);
-      most = Math.max(most, open.size);
-      await new Promise((done) => setTimeout(done, 200));
+      await reports.work();
       open.delete(store.owner);
       reported.push(finding);
       if (finding === mine[0]) throw new Error("The tracker is down.");
     };
     assert.equal(await settleFixRequests(20, report), 5);
     assert.equal(open.size, 0);
-    assert.equal(most, 3);
+    assert.equal(reports.most, 3);
     assert.equal(await settled(), 5);
     assert.equal(new Set(reported).size, 5);
     assert.deepEqual(

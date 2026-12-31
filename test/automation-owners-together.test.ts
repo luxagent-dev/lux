@@ -12,6 +12,7 @@ import { missingServices } from "../src/hosted-runs.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { seal } from "../src/secrets.ts";
 import { verificationSettingsSchema } from "../src/verification-settings.ts";
+import { workTogether } from "./work-together.ts";
 
 test(
   "automatic checks of several customers start together",
@@ -21,8 +22,7 @@ test(
     for (const name of missingServices()) process.env[name] = "local-test";
     for (const method of ["log", "info", "warn", "error"] as const)
       t.mock.method(console, method, () => {});
-    let open = 0,
-      most = 0;
+    const checks = workTogether();
     const asked: string[] = [];
     t.mock.method(
       globalThis,
@@ -37,9 +37,7 @@ test(
           .get("authorization")!
           .replace("Bearer ", "");
         asked.push(key);
-        most = Math.max(most, ++open);
-        await new Promise((done) => setTimeout(done, 80));
-        open--;
+        await checks.work();
         return key === "sk-refused"
           ? new Response("{}", { status: 401 })
           : Response.json({ id: "model", object: "model" });
@@ -112,7 +110,9 @@ test(
         list: async () => [],
         destroy: async () => {},
       } as unknown as Parameters<typeof dispatch>[0];
+      checks.expect(3);
       await dispatch(host);
+      assert.equal(checks.most, 3);
       const starts = async () =>
         Promise.all(
           customers.map(
@@ -121,8 +121,7 @@ test(
           ),
         );
       assert.deepEqual(await starts(), [1, 1, 0, 1, 1, 1, 1], String(asked));
-      assert.equal(most, 3);
-      assert.equal(open, 0);
+      assert.equal(checks.open, 0);
       assert.deepEqual(
         asked.toSorted(),
         customers.map(({ key }) => key).toSorted(),

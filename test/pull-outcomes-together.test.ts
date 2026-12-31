@@ -6,6 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { refreshOutcomes } from "../src/outcome-refresh.ts";
 import { performanceDatabase } from "./performance-database.ts";
+import { workTogether } from "./work-together.ts";
 
 test("pull requests are refreshed together", async (t) => {
   const db = await performanceDatabase();
@@ -13,8 +14,8 @@ test("pull requests are refreshed together", async (t) => {
   const at = "2026-10-10T18:00:00Z";
   const asked: string[] = [];
   const open = new Set<number>();
-  let most = 0,
-    limited = false,
+  const answers = workTogether();
+  let limited = false,
     broken = 0;
   const request = (async (url: string) => {
     const [, kind, text] = /\/(pulls|issues)\/(\d+)/.exec(url)!;
@@ -22,8 +23,7 @@ test("pull requests are refreshed together", async (t) => {
     assert(!open.has(number), "One pull request goes one step at a time.");
     asked.push(`${kind} ${number}`);
     open.add(number);
-    most = Math.max(most, open.size);
-    await new Promise((done) => setTimeout(done, 80));
+    await answers.work();
     open.delete(number);
     if (limited)
       return new Response("{}", {
@@ -56,7 +56,7 @@ test("pull requests are refreshed together", async (t) => {
         [number],
       );
     asked.length = 0;
-    most = 0;
+    answers.expect(0);
   };
   const tick = (ms = 5000) =>
     refreshOutcomes(db.pool, Date.now() + ms, request);
@@ -68,9 +68,10 @@ test("pull requests are refreshed together", async (t) => {
     ).rows;
 
   await add([1, 2, 3, 4, 5]);
+  answers.expect(4);
   await tick();
   assert.equal(asked.length, 4);
-  assert.equal(most, 4);
+  assert.equal(answers.most, 4);
   assert.deepEqual(asked.toSorted(), [
     "pulls 1",
     "pulls 2",
@@ -87,7 +88,7 @@ test("pull requests are refreshed together", async (t) => {
   await add([7]);
   await tick();
   assert.deepEqual(asked, ["pulls 7", "issues 7"]);
-  assert.equal(most, 1);
+  assert.equal(answers.most, 1);
 
   // A failure is tried later. The others are done.
   await add([1, 2, 3, 4]);

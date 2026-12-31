@@ -9,6 +9,7 @@ import { processRunDataDeletions } from "../src/run-data-deletions.ts";
 import { digest } from "../src/secrets.ts";
 import { pageFixture, person } from "./page-fixture.ts";
 import { createServer } from "node:http";
+import { workTogether } from "./work-together.ts";
 
 test("run deletions of several customers go together", async (t) => {
   const f = await pageFixture();
@@ -16,8 +17,8 @@ test("run deletions of several customers go together", async (t) => {
   t.mock.method(console, "warn", () => {});
   const names = new Map<string, string>();
   const open = new Map<string, number>();
-  let most = 0,
-    refuse = "";
+  const lists = workTogether();
+  let refuse = "";
   const storage = createServer(async (request, response) => {
     const url = new URL(request.url!, "http://storage");
     const owner = names.get(
@@ -26,8 +27,7 @@ test("run deletions of several customers go together", async (t) => {
     if (request.method !== "GET" || !owner) return response.end();
     open.set(owner, (open.get(owner) ?? 0) + 1);
     assert.equal(open.get(owner), 1, "One customer goes one at a time.");
-    most = Math.max(most, open.size);
-    await new Promise((done) => setTimeout(done, 150));
+    await lists.work();
     open.delete(owner);
     response.setHeader("content-type", "application/xml");
     if (owner === refuse) response.statusCode = 403;
@@ -81,15 +81,17 @@ test("run deletions of several customers go together", async (t) => {
   try {
     const owners = [await customer(), await customer(), await customer()];
     for (const owner of owners) await remove(owner);
-    assert.equal(await processRunDataDeletions(3, Date.now() + 10000), 3);
-    assert.equal(most, 3);
+    lists.expect(3);
+    const done = await processRunDataDeletions(3, Date.now() + 10000);
+    assert.equal(lists.most, 3);
+    assert.equal(done, 3);
     for (const job of await jobs()) {
       assert.equal(job.state, "complete");
       assert.equal(job.lease_id, null);
     }
 
     // Two ticks at once don't do the same one, and one customer waits in turn.
-    most = 0;
+    lists.expect(2);
     for (const owner of [owners[0]!, owners[0]!, owners[1]!])
       await remove(owner);
     const both = await Promise.all([
@@ -98,7 +100,7 @@ test("run deletions of several customers go together", async (t) => {
     ]);
     assert.equal(both[0] + both[1], 3);
     assert((await jobs()).every((job) => job.state === "complete"));
-    assert.equal(most, 2);
+    assert.equal(lists.most, 2);
 
     // One that storage refuses is tried later. The others still finish.
     refuse = owners[0]!;

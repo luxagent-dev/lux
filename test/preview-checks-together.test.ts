@@ -10,6 +10,7 @@ import { agentSchema, projectSchema } from "../src/domain.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { advancePreviewChecks } from "../src/preview-checks.ts";
 import { seal } from "../src/secrets.ts";
+import { workTogether } from "./work-together.ts";
 
 test(
   "pull request checks of several customers go on together",
@@ -19,8 +20,8 @@ test(
     for (const method of ["log", "info", "warn", "error"] as const)
       t.mock.method(console, method, () => {});
     const busy = new Map<string, number>();
-    let most = 0,
-      mostEach = 0,
+    const answers = workTogether();
+    let mostEach = 0,
       down = "";
     const asked: string[] = [];
     t.mock.method(
@@ -41,11 +42,7 @@ test(
         asked.push(sha);
         busy.set(customer, (busy.get(customer) ?? 0) + 1);
         mostEach = Math.max(mostEach, busy.get(customer)!);
-        most = Math.max(
-          most,
-          [...busy.values()].reduce((a, b) => a + b, 0),
-        );
-        await new Promise((done) => setTimeout(done, 60));
+        await answers.work();
         busy.set(customer, busy.get(customer)! - 1);
         if (customer === down) return new Response("{}", { status: 503 });
         // Lux does not test forks, so each check ends after this answer.
@@ -137,10 +134,11 @@ test(
       assert.equal(await advancePreviewChecks(10, Date.now() - 1), 0);
       assert.equal(asked.length, 0);
       down = all[2]!.token;
+      answers.expect(3);
       assert.equal(await advancePreviewChecks(10, soon()), 7);
       assert.equal(asked.length, 7);
       assert.equal(new Set(asked).size, 7);
-      assert.equal(most, 3);
+      assert.equal(answers.most, 3);
       assert.equal(mostEach, 1);
       assert.deepEqual(
         asked.filter((sha) => [first, second, third].includes(sha)),
