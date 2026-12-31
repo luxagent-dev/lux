@@ -1,5 +1,6 @@
 "use client";
 
+import { Readout } from "./uiarc/animated-counter/animated-counter";
 import {
   useCallback,
   useContext,
@@ -387,6 +388,11 @@ function Timeline({
         : `${minutes / 60}h`;
   const stamp = (value: number | null | undefined) =>
     value === null || value === undefined ? "–" : duration(value);
+  const reading = (value: number | null | undefined) =>
+    value == null ? "–" : <Readout value={value} text={duration(value)} />;
+  const requests = (value: number = 0) => (
+    <Readout value={value} text={count.format(value)} />
+  );
   const describe = (cell: { passed: number; failed: number } | undefined) =>
     !cell || cell.passed + cell.failed === 0
       ? null
@@ -623,32 +629,32 @@ function Timeline({
               <Row
                 k="people"
                 label="People"
-                value={count.format(series.people[index] || 0)}
+                value={requests(series.people[index])}
               />
               {(series.clientErrors[index] || 0) > 0 && (
                 <Row
                   k="clientErrors"
                   label="Client errors"
-                  value={count.format(series.clientErrors[index]!)}
+                  value={requests(series.clientErrors[index])}
                 />
               )}
               {(series.serverErrors[index] || 0) > 0 && (
                 <Row
                   k="serverErrors"
                   label="Server errors"
-                  value={count.format(series.serverErrors[index]!)}
+                  value={requests(series.serverErrors[index])}
                 />
               )}
               {automated && (
                 <Row
                   k="automated"
                   label="Automated"
-                  value={count.format(series.automated[index] || 0)}
+                  value={requests(series.automated[index])}
                 />
               )}
               <hr />
-              <Row k="p95" label="p95" value={stamp(series.p95[index])} />
-              <Row k="p50" label="Median" value={stamp(series.p50[index])} />
+              <Row k="p95" label="p95" value={reading(series.p95[index])} />
+              <Row k="p50" label="Median" value={reading(series.p50[index])} />
               {sparse?.[index] && series.p95[index] !== null && (
                 <p className="overview-tooltip-note">
                   Too few requests to rely on
@@ -783,7 +789,10 @@ function Problems({
                     ))}
                   </span>
                   <span className="overview-count">
-                    {count.format(problem.count)}
+                    <Readout
+                      value={problem.count}
+                      text={count.format(problem.count)}
+                    />
                   </span>
                   <time dateTime={problem.lastSeen}>
                     {ago(problem.lastSeen, now)}
@@ -805,11 +814,21 @@ function Work({ work, now }: { work: Ready<"work">; now: number }) {
       <dl>
         <div>
           <dt>Runs in progress</dt>
-          <dd>{count.format(work.runs.active)}</dd>
+          <dd>
+            <Readout
+              value={work.runs.active}
+              text={count.format(work.runs.active)}
+            />
+          </dd>
         </div>
         <div>
           <dt>Runs paused or blocked</dt>
-          <dd>{count.format(work.runs.waiting)}</dd>
+          <dd>
+            <Readout
+              value={work.runs.waiting}
+              text={count.format(work.runs.waiting)}
+            />
+          </dd>
         </div>
         <div>
           <dt>Last reconciliation</dt>
@@ -825,7 +844,8 @@ function Work({ work, now }: { work: Ready<"work">; now: number }) {
           <div key={item.stage}>
             <dt>{STAGES[item.stage] || item.stage}</dt>
             <dd data-level={item.overdue ? "warning" : undefined}>
-              {count.format(item.pending)} waiting
+              <Readout value={item.pending} text={count.format(item.pending)} />{" "}
+              waiting
               {item.oldestAgeSeconds > 0 &&
                 ` · oldest ${age(item.oldestAgeSeconds)}`}
             </dd>
@@ -883,12 +903,24 @@ function Vitals({ data, now }: { data: Overview; now: number }) {
     <dl className="overview-vitals">
       <div>
         <dt>Requests from people</dt>
-        <dd>{people === null ? "–" : count.format(people)}</dd>
+        <dd>
+          {people === null ? (
+            "–"
+          ) : (
+            <Readout value={people} text={count.format(people)} />
+          )}
+        </dd>
         <dd>{time}</dd>
       </div>
       <div data-level={errors ? "problem" : undefined}>
         <dt>Server errors</dt>
-        <dd>{errors === null ? "–" : count.format(errors)}</dd>
+        <dd>
+          {errors === null ? (
+            "–"
+          ) : (
+            <Readout value={errors} text={count.format(errors)} />
+          )}
+        </dd>
         <dd>
           {errors === null
             ? time
@@ -899,7 +931,13 @@ function Vitals({ data, now }: { data: Overview; now: number }) {
       </div>
       <div>
         <dt>Latency p95</dt>
-        <dd>{p95 ? duration(p95.middle) : "–"}</dd>
+        <dd>
+          {p95 ? (
+            <Readout value={p95.middle} text={duration(p95.middle)} />
+          ) : (
+            "–"
+          )}
+        </dd>
         <dd>{p95 ? `Typical · slowest ${duration(p95.slowest)}` : time}</dd>
       </div>
       <div data-level={failing || stopped ? "problem" : undefined}>
@@ -917,8 +955,26 @@ function Vitals({ data, now }: { data: Overview; now: number }) {
       </div>
       <div>
         <dt>Runs started</dt>
-        <dd>{runs === null ? "–" : count.format(runs)}</dd>
-        <dd>{work ? `${count.format(work.runs.active)} in progress` : time}</dd>
+        <dd>
+          {runs === null ? (
+            "–"
+          ) : (
+            <Readout value={runs} text={count.format(runs)} />
+          )}
+        </dd>
+        <dd>
+          {work ? (
+            <>
+              <Readout
+                value={work.runs.active}
+                text={count.format(work.runs.active)}
+              />{" "}
+              in progress
+            </>
+          ) : (
+            time
+          )}
+        </dd>
       </div>
     </dl>
   );
