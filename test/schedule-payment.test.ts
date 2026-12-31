@@ -423,9 +423,31 @@ test("confirmation follows the current agents, workspace and request", async () 
   await stale({}, 0);
 });
 
+for (const source of ["default", "agent"]) {
+  test(`bulk changes identify the unchecked ${source} key`, async () => {
+    const { store, agent, keys, defaults } = fixture("vanilla", ["anthropic"]);
+    const key = { ...keys[0]!, id: "team", name: "Team", validated: false };
+    if (source === "agent") keys.push({ ...key, is_default: false });
+    else keys[0] = key;
+    const before = await store.update("agent", agent.id, {
+      execution: "local_worker",
+      connectorId: randomUUID(),
+      providerKeyId: source === "agent" ? key.id : undefined,
+    });
+    await assert.rejects(
+      request(store, path, { ...bulk, model: "claude-opus-5-5" }),
+      { code: "anthropic_key_required", message: /billing key "team"/ },
+    );
+    assert.deepEqual(defaults, []);
+    assert.deepEqual(await store.get("agent", agent.id), before);
+  });
+}
+
 test("provider keys are checked before listing schedules", async () => {
   const { store, agent, defaults } = fixture();
   await assert.rejects(request(store, path, bulk), /needs an OpenAI key/);
+  assert.deepEqual(defaults, []);
+  assert.deepEqual(await store.get("agent", agent.id), agent);
   delete process.env.LUX_HOSTED_ANTHROPIC_API_KEY;
   try {
     await assert.rejects(request(store, path, bulk), /needs an OpenAI key/);
