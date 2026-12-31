@@ -112,6 +112,7 @@ test(
       } as unknown as Parameters<typeof dispatch>[0];
       checks.expect(3);
       await dispatch(host);
+      assert.equal(checks.most, 3);
       const starts = async () =>
         Promise.all(
           customers.map(
@@ -120,7 +121,6 @@ test(
           ),
         );
       assert.deepEqual(await starts(), [1, 1, 0, 1, 1, 1, 1], String(asked));
-      assert.equal(checks.most, 3);
       assert.equal(checks.open, 0);
       assert.deepEqual(
         asked.toSorted(),

@@ -82,8 +82,9 @@ test("run deletions of several customers go together", async (t) => {
     const owners = [await customer(), await customer(), await customer()];
     for (const owner of owners) await remove(owner);
     lists.expect(3);
-    assert.equal(await processRunDataDeletions(3, Date.now() + 10000), 3);
+    const done = await processRunDataDeletions(3, Date.now() + 10000);
     assert.equal(lists.most, 3);
+    assert.equal(done, 3);
     for (const job of await jobs()) {
       assert.equal(job.state, "complete");
       assert.equal(job.lease_id, null);
