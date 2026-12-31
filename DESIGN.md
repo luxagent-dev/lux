@@ -68,6 +68,8 @@ The two lines at the end of the homepage also have their own: `#7d7a74` and `#f2
 | Merged pull request                      | `#ab7df8` | `merged`  |
 | Needs a look, not broken                 | `#e08f35` | `warning` |
 
+The enabled **Merge** button in a fix review uses the green merge button tokens with white text. It turns neutral when disabled. Use a single green check for **Ready to merge**.
+
 **C5.** Blue `#5fb4e3` (`accent`) and gold `#edc26b` (`highlight`) are brand accents. Blue is for keyboard focus and the hero. Gold is for the hero, and for one small highlight in a section, such as a label on one card. In the hero, gold is code with a bug and blue is its fix. Neither may show a status, a severity, or a chart series, except gold may identify active work and fix verification in dashboard findings (D3a). Use a semantic token for that purpose with a contrast-safe light-theme value; do not reuse the brand token elsewhere.
 
 **C6.** Except on individual runs (D11), severity must stay neutral gray and have a word. Use the four-cell severity grid (D3a), `SeverityMark` in [web/severity-mark.tsx](web/severity-mark.tsx), on public pages too; do not color its cells or use it to represent workflow state.

@@ -4,6 +4,7 @@ import {
   postReview,
   type ReviewChanges,
 } from "./review-changes.ts";
+import { checkBlocker } from "./review-checks.ts";
 import { verifyMergedPull } from "./fix-request.ts";
 import {
   reviewPublications,
@@ -113,6 +114,7 @@ export type Review = {
   url: string;
   draft: boolean;
   mergeBlocker?: string;
+  mergeIssue?: "checks_failed" | "checks_running" | "conflicts";
   checked?: boolean;
   canWrite?: boolean;
   canApprove?: boolean;
@@ -203,6 +205,7 @@ async function readChecks(
     (!status.total_count || status.state === "success");
   return {
     passed,
+    blocker: passed ? undefined : checkBlocker(checks, status),
     total: checks.total_count + status.total_count,
     items: [
       ...checks.check_runs.flatMap((run) =>
@@ -357,19 +360,34 @@ export async function listReviews(
     ]);
     const checksPassed = checks?.passed;
     let mergeBlocker: string | undefined;
-    if (!canWrite) mergeBlocker = "GitHub write access is required.";
+    let mergeIssue: Review["mergeIssue"];
+    if (repo.archived) mergeBlocker = "This repository is archived.";
+    else if (repo.disabled) mergeBlocker = "GitHub disabled this repository.";
+    else if (!canWrite) mergeBlocker = "GitHub write access is required.";
     else if (!reviewEvidence(pr.body ?? undefined, pr.head.sha))
       mergeBlocker = "No comparison for this commit.";
     else if (!pr.draft) {
-      if (!repo.allow_squash_merge)
-        mergeBlocker = "Squash merges are disabled. Merge on GitHub.";
-      else if (pr.mergeable === false)
-        mergeBlocker = "Resolve conflicts on GitHub.";
-      else if (!checksPassed)
+      if (repo.allow_squash_merge === undefined)
         mergeBlocker =
-          "Waiting for successful commit checks. Check GitHub for details.";
-      else if (!mergeAllowed(pr))
-        mergeBlocker = "Check branch rules and merge status on GitHub.";
+          "GitHub hasn’t confirmed whether squash merges are allowed.";
+      else if (!repo.allow_squash_merge)
+        mergeBlocker = "Squash merges are disabled. Merge on GitHub.";
+      else if (pr.mergeable === false) {
+        mergeIssue = "conflicts";
+        mergeBlocker = "Resolve conflicts on GitHub.";
+      } else if (!checksPassed) {
+        mergeIssue = checks?.blocker?.mergeIssue;
+        mergeBlocker =
+          checks?.blocker?.mergeBlocker ?? "GitHub checks are unavailable.";
+      } else if (!mergeAllowed(pr)) {
+        if (pr.mergeable_state === "behind")
+          mergeBlocker = "This branch is behind the target branch.";
+        else if (pr.mergeable_state === "blocked")
+          mergeBlocker = "GitHub’s branch rules prevent this merge.";
+        else
+          mergeBlocker =
+            "GitHub hasn’t confirmed whether this branch can merge.";
+      }
     }
     detail = {
       checked: true,
@@ -377,6 +395,7 @@ export async function listReviews(
       canApprove:
         !!login && login.toLowerCase() !== pr.user.login.toLowerCase(),
       mergeBlocker,
+      mergeIssue,
       mergeReady: !pr.draft && !mergeBlocker,
       checksPassed,
       checks: checks && { total: checks.total, items: checks.items },

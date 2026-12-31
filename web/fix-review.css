@@ -38,9 +38,26 @@
   color: var(--console-ink);
   overflow-wrap: anywhere;
 }
-.fix-detail .review-header {
-  --accent: var(--color-kumo-brand);
-  --accent-foreground: var(--text-color-kumo-inverse);
+.fix-detail .review-header .primary-action:enabled {
+  background: var(--merge-button);
+  border-color: var(--merge-button-edge);
+  color: var(--arc-control-glyph);
+  box-shadow: inset 0 1px var(--merge-button-highlight);
+}
+@media (hover: hover) and (pointer: fine) {
+  .fix-detail .review-header .primary-action:enabled:hover {
+    background: var(--merge-button-hover);
+  }
+}
+.fix-detail .review-header .primary-action:enabled:active {
+  background: var(--merge-button-pressed);
+  opacity: 1;
+}
+.fix-detail .review-header .primary-action:disabled {
+  opacity: 1;
+  background: var(--merge-button-disabled);
+  border-color: var(--merge-button-disabled-edge);
+  color: var(--merge-button-disabled-text);
 }
 .fix-detail .fix-breadcrumb {
   flex-wrap: nowrap;

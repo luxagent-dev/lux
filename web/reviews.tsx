@@ -693,6 +693,7 @@ function ReviewSession({
                   checks: undefined,
                   conflicts: undefined,
                   mergeBlocker: undefined,
+                  mergeIssue: undefined,
                   canWrite: false,
                   mergeReady: false,
                 }
@@ -905,10 +906,9 @@ function ReviewSession({
   const blocked =
     !!bug?.publication &&
     (!bug.checked || !bug.publication.current || !!bug.mergeBlocker);
+  const pullState = bug ? reviewStatus(bug, canDecide) : "pending";
   const canMerge =
-    !!bug?.evidence &&
-    !bug.draft &&
-    (!published || reviewStatus(bug, canDecide) === "ready");
+    !!bug?.evidence && !bug.draft && (!published || pullState === "ready");
   const leading = null;
   const mergeAction = writable && bug && (!published || !bug.draft) && (
     <ControlTooltip label={`Merge to ${feed?.targetBranch || "branch"}`}>
@@ -1332,7 +1332,7 @@ function ReviewSession({
                 {bug.title} <span>#{bug.id}</span>
               </h1>
               <div className="fix-branches">
-                <PullStatus state={reviewStatus(bug, canDecide)} />
+                <PullStatus state={pullState} />
                 {bug.branch && (
                   <>
                     <span>
@@ -1350,7 +1350,16 @@ function ReviewSession({
                   </>
                 )}
               </div>
-              {bug.mergeBlocker && <p role="status">{bug.mergeBlocker}</p>}
+              {pullState === "unavailable" ? (
+                <p role="status">
+                  {!bug.publication.current
+                    ? "The published commit changed. Refresh the review."
+                    : bug.mergeBlocker}
+                </p>
+              ) : (
+                bug.draft &&
+                bug.mergeBlocker && <p role="status">{bug.mergeBlocker}</p>
+              )}
             </div>
           )}
           {detailsOpen && (

@@ -1,5 +1,6 @@
 import type { Review } from "../src/reviews.ts";
 import {
+  AlertCircleIcon,
   CheckIcon,
   ClosePullRequestIcon,
   DraftPullIcon,
@@ -13,10 +14,13 @@ const states = {
   draft: ["Draft", DraftPullIcon],
   open: ["Open", OpenPullIcon],
   review: ["Ready for review", OpenPullIcon],
-  ready: ["Ready to merge", OpenPullIcon],
+  ready: ["Ready to merge", CheckIcon],
   merged: ["Merged", MergedPullIcon],
   pending: ["Pending", HistoryIcon],
-  blocked: ["Blocked", WarningIcon],
+  checks_running: ["Checks running", HistoryIcon],
+  checks_failed: ["Checks failed", AlertCircleIcon],
+  conflicts: ["Merge conflicts", WarningIcon],
+  unavailable: ["Can't merge yet", WarningIcon],
   closed: ["Closed", ClosePullRequestIcon],
 } as const;
 
@@ -24,8 +28,8 @@ const states = {
 // A list result or a legacy response must never upgrade an open PR.
 export function reviewStatus(review: Review, canDecide: boolean) {
   if (review.draft) return "draft";
-  if (review.mergeBlocker || review.publication?.current === false)
-    return "blocked";
+  if (review.publication?.current === false) return "unavailable";
+  if (review.mergeBlocker) return review.mergeIssue ?? "unavailable";
   if (!review.checked) return "pending";
   if (
     canDecide &&
@@ -53,7 +57,6 @@ export function PullStatus({
     <span className="pull-state" data-pull={label}>
       <span className="pull-glyph" aria-hidden>
         <Icon />
-        {state === "ready" && <CheckIcon size={12} />}
       </span>
       {label}
       {number && " #" + number}

@@ -15197,7 +15197,6 @@ body input[type="number"]::-webkit-outer-spin-button {
   white-space: nowrap;
 }
 .pull-glyph {
-  position: relative;
   display: inline-grid;
   flex: none;
   place-items: center;
@@ -15205,14 +15204,15 @@ body input[type="number"]::-webkit-outer-spin-button {
   height: calc(var(--u)*1.25);
   color: var(--arc-text-muted);
 }
-.pull-glyph svg + svg {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  background: var(--arc-surface);
-  border-radius: var(--radius-full);
+.fix-branches .pull-state[data-pull="Checks running"] {
+  color: var(--arc-text-muted);
 }
-.pull-state[data-pull="Blocked"] svg {
+.fix-branches .pull-state[data-pull="Checks failed"],
+.pull-state[data-pull="Checks failed"] svg {
+  color: var(--arc-danger);
+}
+.pull-state[data-pull="Merge conflicts"] svg,
+.pull-state[data-pull="Can't merge yet"] svg {
   color: var(--color-kumo-warning);
 }
 .pull-state[data-pull="Ready to merge"] svg {

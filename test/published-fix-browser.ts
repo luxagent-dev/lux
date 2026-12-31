@@ -12,7 +12,8 @@ import { seal } from "../src/secrets.ts";
 import { openFindingsMenu, openFindingsSubmenu } from "./findings-page.ts";
 
 process.env.LUX_TEST_DATABASE_URL ||= process.env.DATABASE_URL;
-const output = "test-results/pr-conversation";
+const output =
+  process.env.LUX_REVIEW_SCREENSHOTS ?? "test-results/pr-conversation";
 await mkdir(output, { recursive: true });
 const f = await enterpriseFixture("published-fix-browser");
 // There is no dispatcher or remote bucket in this fixture.
@@ -104,7 +105,7 @@ const files = [
 ];
 let readyCalls = 0,
   push = true,
-  checksPass = true;
+  checkState = "success";
 try {
   const company = (
     await f.call(admin, "/workspaces", "POST", { name: "Northstar" })
@@ -273,17 +274,22 @@ try {
           { ...pr, number: 8, id: 800, title: "No publication record" },
         ]);
       if (path.endsWith("/pulls/7")) return Response.json(pr);
-      if (path.endsWith("/check-runs"))
+      if (path.endsWith("/check-runs")) {
+        if (checkState === "unavailable")
+          return Response.json({ message: "Unavailable" }, { status: 503 });
+        if (checkState === "empty")
+          return Response.json({ total_count: 0, check_runs: [] });
         return Response.json({
           total_count: 1,
           check_runs: [
             {
               name: "Checkout retry",
-              status: "completed",
-              conclusion: checksPass ? "success" : "failure",
+              status: checkState === "queued" ? "queued" : "completed",
+              conclusion: checkState === "queued" ? null : checkState,
             },
           ],
         });
+      }
       if (path.endsWith("/status"))
         return Response.json({ total_count: 0, state: "pending" });
       if (path === "/graphql") {
@@ -708,6 +714,19 @@ try {
           assert.equal(decision.number, 7);
           await page.getByText("Ready to merge", { exact: true }).waitFor();
           assert.equal(readyCalls, calls + 1);
+          const badge = page.locator(".fix-branches .pull-state");
+          const icon = badge.locator("svg");
+          assert.equal(
+            await icon.count(),
+            1,
+            "The green check replaces the pull icon",
+          );
+          assert.equal(
+            await button("Merge to main").evaluate(
+              (el) => getComputedStyle(el).backgroundColor,
+            ),
+            "rgb(35, 134, 54)",
+          );
           assert(!(await button("Merge to main").isDisabled()));
           await page.locator(".fix-breadcrumb").evaluate((el) => {
             for (
@@ -793,14 +812,64 @@ try {
           await page.getByText("Pending").waitFor();
           assert.equal(await eligible.count(), 0);
           assert.equal(await merge.count(), 0);
-          checksPass = false;
-          await refresh(200);
-          await page
-            .getByText(/Waiting for successful commit checks/)
-            .waitFor();
-          assert.equal(await eligible.count(), 0);
-          assert(await merge.isDisabled());
-          checksPass = true;
+          for (const [state, label, reason] of [
+            ["failure", "Checks failed", ""],
+            ["queued", "Checks running", ""],
+            [
+              "empty",
+              "Can't merge yet",
+              "GitHub hasn’t reported any checks for this commit.",
+            ],
+            [
+              "unavailable",
+              "Can't merge yet",
+              "GitHub checks are unavailable.",
+            ],
+            ["conflict", "Merge conflicts", ""],
+            [
+              "unknown",
+              "Can't merge yet",
+              "GitHub hasn’t confirmed whether this branch can merge.",
+            ],
+            [
+              "rules",
+              "Can't merge yet",
+              "GitHub’s branch rules prevent this merge.",
+            ],
+          ] as const) {
+            checkState = ["conflict", "rules", "unknown"].includes(state)
+              ? "success"
+              : state;
+            pr.mergeable = state !== "conflict";
+            pr.mergeable_state =
+              state === "rules"
+                ? "blocked"
+                : state === "unknown"
+                  ? "unknown"
+                  : "clean";
+            await refresh(200);
+            await badge.filter({ hasText: label }).waitFor();
+            if (reason)
+              await page.locator(".fix-intro").getByText(reason).waitFor();
+            else assert.equal(await page.locator(".fix-intro p").count(), 0);
+            assert.equal(await icon.count(), 1);
+            assert.equal(await eligible.count(), 0);
+            assert(await merge.isDisabled());
+            await page.waitForFunction(() => {
+              const el = document.querySelector(
+                ".review-header button.primary-action",
+              );
+              return (
+                el &&
+                ["rgb(50, 50, 54)", "rgb(244, 244, 245)"].includes(
+                  getComputedStyle(el).backgroundColor,
+                )
+              );
+            });
+            await fits();
+            await shot("merge-" + state);
+          }
+          pr.mergeable_state = "clean";
           push = false;
           await refresh(200);
           await page.getByText(/GitHub write access is required/).waitFor();
