@@ -34,6 +34,14 @@ export type RepairWorkspaceConfig = z.infer<typeof repairWorkspaceSchema>;
 export const repairSettingsSchema = z
   .object({
     enabled: z.boolean(),
+    // Saved by a newer version. Kept as they are when these settings change.
+    manualOnly: z.boolean().optional(),
+    minimumSeverity: z.enum(["low", "medium", "high", "critical"]).optional(),
+    findingType: z.enum(["new", "regression"]).optional(),
+    dailyLimit: z.number().int().min(1).max(3).optional(),
+    dailyBudgetCents: z.number().int().min(1).max(1500).optional(),
+    revisionLimit: z.number().int().min(1).max(3).optional(),
+    agentRules: z.record(z.uuid(), z.enum(["manual", "critical"])).optional(),
     repository: z.string().regex(repositoryName).optional(),
     installationId: z.number().int().positive().optional(),
     maxMinutes: z.number().int().min(1).max(20).default(10),

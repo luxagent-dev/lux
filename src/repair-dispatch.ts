@@ -4,6 +4,21 @@ import type { PostgresStore } from "./postgres.ts";
 import type { Finding, Project, Run } from "./domain.ts";
 import { enqueue, activeRunCount } from "./hosted-runs.ts";
 import { AutomationLookupError } from "./automation-grants.ts";
+
+// A newer version can limit which bugs get an automatic fix, and how many.
+// This version can't apply those limits, so it leaves these bugs to a person.
+function narrowedFixes(project: Project, source: Run) {
+  const settings = project.repairSettings!;
+  return !!(
+    settings.manualOnly ||
+    (settings.minimumSeverity ?? "low") !== "low" ||
+    settings.findingType ||
+    (settings.dailyLimit ?? 3) < 3 ||
+    settings.dailyBudgetCents ||
+    settings.agentRules?.[source.agentId] ||
+    source.fixPreference
+  );
+}
 export async function enqueueAutomaticRepairs(store: PostgresStore) {
   if ((await activeRunCount(store)) > 0) return 0;
   const findings = (
@@ -62,7 +77,7 @@ export async function enqueueAutomaticRepairs(store: PostgresStore) {
       continue;
     const source = related.source as Run | null;
     if (!source || !["completed", "stopped"].includes(source.state)) continue;
-    if (related.recent >= 3) continue;
+    if (related.recent >= 3 || narrowedFixes(project, source)) continue;
     try {
       await enqueue(store, source.agentId, false, undefined, "api", undefined, {
         findingId: finding.id,

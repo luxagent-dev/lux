@@ -259,6 +259,58 @@ test(
       await store.query("UPDATE lux_jobs SET state='retired' WHERE run_id=$1", [
         source.id,
       ]);
+      // A newer version saved these. This version reads and keeps them, and
+      // leaves a bug they may rule out to a person, without using up its try.
+      const before = await store.get("project", project.id);
+      for (const limits of [
+        { manualOnly: true },
+        { minimumSeverity: "critical" },
+        { findingType: "regression" },
+        { dailyLimit: 1 },
+        { dailyBudgetCents: 500 },
+        { agentRules: { [agent.id]: "manual" } },
+      ] as const) {
+        const repairSettings = { ...before.repairSettings!, ...limits };
+        await store.update("project", project.id, { repairSettings });
+        const read = await request(`/projects/${project.id}/repairs`);
+        assert.equal(read.status, 200, JSON.stringify(limits));
+        const { settings } = (await read.json()) as { settings: object };
+        assert.deepEqual(settings, repairSettings);
+        assert.equal(await enqueueAutomaticRepairs(store), 0);
+        // The settings form sends back everything it read.
+        const saved = await request(`/projects/${project.id}/repairs`, "PUT", {
+          ...settings,
+          maxMinutes: 7,
+        });
+        assert.equal(saved.status, 200);
+        const after = await store.get("project", project.id);
+        assert.deepEqual(after.repairSettings, {
+          ...repairSettings,
+          maxMinutes: 7,
+        });
+        assert.equal(!after.repairEnabledAt, "manualOnly" in limits);
+        await store.update("project", project.id, {
+          repairSettings: before.repairSettings,
+          repairEnabledAt: before.repairEnabledAt,
+        });
+      }
+      await store.update("run", source.id, { fixPreference: "manual" });
+      assert.equal(await enqueueAutomaticRepairs(store), 0);
+      await store.update("run", source.id, { fixPreference: undefined });
+      assert.equal(
+        (await store.get("finding", finding.id)).repairAutoAttemptedAt,
+        undefined,
+      );
+      // Choices that rule out nothing leave automatic fixes on.
+      await store.update("project", project.id, {
+        repairSettings: {
+          ...before.repairSettings!,
+          manualOnly: false,
+          minimumSeverity: "low",
+          dailyLimit: 3,
+          agentRules: {},
+        },
+      });
       const queued = await enqueueAutomaticRepairs(store);
       assert.equal(queued, 1);
       assert.equal(await enqueueAutomaticRepairs(store), 0);

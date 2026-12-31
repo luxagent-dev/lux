@@ -792,6 +792,8 @@ export const runsUntrustedCode = (
 ) =>
   !!(run.repair || run.pullRequest || projectRepository(run.snapshot.project));
 export interface Run extends RecordBase {
+  // Saved by a newer version. See narrowedFixes in repair-dispatch.ts.
+  fixPreference?: "manual" | "critical";
   budgetCents?: number;
   budgetPause?: { at: string; maxCostCents: number; expiresAt: string };
   budgetResume?: { requestId: string; requestedAt: string };

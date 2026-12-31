@@ -2045,11 +2045,12 @@ async function handleHostedAPI(
       await repairRepository(store, settings, settings.repository);
     await store.update("project", project.id, {
       repairSettings: settings,
-      repairEnabledAt: settings.enabled
-        ? project.repairSettings?.enabled && project.repairEnabledAt
-          ? project.repairEnabledAt
-          : new Date().toISOString()
-        : undefined,
+      repairEnabledAt:
+        settings.enabled && !settings.manualOnly
+          ? project.repairSettings?.enabled && project.repairEnabledAt
+            ? project.repairEnabledAt
+            : new Date().toISOString()
+          : undefined,
     });
     return send(await repairStatus(store, repairProject));
   }

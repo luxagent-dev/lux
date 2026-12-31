@@ -110,15 +110,16 @@ export async function prepareRepair(
         ["completed", "stopped", "failed", "blocked"].includes(
           previous.state,
         ) &&
-        previous.repair!.revision < 3,
+        previous.repair!.revision < (settings.revisionLimit ?? 3),
       "This attempt cannot be retried automatically. Reconcile any publication first.",
       409,
     );
   }
   if (previous && !input.retry) {
     ensure(
-      previous.repairResult && previous.repair!.revision < 3,
-      "A fix permits at most three reviewed versions.",
+      previous.repairResult &&
+        previous.repair!.revision < (settings.revisionLimit ?? 3),
+      "This fix has reached its version limit.",
       409,
     );
     ensure(
