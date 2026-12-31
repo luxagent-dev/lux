@@ -19,10 +19,13 @@ const DIALOG_PART = new RegExp(
 );
 
 const NOT = /:not\((?:[^()]|\([^()]*\))*\)/g;
-// An element with no class, and any element, such as h2, :is(h2, p) or *.
-const TAG = "(?:h2|p|div|button|svg|path)";
+// What a selector can call a part of the dialog without its own class: any
+// element, a tag, such as h2 or :is(h2, p), or a class of the shared controls
+// that the close button is made of.
+const TAG = "(?:h2|p|div|span|button|svg|path)";
+const SHARED = "\\.(?:arc-(?:button|ghost|square)|control-tooltip)(?![\\w-])";
 const BARE = new RegExp(
-  `^(?:${TAG}|\\*|:(?:is|where)\\([^)]*(?<![\\w.#-])${TAG}\\b[^)]*\\))?(?::(?!is|where)[\\w-]+(?:\\([^)]*\\))?)*$`,
+  `^(?:${TAG}|\\*|:(?:is|where)\\([^)]*(?:(?<![\\w.#-])${TAG}\\b|${SHARED})[^)]*\\))?(?:${SHARED})*(?::(?!is|where)[\\w-]+(?:\\([^)]*\\))?)*$`,
 );
 
 export function files(root, directory, pattern) {
@@ -102,7 +105,7 @@ function* rules(source) {
 
 // A selector styles the dialog when it names one of its parts. The id of a
 // window is on its frame, so the id alone, what is directly inside it, and an
-// element with no class between it and the id reach the dialog's parts too.
+// element with no class of its own between it and the id reach its parts too.
 // A settings page shows the same content without a window, under other classes.
 function stylesDialog(selector, windows) {
   const reached = selector.replace(NOT, "");
@@ -120,7 +123,11 @@ function stylesDialog(selector, windows) {
     return false;
   const holder = steps
     .slice(0, -1)
-    .findLast((step) => /[.#[]|^(?:form|ul|ol|dl|table|label)\b/.test(step));
+    .findLast(
+      (step) =>
+        /[.#[]|^(?:form|ul|ol|dl|table|label)\b/.test(step) &&
+        !(step && BARE.test(step)),
+    );
   return !!holder && isWindow(holder);
 }
 

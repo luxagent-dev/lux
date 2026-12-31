@@ -328,6 +328,10 @@ test("only the dialog's folder can style the dialog", () => {
     "#activity > div { border: 0; }",
     "#activity h2 { color: inherit; }",
     "#activity :is(h2, p) { color: inherit; }",
+    "#activity .arc-button { opacity: 1; }",
+    "#activity .control-tooltip { display: none; }",
+    "#activity .control-tooltip > button { opacity: 1; }",
+    "#activity .arc-button > svg { opacity: 1; }",
     "main [role=dialog] { border: 0; }",
     "main { .dialog-footer { gap: 0; } }",
     "@media (width < 600px) { .dialog-close { opacity: 1; } }",
@@ -355,6 +359,8 @@ test("only the dialog's folder can style the dialog", () => {
 #activity .note { color: inherit; }
 #activity .note > p { color: inherit; }
 #activity button:not(.dialog-close) { opacity: 1; }
+#activity .arc-button:not(.dialog-close) { opacity: 1; }
+#activity .note .arc-button { opacity: 1; }
 .dialog-bodyguard { opacity: 1; }
 `,
   );
