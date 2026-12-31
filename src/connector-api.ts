@@ -3,6 +3,7 @@ import * as z from "zod";
 import { database, PostgresStore } from "./postgres.ts";
 import { jsonBody } from "./request-body.ts";
 import { ensure } from "./domain.ts";
+import type { Run } from "./domain.ts";
 import { digest, unseal } from "./secrets.ts";
 import { connectorInput, connectorHeartbeatInput } from "./connector-inputs.ts";
 import {
@@ -284,8 +285,19 @@ export async function connectorAPI(request: Request) {
       }
     }
     const assignments = [];
+    const runs = new Map(
+      active.length
+        ? (
+            await store.query(
+              "SELECT id::text AS id,data FROM lux_records WHERE owner=$1 AND kind='run' AND id=ANY($2::uuid[])",
+              [row.owner, active.map((job) => job.run_id)],
+            )
+          ).rows.map(({ id, data }) => [id as string, data as Run])
+        : [],
+    );
     for (const job of active) {
-      const run = await store.get("run", job.run_id);
+      const run = runs.get(job.run_id);
+      ensure(run, "run not found.", 404);
       const remove =
         !!connector.revoked_at ||
         job.connector_remove ||

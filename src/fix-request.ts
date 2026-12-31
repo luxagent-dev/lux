@@ -10,6 +10,7 @@ import { enqueue } from "./hosted-runs.ts";
 import { log, withLogContext } from "./operational-logs.ts";
 import { database, PostgresStore } from "./postgres.ts";
 import { getFindingWorkflow, updateFindingQueue } from "./finding-queue.ts";
+import { eachOwnerTogether } from "./settled.ts";
 
 // A person marks a finding fixed. Lux then confirms it with a fix check, either
 // after the next production deploy or when someone asks for a check now.
@@ -259,8 +260,9 @@ export async function settleFixRequests(
       [limit],
     )
   ).rows as { owner: string; id: string }[];
-  for (const row of rows)
-    await withLogContext({ owner: row.owner }, async () => {
+  // Reporting waits for the linked tracker, so a slow one holds up no other.
+  const settle = (row: (typeof rows)[number]) =>
+    withLogContext({ owner: row.owner }, async () => {
       const store = new PostgresStore(row.owner);
       const status = await settleFixRequest(store, row.id).catch((error) => {
         log.error(
@@ -275,6 +277,7 @@ export async function settleFixRequests(
           log.error("A settled fix check was not reported.", row.id, error),
         );
     });
+  await eachOwnerTogether(rows, Infinity, settle);
   return rows.length;
 }
 

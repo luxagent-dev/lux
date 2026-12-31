@@ -214,7 +214,10 @@ async function retainArtifactPass(
       }),
     );
   if (wanted.length) await loadBodies();
-  const save = async (artifact: (typeof artifacts)[number], bytes: Buffer) => {
+  const evidenceFor = (
+    artifact: (typeof artifacts)[number],
+    bytes: Buffer,
+  ): Parameters<PostgresStore["withUploads"]>[0][number] => {
     const recording = /\.(mp4|webm)$/i.test(artifact.path);
     const png = artifact.path.endsWith(".png");
     const jpeg = /\.jpe?g$/i.test(artifact.path);
@@ -232,7 +235,7 @@ async function retainArtifactPass(
         "Invalid screenshot artifact.",
         502,
       );
-    const retained = await store.insert("evidence", {
+    return {
       runId: run.id,
       phase: run.phase,
       kind: "agent_artifact",
@@ -262,7 +265,12 @@ async function retainArtifactPass(
               }
             : { body: redact(bytes.toString("utf8"), secrets) }),
       },
-    });
+    };
+  };
+  const link = async (
+    artifact: (typeof artifacts)[number],
+    retained: { id: string },
+  ) => {
     for (const finding of findings) {
       if (
         finding.evidenceIds.some((id) =>
@@ -277,8 +285,9 @@ async function retainArtifactPass(
       }
     }
   };
-  // Download a few files together, then save them in order. A failed download
-  // stops the pass there, so a retry continues after the files already saved.
+  // Download a few files together, store them together, then save their records
+  // in order. A failed download stops the pass there, so a retry continues after
+  // the files already saved.
   for (let start = 0; start < wanted.length; start += DOWNLOADS) {
     const batch = wanted.slice(start, start + DOWNLOADS);
     const files = await Promise.allSettled(
@@ -286,10 +295,24 @@ async function retainArtifactPass(
         api.artifactFile(run.sessionId!, turnId, artifact.path, maxBytes),
       ),
     );
-    for (const [index, file] of files.entries()) {
-      if (file.status === "rejected") throw file.reason;
-      await save(batch[index]!.artifact, file.value);
-    }
+    const ready: ReturnType<typeof evidenceFor>[] = [];
+    let failure: { reason: unknown } | undefined;
+    for (const [index, file] of files.entries())
+      try {
+        if (file.status === "rejected") throw file.reason;
+        ready.push(evidenceFor(batch[index]!.artifact, file.value));
+      } catch (reason) {
+        failure = { reason };
+        break;
+      }
+    await store.withUploads(ready, async (uploads) => {
+      for (const [index, evidence] of ready.entries())
+        await link(
+          batch[index]!.artifact,
+          await store.insert("evidence", evidence, uploads[index]),
+        );
+    });
+    if (failure) throw failure.reason;
   }
   if (publish && run.repair && !run.repairResult) {
     const artifact = artifacts.find(

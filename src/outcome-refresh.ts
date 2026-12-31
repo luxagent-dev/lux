@@ -6,6 +6,7 @@ import { githubLimit } from "./github-limit.ts";
 import { isOperator } from "./operator-access.ts";
 import { PostgresStore } from "./postgres.ts";
 import { userAccessToken } from "./github-deployments.ts";
+import { claimTogether } from "./settled.ts";
 import {
   batchQuery,
   batchItem,
@@ -443,13 +444,19 @@ export async function refreshOutcomes(
       await refreshBatch(pool, work, deadline, request, connection);
     return;
   }
-  for (let i = 0; i < 4 && Date.now() < deadline; i++) {
-    const [work] = await claim(pool, false);
-    if (!work) break;
-    try {
-      await refresh(pool, work, deadline, request);
-    } catch {
-      await retry(pool, work.lease, [work.id]);
-    }
-  }
+  // Each request is for another pull request. One can be due again when its
+  // request ends, so the group makes the next claim wait for it.
+  await claimTogether(
+    4,
+    async () =>
+      Date.now() < deadline ? (await claim(pool, false))[0] : undefined,
+    async (work) => {
+      try {
+        await refresh(pool, work, deadline, request);
+      } catch {
+        await retry(pool, work.lease, [work.id]);
+      }
+    },
+    { group: (work) => work.id },
+  );
 }
