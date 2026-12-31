@@ -435,6 +435,7 @@ function ReviewSession({
   const [comparisonPreferences, setComparisonPreferences] = useState(
     defaultComparisonPreferences,
   );
+  const [formalReview, setFormalReview] = useState(false);
   const [feedback, setFeedback] = useState(""),
     [busy, setBusy] = useState(false),
     [submitError, setSubmitError] = useState(""),
@@ -718,6 +719,7 @@ function ReviewSession({
   function open(next: string) {
     root.current?.querySelectorAll("video").forEach((v) => v.pause());
     setFeedback("");
+    setFormalReview(false);
     setSubmitError("");
     receipt.current = crypto.randomUUID();
     setDialog(next);
@@ -753,7 +755,9 @@ function ReviewSession({
         repository,
         number: Number(bug.id),
         sha: bug.sha,
-        action: dialog,
+        targetBranch: feed?.targetBranch,
+        action:
+          dialog === "changes" && formalReview ? "request_changes" : dialog,
         requestId: receipt.current,
         ...(dialog === "changes" ? { feedback: feedback.trim() } : {}),
       });
@@ -1374,7 +1378,7 @@ function ReviewSession({
                       All checks passed
                     </span>
                   ) : (
-                    !bug.mergeBlocker && (
+                    !bug.mergeBlocker?.includes("commit checks") && (
                       <span>
                         {bug.checksPassed === false
                           ? "Checks haven’t passed"
@@ -1525,7 +1529,7 @@ function ReviewSession({
                         ? `Merge PR #${bug?.id}, commit ${bug?.sha.slice(0, 10)}, into ${feed?.targetBranch}. Lux may run one paid check after merge or deployment.`
                         : dialog === "deny"
                           ? `Close PR #${bug?.id}. Its branch and evidence will remain.`
-                          : `PR #${bug?.id}`}
+                          : `PR #${bug?.id}, commit ${bug?.sha.slice(0, 10)}`}
                 </p>
                 {dialog === "changes" && (
                   <>
@@ -1536,6 +1540,25 @@ function ReviewSession({
                       />
                       {reviewer?.name || "You"}
                     </div>
+                    {bug?.canApprove && (
+                      <NativeSelect
+                        aria-label="Send request to"
+                        disabled={busy}
+                        value={formalReview ? "github" : "lux"}
+                        onChange={(e) => {
+                          setFormalReview(e.target.value === "github");
+                          receipt.current = crypto.randomUUID();
+                        }}
+                      >
+                        <option value="lux">Ask Lux for a revision</option>
+                        <option value="github">
+                          Request changes on GitHub
+                        </option>
+                      </NativeSelect>
+                    )}
+                    {published && !formalReview && (
+                      <p className="hint">Lux may run a paid revision.</p>
+                    )}
                     <Input
                       label="What should change?"
                       render={<textarea rows={4} />}

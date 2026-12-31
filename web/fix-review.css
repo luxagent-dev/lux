@@ -203,10 +203,12 @@
   }
   .review-workspace .fix-detail .fix-decisions .primary-actions {
     grid-column: 1 / -1;
-    flex-wrap: wrap;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: auto;
   }
   .review-workspace .fix-detail .fix-decisions .primary-actions > * {
-    flex: 1 1 auto;
+    min-width: 0;
   }
   .review-workspace .fix-detail .fix-decisions .review-navigation {
     grid-column: 2;
@@ -269,6 +271,7 @@
   }
   .fix-detail .fix-decisions .primary-actions button {
     padding-inline: var(--space-2);
+    white-space: normal;
     font-size: var(--text-menu);
   }
   .fix-detail .fix-decisions .primary-actions button svg {

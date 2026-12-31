@@ -404,6 +404,7 @@ async function applyReviewDecision(
   );
   ensure(
     pr.head.sha === input.sha &&
+      (!input.targetBranch || input.targetBranch === pr.base.ref) &&
       pr.base.ref === repo.default_branch &&
       pr.base.repo.full_name.toLowerCase() === input.repository.toLowerCase(),
     "This pull request changed. Refresh the queue before you review it.",
@@ -527,7 +528,7 @@ async function applyReviewDecision(
     await api(`${root}/pulls/${input.number}`, "PATCH", { state: "closed" });
   else {
     const marker = `<!-- lux-review:${createHash("sha256").update(input.requestId).digest("hex")} -->`;
-    if (input.action === "approve" || input.action === "comment")
+    if (input.action !== "changes")
       return postReview(api, root, pr, input, marker);
     const body = `Changes requested for commit ${input.sha}:\n\n${input.feedback}\n\n${marker}`;
     const [user, comments] = await Promise.all([

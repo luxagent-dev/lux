@@ -24,7 +24,16 @@ export const reviewDecisionSchema = reviewRepositorySchema
   .extend({
     number: z.number().int().positive().safe(),
     sha: revision,
-    action: z.enum(["ready", "merge", "deny", "changes", "approve", "comment"]),
+    targetBranch: z.string().min(1).max(1024).optional(),
+    action: z.enum([
+      "ready",
+      "merge",
+      "deny",
+      "changes",
+      "request_changes",
+      "approve",
+      "comment",
+    ]),
     location: z
       .object({
         path: z.string().min(1).max(1024),
@@ -41,7 +50,9 @@ export const reviewDecisionSchema = reviewRepositorySchema
     "Only comments can have a line.",
   )
   .refine(
-    (v) => !["changes", "comment"].includes(v.action) || v.feedback,
+    (v) =>
+      !["changes", "request_changes", "comment"].includes(v.action) ||
+      v.feedback,
     "Enter the change you need.",
   );
 

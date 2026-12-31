@@ -123,15 +123,22 @@ export async function postReview(
   marker: string,
 ) {
   const approve = input.action === "approve";
+  const changes = input.action === "request_changes";
+  const event = approve ? "APPROVE" : changes ? "REQUEST_CHANGES" : "COMMENT";
+  const expected = approve
+    ? "APPROVED"
+    : changes
+      ? "CHANGES_REQUESTED"
+      : "COMMENTED";
   const path = `${root}/pulls/${pr.number}/${input.location ? "comments" : "reviews"}`;
   const [user, notes] = await Promise.all([
     api("/user").then((value) => gh.user.parse(value)),
     api(path + "?per_page=100").then((value) => z.array(entry).parse(value)),
   ]);
   ensure(
-    !approve ||
+    event === "COMMENT" ||
       (!pr.draft && user.login.toLowerCase() !== pr.user.login.toLowerCase()),
-    "You can only approve another author’s open, non-draft pull request.",
+    "Only another author’s open, non-draft pull request can receive this review.",
     409,
   );
   const body = approve ? marker : `${input.feedback}\n\n${marker}`;
@@ -145,7 +152,7 @@ export async function postReview(
         existing.path === input.location?.path &&
         existing.line === input.location?.line &&
         existing.side === input.location?.side &&
-        (!approve || existing.state === "APPROVED"),
+        (input.location || existing.state === expected),
       "This request ID was used for a different review.",
       409,
     );
@@ -155,11 +162,12 @@ export async function postReview(
       await api(path, "POST", {
         body,
         commit_id: input.sha,
-        ...(input.location ?? { event: approve ? "APPROVE" : "COMMENT" }),
+        ...(input.location ?? { event }),
       }),
     );
     ensure(
-      saved.commit_id === input.sha && (!approve || saved.state === "APPROVED"),
+      saved.commit_id === input.sha &&
+        (input.location || saved.state === expected),
       "Check the review on GitHub before trying again.",
       409,
     );
@@ -167,6 +175,8 @@ export async function postReview(
   return {
     message: approve
       ? `Approved pull request #${pr.number}.`
-      : "Comment posted.",
+      : changes
+        ? `Requested changes on pull request #${pr.number}.`
+        : "Comment posted.",
   };
 }

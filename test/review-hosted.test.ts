@@ -139,7 +139,14 @@ test(
         const saved = {
           ...body,
           user: { login: "human" },
-          state: body.event === "APPROVE" ? "APPROVED" : undefined,
+          state:
+            body.event === "APPROVE"
+              ? "APPROVED"
+              : body.event === "REQUEST_CHANGES"
+                ? "CHANGES_REQUESTED"
+                : body.event === "COMMENT"
+                  ? "COMMENTED"
+                  : undefined,
         };
         reviews.push(saved);
         return Response.json(saved);
@@ -348,6 +355,10 @@ test(
       pr.head.sha = sha;
       pending = true;
       assert.equal((await decide("merge")).status, 409);
+      assert.equal(
+        (await decide("approve", { targetBranch: "other" })).status,
+        409,
+      );
       const comment = {
         feedback: "@sam check this",
         location: { path: "app.ts", line: 1, side: "RIGHT" },
@@ -356,6 +367,19 @@ test(
       assert.equal((await decide("comment", comment)).status, 200);
       assert.equal((await decide("comment", comment)).status, 200);
       assert.equal(reviews.length, 1);
+      const revision = {
+        feedback: "Please cover a retry.",
+        requestId: randomUUID(),
+      };
+      assert.equal((await decide("request_changes", revision)).status, 200);
+      assert.equal((await decide("request_changes", revision)).status, 200);
+      assert.equal((await decide("comment", revision)).status, 409);
+      assert.equal(reviews.length, 2);
+      assert.equal(
+        (await decide("comment", { feedback: "@sam check the discussion" }))
+          .status,
+        200,
+      );
       assert.equal((await decide("approve")).status, 200);
       assert.equal(
         (await decide("changes", { feedback: "Fix it" })).status,
@@ -376,7 +400,13 @@ test(
       assert.equal((await decide("approve")).status, 409);
       pr.user.login = "lux";
       pr.head.sha = "b".repeat(40);
-      for (const action of ["approve", "comment", "changes", "deny"]) {
+      for (const action of [
+        "approve",
+        "comment",
+        "changes",
+        "request_changes",
+        "deny",
+      ]) {
         assert.equal(
           (await decide(action, { sha: pr.head.sha, feedback: "Stale" }))
             .status,

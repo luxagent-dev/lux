@@ -238,20 +238,31 @@ export function FixReview({
         const item = feed.bugs.find(
           (item) => item.id === review.id && item.sha === review.sha,
         );
-        if (!item?.changes) {
+        if (!item?.changes || feed.targetBranch !== target) {
           setData(undefined);
-          invalid.current();
+          if (
+            feed.stale ||
+            feed.closed ||
+            !item ||
+            feed.targetBranch !== target
+          )
+            invalid.current();
           throw new Error("Refresh this review to see the current commit.");
         }
         const next = item.changes;
         setData((old) =>
-          old && page > 1
-            ? {
-                ...next,
-                thread: old.thread,
-                files: [...old.files.slice(0, (page - 1) * 20), ...next.files],
-              }
-            : next,
+          old && page === 1 && old.page > 1
+            ? { ...old, thread: next.thread }
+            : old && page > 1
+              ? {
+                  ...next,
+                  thread: old.thread,
+                  files: [
+                    ...old.files.slice(0, (page - 1) * 20),
+                    ...next.files,
+                  ],
+                }
+              : next,
         );
       })
       .catch((e) => {
@@ -270,10 +281,10 @@ export function FixReview({
     reading,
     repository,
     installationId,
-    review.id,
-    review.sha,
+    review,
     page,
     version,
+    target,
   ]);
   const comments = data?.thread?.comments ?? [];
   const post: Comment | undefined = canWrite
@@ -283,6 +294,7 @@ export function FixReview({
           repository,
           number: Number(review.id),
           sha: review.sha,
+          targetBranch: target,
           action: "comment",
           requestId,
           feedback,

@@ -665,8 +665,21 @@ try {
             }
           }
           await shot("open");
+          if (phone) {
+            await page.setViewportSize({ width: 320, height: 740 });
+            await fits();
+            await shot("open-320");
+            await page.setViewportSize({ width: 390, height: 844 });
+          }
           await button("Evidence").click();
           await media.waitFor();
+          await button("Request changes").click();
+          await dialog.getByLabel("Send request to").selectOption("github");
+          await dialog
+            .getByLabel("What should change?")
+            .fill("Check the retry case");
+          assert.equal(await dialog.getByText(/paid revision/).count(), 0);
+          await dialog.getByRole("button", { name: "Cancel" }).click();
           const before = approvals;
           await button("Approve").click();
           await dialog.getByText(/commit aaaaaaaaaa/).waitFor();
