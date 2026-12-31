@@ -1,5 +1,6 @@
 import {
   investigationTask,
+  UNMERGED_FIXES,
   sourceTask,
   testDataRule,
 } from "./agent-instructions.ts";
@@ -75,6 +76,7 @@ function repositoryTask(run: Run, source: NonNullable<Run["investigation"]>) {
   return [
     agent.task,
     investigationTask(source),
+    check || source.private ? "" : UNMERGED_FIXES,
     `Finish within ${runLimits(run).minutes} minutes${check ? "" : `; report at most ${agent.maxFindings} findings`}. Save the final report promptly.`,
     project.notes ? `What the team says about it: ${project.notes}` : "",
     check
