@@ -54,6 +54,8 @@ export type PublishedPull = {
   id?: number;
   head: { sha: string };
   merge_commit_sha?: string | null;
+  merged_at?: string | null;
+  repositoryId?: number;
 };
 export function matchesPublication(
   record: Publication | undefined,

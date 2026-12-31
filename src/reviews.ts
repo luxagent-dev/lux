@@ -486,7 +486,8 @@ async function applyReviewDecision(
       : input.action === "deny"
         ? `Closed pull request #${input.number}.`
         : `Posted change request on pull request #${input.number}.`;
-  if (input.action === "merge" && pr.merged) return { message, merged: pr };
+  if (input.action === "merge" && pr.merged)
+    return { message, merged: { ...pr, repositoryId: repo.id } };
   if (input.action === "deny" && pr.state === "closed" && !pr.merged)
     return { message };
   ensure(pr.state === "open", "This pull request is no longer open.", 409);
@@ -512,6 +513,7 @@ async function applyReviewDecision(
       "This repository does not allow squash merges. Merge on GitHub.",
       409,
     );
+    const requestedAt = new Date().toISOString();
     const result = gh.merge.parse(
       await api(`${root}/pulls/${input.number}/merge`, "PUT", {
         sha: input.sha,
@@ -523,7 +525,15 @@ async function applyReviewDecision(
       "GitHub did not merge this PR. Check its reviews, branch rules, or merge queue on GitHub.",
       409,
     );
-    return { message, merged: { ...pr, merge_commit_sha: result.sha } };
+    return {
+      message,
+      merged: {
+        ...pr,
+        repositoryId: repo.id,
+        merged_at: requestedAt,
+        merge_commit_sha: result.sha,
+      },
+    };
   } else if (input.action === "deny")
     await api(`${root}/pulls/${input.number}`, "PATCH", { state: "closed" });
   else {

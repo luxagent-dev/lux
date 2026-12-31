@@ -1278,6 +1278,8 @@ export interface FixRequest {
   autoCheckedAt?: string;
   mergedRevision?: string;
   mergedRepository?: string;
+  mergedRepositoryId?: number;
+  mergedAt?: string;
   mergeCommit?: string;
   checkUnavailable?: boolean;
   deploymentId?: string;
