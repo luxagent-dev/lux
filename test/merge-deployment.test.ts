@@ -632,6 +632,114 @@ test("production fix checks through GitHub and the dispatcher", async (t) => {
       );
     },
   );
+  // The schema can be newer than the writer between migration and promotion.
+  for (const writer of ["legacy", "revision"]) {
+    for (const timing of [
+      "late merge",
+      "in-flight comparison",
+      "reused deployment",
+    ]) {
+      await t.test(
+        writer + " rollback before promotion blocks " + timing,
+        async () => {
+          const { store, rule, publish, deploy, finish, event } = await setup();
+          if (timing === "reused deployment") {
+            await deploy(121, time(1), behind);
+            await finish(121);
+          }
+          await deploy(122, time(2), ahead);
+          await finish(122);
+          const rollback = async () => {
+            duringComparison = undefined;
+            await store.transaction(async () => {
+              if (writer === "legacy") {
+                await store.query(
+                  `INSERT INTO lux_deployment_events(rule_id,deployment_id,status_id,result)
+                 VALUES($1,121,123,'skipped') ON CONFLICT DO NOTHING RETURNING rule_id`,
+                  [rule],
+                );
+                return;
+              }
+              const inserted = await store.query(
+                `INSERT INTO lux_deployment_events(rule_id,deployment_id,status_id,result,
+                 production_sha,production_created_at,production_success_at,production_project_id,
+                 production_repository_id,production_installation_id)
+               SELECT rule_id,121,123,'skipped',$2,$3,$4,production_project_id,
+                 production_repository_id,production_installation_id
+               FROM lux_deployment_events WHERE rule_id=$1 AND deployment_id=122
+               ON CONFLICT DO NOTHING RETURNING rule_id`,
+                [rule, behind, time(1), time(3)],
+              );
+              if (!inserted.rowCount)
+                await store.query(
+                  `UPDATE lux_deployment_events SET status_id=123,production_success_at=$2
+                 WHERE rule_id=$1 AND deployment_id=121`,
+                  [rule, time(3)],
+                );
+            });
+          };
+          if (timing === "in-flight comparison") duringComparison = rollback;
+          else await rollback();
+          const fix = await publish(120);
+          await fix.merged(time());
+          await dispatch(noHostedWorkers);
+          assert.equal(duringComparison, undefined);
+          assert.equal((await fix.checks()).length, 0);
+          assert.equal((await event(122)).fix_checks, 0);
+          assert.equal((await event(121)).fix_checks, 0);
+          // A rollback arriving during comparison gets its own comparison
+          // on the following dispatch if the old writer supplied a revision.
+          assert.equal(
+            await due(),
+            writer === "revision" && timing === "in-flight comparison" ? 1 : 0,
+          );
+          await retry();
+          assert.equal((await fix.checks()).length, 0);
+          assert.equal(await due(), 0);
+          await deploy(124, time(4));
+          await finish(124);
+          await retry();
+          assert.equal((await fix.request())?.deploymentId, "124");
+          assert.equal((await fix.checks()).length, 1);
+        },
+      );
+    }
+  }
+  for (const legacyFirst of [false, true]) {
+    await t.test(
+      "a clockless replay cannot override a known timestamp, legacy first " +
+        legacyFirst,
+      async () => {
+        const { store, rule, publish, deploy, finish, event } = await setup();
+        await deploy(125, time(1), merge, "success", 34, repository, {
+          id: legacyFirst ? 308 : 310,
+          created_at: time(5),
+        });
+        await finish(125);
+        await deploy(126, time(2), behind, "success", 34, repository, {
+          id: 309,
+          created_at: time(8),
+        });
+        await finish(126);
+        await store.query(
+          `INSERT INTO lux_deployment_events(rule_id,deployment_id,status_id,result)
+       VALUES($1,125,310,'skipped') ON CONFLICT DO NOTHING RETURNING rule_id`,
+          [rule],
+        );
+        if (legacyFirst)
+          await deploy(125, time(1), merge, "success", 34, repository, {
+            id: 310,
+            created_at: time(5),
+          });
+        const fix = await publish(121);
+        await fix.merged(time());
+        await retry();
+        assert.equal((await fix.checks()).length, 0);
+        assert.equal((await event(125)).fix_checks, 0);
+        assert.equal(await due(), 0);
+      },
+    );
+  }
   function permutations(ids: number[]): number[][] {
     return ids.length
       ? ids.flatMap((id) =>

@@ -1061,26 +1061,6 @@ const latestStatus = `CASE
   WHEN r.latest_timed_id>coalesce(r.latest_untimed_id,0) THEN r.latest_timed_id
 END`;
 
-async function recordSuccess(
-  store: PostgresStore,
-  ruleId: string,
-  statusId: number,
-  success?: string,
-) {
-  const { rows } = await store.query(
-    `UPDATE lux_deployment_rules r SET
-       highest_status_id=greatest(highest_status_id,$2),
-       latest_untimed_id=greatest(latest_untimed_id,CASE WHEN $3::timestamptz IS NULL THEN $2::bigint END),
-       latest_timed_at=greatest(latest_timed_at,$3),
-       latest_timed_id=CASE
-         WHEN $3 IS NOT NULL AND (latest_timed_at IS NULL OR ($3,$2)>(latest_timed_at,latest_timed_id))
-         THEN $2 ELSE latest_timed_id END
-     WHERE id=$1 RETURNING ${latestStatus}=$2 AS latest`,
-    [ruleId, statusId, success],
-  );
-  return rows[0].latest;
-}
-
 // A duplicate webhook never claims a pending event. Only dispatch retries it,
 // under the same workspace lock and with the same admission checks.
 async function startProductionDeployment(
@@ -1150,7 +1130,6 @@ async function startProductionDeployment(
       const timestamp = z.iso.datetime({ offset: true });
       const created = timestamp.safeParse(created_at).data;
       const success = timestamp.safeParse(delivery.succeededAt).data;
-      const latest = await recordSuccess(account, ruleId, statusId, success);
       const inserted = await account.query(
         `INSERT INTO lux_deployment_events(rule_id,deployment_id,status_id,result,
            production_sha,production_created_at,production_success_at,production_project_id,
@@ -1172,13 +1151,13 @@ async function startProductionDeployment(
         ],
       );
       if (!inserted.rowCount) {
-        if (!latest) return;
         // A deployment can go live again after a rollback. Advance just the
         // observation, preserving its run, retry state and paid checks.
         await account.query(
           `UPDATE lux_deployment_events SET status_id=$3,production_success_at=$4,fix_retry_at=NULL,
              production_sha=$5,production_created_at=$6
-           WHERE rule_id=$1 AND deployment_id=$2 AND status_id<>$3`,
+           WHERE rule_id=$1 AND deployment_id=$2 AND status_id<>$3
+             AND EXISTS (SELECT 1 FROM lux_deployment_rules r WHERE r.id=$1 AND ${latestStatus}=$3)`,
           [
             ruleId,
             deploymentId,
@@ -1199,7 +1178,7 @@ async function startProductionDeployment(
            FROM lux_deployment_events pending
            WHERE e.rule_id=$1 AND e.deployment_id=$2 AND e.result='pending' AND e.next_attempt_at<=now()
              AND pending.rule_id=e.rule_id AND pending.deployment_id=e.deployment_id
-           RETURNING pending.status_id,pending.production_success_at,pending.production_sha,pending.production_created_at,
+           RETURNING pending.status_id,pending.production_sha,pending.production_created_at,
              pending.production_installation_id,pending.retry_agent_id,pending.retry_installation_id,pending.retry_repository`,
           [ruleId, deploymentId],
         )
@@ -1220,12 +1199,6 @@ async function startProductionDeployment(
       // Pre-111 pending rows still identify their original agent and
       // installation. Schedule revision recovery only after matching both.
       if (!retry.production_installation_id) {
-        await recordSuccess(
-          account,
-          ruleId,
-          statusId,
-          retry.production_success_at?.toISOString(),
-        );
         await account.query(
           `UPDATE lux_deployment_events SET production_installation_id=$3,production_repository_id=$4,
              production_project_id=(SELECT (data->>'projectId')::uuid FROM lux_records
@@ -1370,6 +1343,8 @@ const currentProduction = `
   FROM lux_deployment_rules r
   JOIN lux_records a ON a.owner=r.owner AND a.kind='agent' AND a.id=r.agent_id
   JOIN lux_deployment_events e ON e.rule_id=r.id AND e.status_id=${latestStatus}
+    -- If a replay supplies a previously missing clock, it must also win on time.
+    AND (e.production_success_at IS NULL OR e.status_id=r.latest_timed_id)
   WHERE r.enabled AND r.environment='production'
     AND e.production_project_id::text=a.data->>'projectId'
     AND e.production_repository_id=r.repository_id AND e.production_installation_id=r.installation_id
