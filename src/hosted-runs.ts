@@ -346,6 +346,8 @@ export async function enqueueScheduled(
     // A full batch left an earlier schedule out. Keep this time eligible
     // under the same wait limits without reserving a slot ahead of it.
     if (defer) {
+      // A renewal alone cannot tell us that a free branch lacks capacity.
+      if (branchWait) return;
       const retry = scheduleRetry(agent, Date.now(), "capacity");
       if (retry) await store.update("agent", agentId, retry);
       // No reservation was attempted, so we don't know that capacity ran out.

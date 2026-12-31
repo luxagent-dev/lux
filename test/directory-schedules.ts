@@ -22,6 +22,7 @@ import { PostgresStore } from "../src/postgres.ts";
 import { seal } from "../src/secrets.ts";
 import { noHostedWorkers } from "../src/worker-host.ts";
 import type { nativeIdentityFixture } from "./enterprise-identity.ts";
+import { publicGithub } from "./public-github.ts";
 
 export async function directorySchedules(
   user: string,
@@ -471,6 +472,128 @@ export async function directorySchedules(
       }
       console.log("Missed schedules", failures);
       assert.deepEqual(failures, []);
+
+      // A directory outage can begin in the middle of a branch wait.
+      // Recover once before the branch opens and once after it opens.
+      const github = publicGithub({ "acme/shop": ["main", "next"] });
+      const minute = 60000;
+      due = Math.floor(Date.now() / minute) * minute - 90 * minute;
+      let now = due;
+      const clock = mock.method(Date, "now", () => now);
+      try {
+        for (const release of [4, 75]) {
+          await clearSchedules();
+          now = due;
+          const create = async (branch?: string) => {
+            const id = await seedSchedule(store, data.automationId, 0, 0);
+            const agent = await store.get("agent", id);
+            await store.update("project", agent.projectId, {
+              origin: "https://github.com/acme/shop",
+            });
+            await store.update("agent", id, {
+              execution: "openai_hosted",
+              branch,
+            });
+            return id;
+          };
+          await enqueueScheduled(store, await create("main"));
+          const [blocker] = await store.active();
+          const waiting = [await create("main"), await create()];
+          for (const id of waiting) {
+            await enqueueScheduled(store, id);
+            assert.equal(
+              (await store.get("agent", id)).scheduleWaitingSince,
+              due,
+            );
+          }
+          // Fill a batch with 17 personal starts and three directory
+          // checks. Neither the busy name nor the default can displace one.
+          const ready: PostgresStore[] = [];
+          const next = release === 4 ? await create("next") : undefined;
+          if (release === 4) {
+            for (const company of original.slice(1, 3))
+              await seedSchedule(
+                new PostgresStore(company.owner),
+                company.data.automationId,
+                0,
+                2,
+              );
+            for (let i = 0; i < 17; i++) {
+              const account = new PostgresStore(`clerk:${randomUUID()}`);
+              await personalCron(account, due, false);
+              ready.push(account);
+              owners.push(account.owner);
+            }
+          }
+          const batch = async (tick: number, down: boolean) => {
+            now = due + tick * minute;
+            directory.membershipFailureAfter = down ? 0 : undefined;
+            const before = directory.clerkRequests;
+            const rows = await dueSchedules(tick);
+            if (tick === 1 && ready.length) {
+              assert.equal(rows.filter((r) => !r.standby).length, 20);
+              assert.equal(rows.find((r) => r.id === next)?.defer, false);
+              assert.ok(
+                !rows.some((r) => !r.standby && waiting.includes(r.id)),
+              );
+            }
+            await withAutomationDispatch(() =>
+              runScheduleBatch(rows, now + 9000, async (row) => {
+                const attempt = enqueueScheduled(
+                  new PostgresStore(row.owner),
+                  row.id,
+                  row.defer,
+                );
+                if (down && row.directory)
+                  await assert.rejects(attempt, AutomationLookupError);
+                else await attempt;
+              }),
+            );
+            assert.ok(directory.clerkRequests > before);
+          };
+          await batch(1, true);
+          for (const account of ready)
+            assert.equal((await account.active()).length, 1);
+          const finish = async (id: string) => {
+            const run = await store.update("run", id, {
+              state: "completed",
+              completedAt: new Date().toISOString(),
+            });
+            await settleReservation(store, id, run.sessionAttempt!);
+          };
+          if (release === 75) await batch(70, false);
+          now = due + release * minute;
+          await finish(blocker!.id);
+          if (release === 4) await batch(5, true);
+          // A renewal outside the main batch cannot admit the run or
+          // turn a long branch wait into an expired capacity wait.
+          directory.membershipFailureAfter = undefined;
+          now = due + 75 * minute;
+          await enqueueScheduled(store, waiting[0]!, true);
+          assert.equal((await store.active()).length, 0);
+          for (const id of waiting)
+            assert.equal(
+              (await store.get("agent", id)).scheduleWaitingSince,
+              due,
+            );
+          for (const [i, id] of waiting.entries()) {
+            await batch(76 + i, false);
+            const runs = await store.active();
+            assert.deepEqual(
+              runs.map((r) => r.agentId),
+              [id],
+            );
+            assert.equal(
+              (await store.get("agent", id)).skippedScheduledRuns,
+              undefined,
+            );
+            await finish(runs[0]!.id);
+          }
+        }
+      } finally {
+        clock.mock.restore();
+        github.restore();
+      }
     } finally {
       directory.clerkDelayMs = 0;
       directory.membershipRole = "org:admin";

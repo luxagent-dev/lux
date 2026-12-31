@@ -202,6 +202,7 @@ export async function dueSchedules(tick: number) {
          data->>'execution' IS DISTINCT FROM 'local_worker' AS hosted,
          (data->>'nextRunAt')::bigint AS due,
          (data->>'scheduleWaitingSince')::bigint AS waiting,
+         data->>'scheduleBranchRetryAt'=data->>'nextRunAt' AS branch_wait,
          data ?| array['cronExpression','maxScheduledRuns','scheduleEndAt'] AS timed
        FROM lux_records
        WHERE kind='agent' AND data->>'archivedAt' IS NULL
@@ -276,9 +277,13 @@ export async function dueSchedules(tick: number) {
        FROM capacity
        WINDOW queue AS (PARTITION BY owner ORDER BY blocked,coalesce(waiting,due),sequence)
      ), ranked AS (
-       SELECT *, (NOT blocked AND slot<=slots) OR
+       -- An unresolved default may need a check, but cannot reserve a
+       -- start ahead of a branch known to be free.
+       SELECT *, NOT uncertain AND NOT branch_busy AND (
+         (NOT blocked AND slot<=slots) OR
          (NOT saturated AND waiting IS NULL AND place=min(place)
-           FILTER (WHERE waiting IS NULL AND NOT saturated) OVER (PARTITION BY owner)) AS priority
+           FILTER (WHERE waiting IS NULL AND NOT saturated AND NOT uncertain AND NOT branch_busy)
+             OVER (PARTITION BY owner))) AS priority
        FROM queues
      ), rotation AS (
        -- Rotate whole workspace queues for starts. Rotate individual rows
@@ -306,7 +311,8 @@ export async function dueSchedules(tick: number) {
        -- A shrinking queue can skip a retry twice even when the remaining
        -- rows fit in two ticks. Keep a wait-only check available if the
        -- next minute would take a timed retry past its two-minute cutoff.
-       WHERE position<=$2 OR (saturated AND (
+       -- A branch wait survives that cutoff without a renewal.
+       WHERE position<=$2 OR (saturated AND branch_wait IS NOT TRUE AND (
          slots<=0 OR total>2*($2-needed)
          OR (timed AND waiting IS NOT NULL AND due<$6)
        ))
@@ -319,8 +325,12 @@ export async function dueSchedules(tick: number) {
        LIMIT $2*2
      )
      SELECT owner,id,cycle,standby,directory,
-       standby OR place>row_number() OVER (PARTITION BY owner,standby ORDER BY place) AS defer
-     FROM selected ORDER BY standby,CASE WHEN standby THEN due END,CASE WHEN standby THEN sequence END,owner,place`,
+       -- An omitted default did not count against the slot above.
+       standby OR CASE WHEN uncertain THEN place>row_number() OVER batch
+         ELSE slot>count(*) FILTER (WHERE NOT uncertain) OVER batch END AS defer
+     FROM selected
+     WINDOW batch AS (PARTITION BY owner,standby ORDER BY place)
+     ORDER BY standby,CASE WHEN standby THEN due END,CASE WHEN standby THEN sequence END,owner,place`,
     [
       tick,
       20,
