@@ -165,6 +165,7 @@ async function compare(name: string, shot: Buffer, save: boolean) {
 }
 
 const failed: string[] = [];
+const taken = new Set<string>();
 const [flag, ...names] = process.argv.slice(2);
 const write = flag === "--write";
 assert(write || !flag, "Use --write, or no argument.");
@@ -211,6 +212,7 @@ try {
       await page.locator("#connect-github:enabled").waitFor();
       async function capture(name: string, crop: Crop, mutation = false) {
         const { x, y, width, height } = crop;
+        taken.add(name);
         await page.mouse.move(0, 0);
         await page.evaluate(async () => {
           await document.fonts.ready;
@@ -326,3 +328,9 @@ try {
 }
 
 assert.deepEqual(failed, []);
+assert.deepEqual(
+  names.filter((name) => !taken.has(name)),
+  [],
+  "There are no pictures with these names. The others are " +
+    [...taken].join(", "),
+);
