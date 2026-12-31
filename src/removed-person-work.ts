@@ -9,6 +9,7 @@ import { database, PostgresStore } from "./postgres.ts";
 const leftover = `(
   EXISTS(SELECT 1 FROM lux_webhooks w WHERE w.owner=o.owner)
   OR EXISTS(SELECT 1 FROM lux_run_admissions a WHERE a.owner=o.owner)
+  OR EXISTS(SELECT 1 FROM lux_schedule_waits s WHERE s.owner=o.owner)
   OR EXISTS(SELECT 1 FROM lux_deployment_rules d WHERE d.owner=o.owner AND d.enabled)
   OR EXISTS(SELECT 1 FROM lux_preview_checks c WHERE c.owner=o.owner AND c.state IN ('waiting','running','reporting'))
   OR EXISTS(SELECT 1 FROM lux_records r WHERE r.owner=o.owner AND (
@@ -93,6 +94,9 @@ async function stopSchedules(store: PostgresStore) {
        AND (data ?| ARRAY['nextRunAt','cronExpression','queuedStart'] OR (data->>'intervalMinutes')::int>0)`,
     [store.owner],
   );
+  await store.query("DELETE FROM lux_schedule_waits WHERE owner=$1", [
+    store.owner,
+  ]);
 }
 
 async function stopAutomaticWork(store: PostgresStore) {

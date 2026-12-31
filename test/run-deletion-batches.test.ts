@@ -10,6 +10,7 @@ import type { AddressInfo } from "node:net";
 import { pageFixture, person } from "./page-fixture.ts";
 import { processRunDataDeletions } from "../src/run-data-deletions.ts";
 import { digest } from "../src/secrets.ts";
+import { captureScheduleWaits } from "../src/schedule-waits.ts";
 
 test("a large run is deleted in a few steps", { timeout: 60000 }, async (t) => {
   const objects = new Set<string>();
@@ -66,16 +67,27 @@ test("a large run is deleted in a few steps", { timeout: 60000 }, async (t) => {
       );
       return keys;
     };
+    const due = Date.now();
     const save = async (files: number, sessions: number) => {
+      const agentId = await f.save("agent", {
+        intervalMinutes: 60,
+        nextRunAt: due,
+      });
       const id = await f.save("run", {
+        agentId,
+        scheduled: true,
         state: "completed",
         verifierSessionIds: [],
         snapshot: {
           project: { id: randomUUID() },
-          agent: { id: randomUUID() },
+          agent: {
+            id: agentId,
+            nextRunAt: due + 30000,
+            scheduleWaitingSince: due,
+          },
         },
       });
-      return { id, keys: await store(id, files, sessions) };
+      return { id, agentId, keys: await store(id, files, sessions) };
     };
     const remove = (run: string) =>
       f.pool.query(
@@ -98,6 +110,12 @@ test("a large run is deleted in a few steps", { timeout: 60000 }, async (t) => {
       ).rows[0].n;
     const other = await save(3, 2);
     const large = await save(250, 230);
+    await captureScheduleWaits(f.pool, due);
+    const waiting = async () =>
+      (await f.pool.query("SELECT agent_id FROM lux_schedule_waits")).rows.map(
+        (row) => row.agent_id,
+      );
+    assert.equal((await waiting()).length, 2);
     await remove(large.id);
     let ticks = 0;
     while ((await job(large.id)).state !== "complete" && ticks < 30) {
@@ -108,6 +126,7 @@ test("a large run is deleted in a few steps", { timeout: 60000 }, async (t) => {
     assert.equal(ended.state, "complete", JSON.stringify(ended));
     assert.equal(ended.artifacts_deleted, 250);
     assert.equal(await saved(large.id), 0);
+    assert.deepEqual(await waiting(), [other.agentId]);
     assert.deepEqual([...objects].toSorted(), other.keys.toSorted());
     assert.equal(await saved(other.id), 2);
     assert.deepEqual(batches, [100, 100, 50]);
