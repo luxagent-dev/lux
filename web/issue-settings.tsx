@@ -389,7 +389,8 @@ function ProjectForm({
                   onValueChange={(next) => {
                     if (
                       !next ||
-                      (next === tracker && (project.revision || dirty))
+                      (next === tracker &&
+                        (project.revision || dirty || tracker !== "lux"))
                     )
                       return;
                     setExplicit(!project.revision && project.tracker === "lux");

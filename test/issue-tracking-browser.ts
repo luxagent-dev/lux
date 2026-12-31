@@ -349,6 +349,12 @@ try {
         }
         if (personal && width === 1440) {
           await main.getByRole("button", { name: /Website/ }).click();
+          await field("Linear team")
+            .getByText("Engineering", { exact: true })
+            .waitFor();
+          // Picking the older default's tracker again keeps its team.
+          await choose("Issue tracker", "Linear");
+          assert.equal(await field("Linear team").innerText(), "Engineering");
           await main.getByRole("button", { name: "Use this team" }).click();
           await main.getByRole("button", { name: "Save changes" }).click();
           await main.getByText("Changes saved.").waitFor();
