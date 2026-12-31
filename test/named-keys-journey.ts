@@ -322,7 +322,20 @@ export async function verifyNamedKeys({
   );
   await openKeys();
   await page.getByLabel("Saved key", { exact: true }).selectOption("personal");
-  await page.getByRole("button", { name: "Remove key", exact: true }).click();
+  const remove = page.getByRole("button", { name: "Remove key", exact: true });
+  await remove.click();
+  const confirmation = page.getByRole("alertdialog", {
+    name: "Remove Personal?",
+  });
+  await confirmation.getByRole("button", { name: "Cancel" }).click();
+  await confirmation.waitFor({ state: "hidden" });
+  assert(
+    (await api("GET", "/account/provider-keys")).keys.some(
+      (k: any) => k.provider === provider && k.id === "personal",
+    ),
+  );
+  await remove.click();
+  await confirmation.getByRole("button", { name: "Remove key" }).click();
   await page
     .getByRole("heading", { name: "AI provider keys", exact: true })
     .waitFor({ state: "hidden" });

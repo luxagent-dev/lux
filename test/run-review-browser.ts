@@ -270,7 +270,9 @@ try {
         .getByRole("heading", { name: finding.title, exact: true })
         .waitFor();
     }
-    assert.equal(await page.getByRole("tab").count(), 3);
+    assert.equal(await page.getByRole("tab").count(), 4);
+    for (const name of ["Findings", "Activity", "Logs", "Details"])
+      assert(await page.getByRole("tab", { name, exact: true }).isVisible());
     await page.getByRole("tab", { name: "Activity", exact: true }).click();
     const activityModes = page.locator(".run-activity-modes");
     await activityModes.waitFor();
