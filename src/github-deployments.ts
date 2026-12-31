@@ -18,7 +18,19 @@ import {
   AutomationLookupError,
   requireAutomationAuthority,
 } from "./automation-grants.ts";
-import { ensure, UserError } from "./domain.ts";
+import {
+  ensure,
+  runScope,
+  scopeOverlap,
+  ScopeConflictError,
+  UserError,
+} from "./domain.ts";
+import {
+  admissionTransaction,
+  defaultInvestigation,
+} from "./repository-admission.ts";
+import { projectRepository } from "./repository-address.ts";
+import { MAX_RUN_WAIT_MS } from "./run-limits.ts";
 import { logFailure } from "./observability.ts";
 import { enqueue } from "./hosted-runs.ts";
 import { checkFixesAfterDeploy } from "./fix-request.ts";
@@ -957,7 +969,7 @@ async function startProductionDeployment(
   // that will not start a run.
   const next = (
     await account.query(
-      `SELECT r.installation_id,e.retry_repository FROM lux_deployment_rules r
+      `SELECT r.agent_id,r.installation_id,e.retry_repository FROM lux_deployment_rules r
        LEFT JOIN lux_deployment_events e ON e.rule_id=r.id AND e.deployment_id=$3
        WHERE r.owner=$1 AND r.id=$2 AND r.enabled AND r.environment='production'
          AND CASE WHEN $4::bigint IS NULL
@@ -976,7 +988,7 @@ async function startProductionDeployment(
     );
   // The failure is saved on the event below.
   await asked?.catch(() => {});
-  await account.transaction(async () => {
+  const admit = async () => {
     const current = (
       await account.query(
         "SELECT agent_id,installation_id,repository_id,repository_name,max_runs_per_day FROM lux_deployment_rules WHERE owner=$1 AND id=$2 AND enabled AND environment='production'",
@@ -1034,6 +1046,21 @@ async function startProductionDeployment(
       );
       return;
     }
+    const wait = (limit?: number) =>
+      account.query(
+        `UPDATE lux_deployment_events SET result='pending',next_attempt_at=now()+interval '1 minute',
+           retry_agent_id=$3,retry_installation_id=$4,retry_repository=$5
+           WHERE rule_id=$1 AND deployment_id=$2
+             AND ($6::bigint IS NULL OR now()+interval '1 minute'<created_at+$6*interval '1 millisecond')`,
+        [
+          ruleId,
+          deploymentId,
+          current.agent_id,
+          current.installation_id,
+          repositoryName,
+          limit,
+        ],
+      );
     await account.query("SAVEPOINT deployment_admission");
     try {
       const repository = await (asked ??
@@ -1054,6 +1081,22 @@ async function startProductionDeployment(
         "Set a cost limit on this agent first.",
         409,
       );
+      // A busy branch can also occupy the last run slot. Keep the event
+      // before attempting a reservation, even in that case.
+      const project = await account.get("project", agent.projectId);
+      if (!project.privateRepository && projectRepository(project)) {
+        const investigation = defaultInvestigation(agent, project);
+        const busy = (await account.active()).find((run) =>
+          scopeOverlap({ agent, project, investigation }, runScope(run)),
+        );
+        if (busy) {
+          if ((await wait(MAX_RUN_WAIT_MS)).rowCount) {
+            await account.query("RELEASE SAVEPOINT deployment_admission");
+            return;
+          }
+          throw new ScopeConflictError(busy.id, busy.snapshot.agent.name);
+        }
+      }
       const run = await enqueue(
         account,
         current.agent_id,
@@ -1085,18 +1128,7 @@ async function startProductionDeployment(
         owner: account.owner,
       });
       if (error instanceof AutomationLookupError) {
-        await account.query(
-          `UPDATE lux_deployment_events SET result='pending',next_attempt_at=now()+interval '1 minute',
-             retry_agent_id=$3,retry_installation_id=$4,retry_repository=$5
-             WHERE rule_id=$1 AND deployment_id=$2`,
-          [
-            ruleId,
-            deploymentId,
-            current.agent_id,
-            current.installation_id,
-            repositoryName,
-          ],
-        );
+        await wait();
         return;
       }
       const reason =
@@ -1112,7 +1144,8 @@ async function startProductionDeployment(
         [ruleId, reason],
       );
     }
-  });
+  };
+  await admissionTransaction(account, { agentId: next?.agent_id }, admit);
   // Findings someone marked fixed get one check after this deploy. Each
   // check starts in its own transaction, after the deploy run is saved.
   if (deployedProject)

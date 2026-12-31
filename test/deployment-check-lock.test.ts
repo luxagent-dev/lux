@@ -7,6 +7,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { pageFixture, person } from "./page-fixture.ts";
+import { publicGithub } from "./public-github.ts";
+import { Runner } from "../src/runner.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import {
   receiveGithubWebhook,
@@ -198,6 +200,82 @@ test(
       );
       assert.match((await deploy(6)).reason, /Daily/);
       assert.equal(locked.length, asked + 1);
+
+      // The deployment watches the shop, but the agent reads another repo.
+      for (const run of await store.active())
+        await store.update("run", run.id, { state: "completed" });
+      const target = await store.insert(
+        "project",
+        projectSchema.parse({ origin: "https://github.com/acme/tools" }),
+      );
+      const create = (branch?: string) =>
+        store.insert(
+          "agent",
+          agentSchema.parse({
+            projectId: target.id,
+            branch,
+            maxCostCents: 100,
+          }),
+        );
+      const investigation = await create();
+      await f.pool.query(
+        "UPDATE lux_deployment_rules SET agent_id=$2,max_runs_per_day=20 WHERE id=$1",
+        [rule, investigation.id],
+      );
+      publicGithub({ "acme/tools": ["main", "next"] });
+      const git = globalThis.fetch;
+      const reads: boolean[] = [];
+      globalThis.fetch = async (input, init) => {
+        if (new URL(new Request(input, init).url).hostname === "github.com") {
+          const { rows } = await f.db.pool.query(
+            "SELECT NOT pg_try_advisory_xact_lock(hashtextextended($1,0)) AS locked",
+            [owner],
+          );
+          reads.push(rows[0].locked);
+        }
+        return git(input, init);
+      };
+      const runner = new Runner(store);
+      const main = await runner.startRun((await create("main")).id);
+      const pending = await deploy(7);
+      assert.equal(pending.result, "pending", pending.reason);
+      assert.equal(pending.run_id, null);
+      assert.deepEqual(await deploy(7), pending);
+      assert.equal(await runs(), 3);
+      const retry = async (id: number) => {
+        await f.pool.query(
+          "UPDATE lux_deployment_events SET next_attempt_at=now() WHERE rule_id=$1 AND deployment_id=$2 AND result='pending'",
+          [rule, id],
+        );
+        await retryDeployments(Date.now() + 10000);
+        return deploy(id);
+      };
+      assert.deepEqual(await retry(7), pending);
+      await store.update("run", main.id, { state: "completed" });
+      const started = await retry(7);
+      assert.equal(started.result, "queued", started.reason);
+      const run = await store.get("run", started.run_id);
+      assert.equal(run.deployment?.deploymentId, 7);
+      assert.equal(run.investigation?.branch, "main");
+      assert.deepEqual(await retry(7), started);
+      assert.equal(await runs(), 4);
+      await store.update("run", run.id, { state: "completed" });
+      await runner.startRun((await create("next")).id);
+      const independent = await deploy(8);
+      assert.equal(independent.result, "queued", independent.reason);
+      assert.equal(await runs(), 6);
+      assert.deepEqual(reads, [false, false, false, false]);
+
+      // The event cannot keep renewing a wait forever.
+      assert.equal((await deploy(9)).result, "pending");
+      await f.pool.query(
+        "UPDATE lux_deployment_events SET created_at=now()-interval '25 hours' WHERE rule_id=$1 AND deployment_id=9",
+        [rule],
+      );
+      const expired = await retry(9);
+      assert.equal(expired.result, "skipped");
+      assert.match(expired.reason, /overlaps/);
+      assert.equal(await runs(), 6);
     } finally {
       globalThis.fetch = transport;
       for (const name of Object.keys(process.env))

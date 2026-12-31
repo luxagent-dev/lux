@@ -46,7 +46,7 @@ import {
 import { prepareRepair, repairRequesterId } from "./repair.ts";
 import type { RepairRequest } from "./repair.ts";
 import {
-  MAX_RUN_MINUTES,
+  MAX_RUN_WAIT_MS,
   runCostLimit,
   hasCompleteRunCost,
   hasFixedRunBudget,
@@ -303,11 +303,7 @@ export async function enqueueScheduled(
     // The next scheduled time replaces this one. Until then keep one
     // wait, with the original due time, even for a run longer than an hour.
     if (!own && overlap && projectRepository(project)) {
-      const retry = scheduleRetry(
-        agent,
-        Date.now(),
-        (MAX_RUN_MINUTES + 60) * 60000,
-      );
+      const retry = scheduleRetry(agent, Date.now(), MAX_RUN_WAIT_MS);
       if (retry) await store.update("agent", agentId, retry);
       else await advance(Date.now(), "A matching run was still active.");
       return;

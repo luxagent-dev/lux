@@ -17,7 +17,7 @@ import {
   agentSettingsRevision,
   matchesQueuedSettings,
 } from "./agent-settings.ts";
-import { MAX_RUN_MINUTES } from "./run-limits.ts";
+import { MAX_RUN_WAIT_MS } from "./run-limits.ts";
 import { scopes } from "./customer-permissions.ts";
 import {
   currentWorkspaceRequest,
@@ -85,7 +85,6 @@ type Admission = {
   failures: number;
 };
 const LEGACY_AGENT_REVISION = "legacy";
-const QUEUE_LIMIT_MS = (MAX_RUN_MINUTES + 60) * 60000;
 function view(row: Admission): QueuedStart {
   const reason = reasonInput.parse(row.reason);
   return {
@@ -402,7 +401,7 @@ export async function startQueuedRun(
       );
       return;
     }
-    if (Date.now() - new Date(row.requested_at).getTime() > QUEUE_LIMIT_MS) {
+    if (Date.now() - new Date(row.requested_at).getTime() > MAX_RUN_WAIT_MS) {
       await end(
         store,
         row,
