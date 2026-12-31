@@ -2,6 +2,7 @@
 
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import type { ReactNode } from "react";
+import { Readout } from "../../web/uiarc/animated-counter/animated-counter";
 import { Icon, type IconName } from "./icons.tsx";
 
 /** Menus open inside the page's root element, the only place its styles apply. */
@@ -143,7 +144,9 @@ export function MenuChoices({
           )}
           {c.name}
           {c.count !== undefined && (
-            <span className="tabular-nums text-[#858585]">{c.count}</span>
+            <span className="tabular-nums text-[#858585]">
+              <Readout value={c.count} />
+            </span>
           )}
           <Tick />
         </Dropdown.RadioItem>

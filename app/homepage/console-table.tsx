@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { Readout } from "../../web/uiarc/animated-counter/animated-counter";
 import type { Run } from "./content/types.ts";
 import type { ConsoleState } from "./console-parts.tsx";
 import { Icon } from "./icons.tsx";
@@ -145,7 +146,7 @@ export function Tabs<T extends string>({
               <span
                 className={`tabular-nums ${tabs.length > 3 ? "max-sm:hidden" : ""} ${small}`}
               >
-                {count}
+                <Readout value={count} />
               </span>
             ) : null}
           </button>

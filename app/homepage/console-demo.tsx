@@ -9,6 +9,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
+import { Readout } from "../../web/uiarc/animated-counter/animated-counter";
 import { navigationItems } from "../../web/navigation-items.ts";
 import { BugIcon, SettingsIcon, SidebarIcon } from "../../web/icons.tsx";
 import { InboxRow } from "./console-inbox.tsx";
@@ -1059,7 +1060,8 @@ export function ConsoleDemo() {
               {at >= 0 && (
                 <div className="ml-auto flex shrink-0 items-center">
                   <span className="mr-1 whitespace-nowrap tabular-nums text-[#858585]">
-                    {at + 1} of {list.length}
+                    <Readout value={at + 1} /> of{" "}
+                    <Readout value={list.length} />
                   </span>
                   {[-1, 1].map((step) => (
                     <button
@@ -1277,7 +1279,7 @@ export function ConsoleDemo() {
                     aria-hidden="true"
                     className="ml-auto tabular-nums text-[#858585]"
                   >
-                    {unread}
+                    <Readout value={unread} />
                   </span>
                 )}
               </button>

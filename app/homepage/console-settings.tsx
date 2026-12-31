@@ -7,6 +7,7 @@ import {
   type ReactNode,
   type SetStateAction,
 } from "react";
+import { Readout } from "../../web/uiarc/animated-counter/animated-counter";
 import {
   agentAccess,
   allowance,
@@ -282,7 +283,8 @@ function Usage({ app, prefs }: Page) {
         <div>
           <dt className={small}>Monthly spending</dt>
           <dd className="mb-3 mt-1 text-[1.125rem] tabular-nums text-[#ededeb]">
-            {dollars(spent)} / {dollars(most)}
+            <Readout value={spent} text={dollars(spent)} /> /{" "}
+            <Readout value={most} text={dollars(most)} />
           </dd>
           <Bar
             share={(spent / most) * 100}
@@ -292,7 +294,7 @@ function Usage({ app, prefs }: Page) {
         <div>
           <dt className={small}>Active runs</dt>
           <dd className="mt-1 text-[1.125rem] tabular-nums text-[#ededeb]">
-            {active} / {allowance.atOnce}
+            <Readout value={active} /> / <Readout value={allowance.atOnce} />
           </dd>
         </div>
       </dl>
@@ -325,7 +327,7 @@ function Usage({ app, prefs }: Page) {
                 <span className="text-[#c4c4c2]">{p.name}</span>
                 <Bar share={share} label={`${share} percent`} />
                 <span className="text-right tabular-nums text-[#c4c4c2]">
-                  {dollars(cost)}
+                  <Readout value={cost} text={dollars(cost)} />
                 </span>
               </li>
             );
