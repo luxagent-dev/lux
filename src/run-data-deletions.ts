@@ -293,8 +293,9 @@ export async function processRunDataDeletions(
         if (!again) break;
       }
     } catch (error) {
+      const message = deletionFailure(error);
       await store.transaction(() =>
-        failDeletion(store, claimed as Deletion, deletionFailure(error)),
+        failDeletion(store, claimed as Deletion, message),
       );
     } finally {
       await store.query(
