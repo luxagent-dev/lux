@@ -1804,6 +1804,7 @@ async function handleHostedAPI(
       owner,
       userId,
       githubIssueId,
+      { readsFinding: true },
     );
     const report = await githubIssueReport(workspace, githubIssueId);
     if (method === "GET") return send(report);
@@ -1846,6 +1847,7 @@ async function handleHostedAPI(
       owner,
       userId,
       jiraFinding,
+      { readsFinding: method === "GET" },
     );
     if (method === "GET")
       return send(await findingJira(workspace, jiraFinding));
@@ -1880,7 +1882,11 @@ async function handleHostedAPI(
   );
   if (linearFinding) {
     const id = linearFinding[1]!;
-    const workspace = await storeForFindingMember(store, owner, userId, id);
+    const workspace = await storeForFindingMember(store, owner, userId, id, {
+      readsFinding:
+        method === "GET" &&
+        (!linearFinding[2] || linearFinding[2] === "context"),
+    });
     let allowedTeamId: string | undefined;
     if (workspace.owner !== owner) {
       const finding = await workspace.get("finding", id);

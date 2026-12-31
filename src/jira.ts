@@ -212,13 +212,14 @@ export async function disconnectJira(store: PostgresStore) {
 }
 
 export async function jiraLink(store: PostgresStore, findingId: string) {
-  await store.get("finding", findingId);
-  const row = (
-    await store.query(
+  const [, links] = await Promise.all([
+    store.get("finding", findingId),
+    store.query(
       "SELECT issue_key,issue_url FROM lux_jira_links WHERE owner=$1 AND finding_id=$2",
       [store.owner, findingId],
-    )
-  ).rows[0];
+    ),
+  ]);
+  const row = links.rows[0];
   return row
     ? { key: row.issue_key as string, url: row.issue_url as string }
     : null;
@@ -227,8 +228,10 @@ export async function jiraLink(store: PostgresStore, findingId: string) {
 // What the finding page needs: the linked issue and where a new one would go.
 // Members read the workspace owner's connection, never its email or token.
 export async function findingJira(store: PostgresStore, findingId: string) {
-  const issue = await jiraLink(store, findingId);
-  const row = await connection(store);
+  const [issue, row] = await Promise.all([
+    jiraLink(store, findingId),
+    connection(store),
+  ]);
   return {
     issue:
       issue && row
