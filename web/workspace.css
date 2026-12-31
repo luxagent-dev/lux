@@ -8401,9 +8401,12 @@ body:has(.agent-list-resizer[data-dragging]) {
   font-size: var(--text-xs);
   color: var(--text-color-kumo-subtle);
 }
+.token-row .token-creator,
 .token-row .token-revoke-error {
   grid-column: 1 / -1;
   overflow-wrap: anywhere;
+}
+.token-row .token-revoke-error {
   color: var(--color-kumo-danger);
 }
 .token-ended-group {

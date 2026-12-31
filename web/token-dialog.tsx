@@ -336,7 +336,10 @@ export function TokenDialog({
         <div className="token-identity">
           <strong>{token.name}</strong>
           <p>
-            <span>{scopeSummary(token.scopes)}</span>
+            <span>
+              {token.stopped && !ending ? "Stopped · " : null}
+              {scopeSummary(token.scopes)}
+            </span>
             {ending || token.stopped ? null : (
               <span className="token-expiry" title={date(token.expires_at)}>
                 <span className="token-separator" aria-hidden="true">
@@ -346,14 +349,6 @@ export function TokenDialog({
               </span>
             )}
           </p>
-          {!ending && (token.stopped || former) ? (
-            <p>
-              {token.stopped ? "Stopped: created by " : "Created by "}
-              {former
-                ? `${former.email ?? "someone"}, who is no longer an administrator`
-                : "someone Lux can’t identify"}
-            </p>
-          ) : null}
         </div>
         {ending ? (
           <span className="token-ended">{ending}</span>
@@ -375,6 +370,15 @@ export function TokenDialog({
             </Button>
           </div>
         )}
+        {!ending && (token.stopped || former) ? (
+          <p className="token-creator">
+            {former?.email
+              ? `${former.email} is no longer an administrator.`
+              : former
+                ? "The creator is no longer an administrator."
+                : "Token creator unknown"}
+          </p>
+        ) : null}
         {revocation.status === "error" && revocation.id === token.id ? (
           <p role="alert" className="form-error token-revoke-error">
             {revocation.message}
@@ -394,7 +398,9 @@ export function TokenDialog({
           : "New token";
   const description =
     flow.step === "list"
-      ? "Let scripts and agents use Lux."
+      ? supportsRotation
+        ? undefined
+        : "Let scripts and agents use Lux."
       : flow.step === "result"
         ? "Copy it now. Lux won’t show it again."
         : undefined;

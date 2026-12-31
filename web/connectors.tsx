@@ -203,6 +203,13 @@ export function ConnectorsDialog({
                         : "Offline or needs upgrade"}
                   </p>
                   <p className="connector-origins">{item.origins.join(", ")}</p>
+                  {!item.revokedAt && item.tokenCreatedBy !== undefined ? (
+                    <p>
+                      {item.tokenCreatedBy?.email
+                        ? `Token created by ${item.tokenCreatedBy.email}`
+                        : "Token creator unknown"}
+                    </p>
+                  ) : null}
                   {item.heartbeatAt ? (
                     <p>
                       Last seen {new Date(item.heartbeatAt).toLocaleString()}
