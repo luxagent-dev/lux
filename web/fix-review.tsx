@@ -47,8 +47,28 @@ const sections = [
   ["files", "Files changed", FilesIcon],
 ] as const;
 type Tab = (typeof sections)[number][0];
-type Drafts = Map<string, { text: string; receipt?: string }>;
-const DraftContext = createContext<Drafts | null>(null);
+type Draft = {
+  text: string;
+  receipt?: string;
+  location?: Location;
+  number: string;
+  sha: string;
+  target: string;
+};
+export function useReviewDrafts() {
+  const [items] = useState(() => new Map<string, Draft>());
+  const [count, setCount] = useState(0);
+  function update(key: string, draft?: Draft) {
+    if (draft?.text) items.set(key, draft);
+    else items.delete(key);
+    setCount(items.size);
+  }
+  return { items, dirty: count > 0, update };
+}
+type Drafts = ReturnType<typeof useReviewDrafts>;
+const DraftContext = createContext<
+  (Drafts & Pick<Draft, "number" | "sha" | "target">) | null
+>(null);
 
 function Composer({
   post,
@@ -59,8 +79,16 @@ function Composer({
   location?: Location;
   cancel?: () => void;
 }) {
-  const drafts = useContext(DraftContext)!;
-  const key = location ? JSON.stringify(location) : "general";
+  const {
+    items: drafts,
+    update,
+    number,
+    sha,
+    target,
+  } = useContext(DraftContext)!;
+  const key = JSON.stringify([number, sha, target, location]);
+  const save = (text: string, receipt?: string) =>
+    update(key, { text, receipt, number, sha, target, location });
   const [text, setText] = useState(() => drafts.get(key)?.text ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -75,9 +103,9 @@ function Composer({
         setError("");
         try {
           const receipt = drafts.get(key)?.receipt ?? crypto.randomUUID();
-          drafts.set(key, { text, receipt });
+          save(text, receipt);
           await post(text.trim(), receipt, location);
-          if (drafts.get(key)?.receipt === receipt) drafts.delete(key);
+          if (drafts.get(key)?.receipt === receipt) update(key);
           setText("");
           cancel?.();
         } catch (e) {
@@ -101,7 +129,7 @@ function Composer({
         disabled={busy}
         onValueChange={(value) => {
           setText(value);
-          drafts.set(key, { text: value });
+          save(value);
         }}
       />
       {error && <p role="alert">{error}</p>}
@@ -110,7 +138,7 @@ function Composer({
           <Button
             disabled={busy}
             onClick={() => {
-              drafts.delete(key);
+              update(key);
               cancel();
             }}
           >
@@ -215,6 +243,7 @@ function Patch({
 }
 
 export function FixReview({
+  drafts,
   review,
   repository,
   installationId,
@@ -232,6 +261,7 @@ export function FixReview({
   target: string;
   children: ReactNode;
   onInvalid: () => void;
+  drafts: Drafts;
 }) {
   const [tab, select] = useState<Tab>("conversation");
   const [data, setData] = useState<ReviewChanges>();
@@ -245,7 +275,11 @@ export function FixReview({
   const invalidated = useRef(false);
   const invalid = useRef(onInvalid);
   invalid.current = onInvalid;
-  const [drafts] = useState<Drafts>(() => new Map());
+  const earlier = [...drafts.items.entries()].filter(
+    ([, draft]) =>
+      draft.number === review.id &&
+      (draft.sha !== review.sha || draft.target !== target),
+  );
   useEffect(() => {
     if (!review.checked) {
       setLoading(false);
@@ -377,7 +411,22 @@ export function FixReview({
     };
   }
   return (
-    <DraftContext.Provider value={drafts}>
+    <DraftContext.Provider
+      value={{ ...drafts, number: review.id, sha: review.sha, target }}
+    >
+      {canWrite &&
+        earlier.map(([key, draft]) => (
+          <details key={key}>
+            <summary>
+              Unsent comment on {draft.sha.slice(0, 10)}
+              {draft.location
+                ? ` · ${draft.location.path} · L${draft.location.line}`
+                : ""}
+            </summary>
+            <p>{draft.text}</p>
+            <Button onClick={() => drafts.update(key)}>Discard comment</Button>
+          </details>
+        ))}
       <div className="fix-tabs" role="tablist" aria-label="Review sections">
         {sections.map(([key, label, Icon], i) => (
           <Button

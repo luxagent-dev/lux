@@ -1,4 +1,5 @@
-import { FixReview } from "./fix-review.tsx";
+import { useUnsavedChanges } from "./use-unsaved-changes.ts";
+import { FixReview, useReviewDrafts } from "./fix-review.tsx";
 import { PullStatus, reviewStatus } from "./pull-status.tsx";
 import { ConfirmPopover } from "./confirmation.tsx";
 import { allFixes, FixQueue, FixToolbar, matchesFix } from "./fix-queue.tsx";
@@ -424,6 +425,18 @@ function ReviewSession({
   canDecide: boolean;
   request: RequestFn;
 }) {
+  // This session is keyed by installation and repository. Moving within its
+  // queue keeps drafts, including line comments on earlier revisions.
+  const drafts = useReviewDrafts();
+  const inQueue = useCallback(
+    (url: URL) =>
+      url.origin === location.origin &&
+      !url.hash &&
+      (url.pathname === reviewPath(repository) ||
+        url.pathname.startsWith(reviewPath(repository) + "/pull/")),
+    [repository],
+  );
+  useUnsavedChanges(drafts.dirty, inQueue);
   const [feed, setFeed] = useState<ReviewFeed>(),
     [bugs, setBugs] = useState<Review[]>([]);
   const [loading, setLoading] = useState(true),
@@ -1439,6 +1452,7 @@ function ReviewSession({
           ) : published ? (
             <>
               <FixReview
+                drafts={drafts}
                 key={[
                   repository,
                   installationId,

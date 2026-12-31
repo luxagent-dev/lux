@@ -603,7 +603,16 @@ try {
           name: "Comment",
           exact: true,
         });
-        if (personal) await general.fill("Review draft");
+        if (personal) {
+          await general.fill("Review draft");
+          await button("More review actions").click();
+          await Promise.all([
+            page.waitForResponse("**/api/reviews/search"),
+            page.getByRole("menuitem", { name: "Refresh queue" }).click(),
+          ]);
+          await page.getByText("Can we reuse the original key?").waitFor();
+          assert.equal(await general.inputValue(), "Review draft");
+        }
         await conversation.press("ArrowRight");
         await page.getByText("Add a retry test").waitFor();
         await shot("commits");

@@ -8,7 +8,10 @@ export function canSwitchSettings() {
   );
 }
 
-export function useUnsavedChanges(dirty: boolean) {
+export function useUnsavedChanges(
+  dirty: boolean,
+  staysOnPage?: (url: URL) => boolean,
+) {
   useEffect(() => {
     if (!dirty) return;
     const leave = (event: BeforeUnloadEvent) => {
@@ -24,7 +27,8 @@ export function useUnsavedChanges(dirty: boolean) {
       if (
         !event.cancelable ||
         !target.sameDocument ||
-        target.url === location.href
+        target.url === location.href ||
+        staysOnPage?.(new URL(target.url))
       )
         return;
       if (!confirm("Discard unsaved changes?")) event.preventDefault();
@@ -48,6 +52,7 @@ export function useUnsavedChanges(dirty: boolean) {
         !link ||
         (link.target && link.target !== "_self") ||
         link.href === location.href ||
+        staysOnPage?.(new URL(link.href)) ||
         link.origin !== location.origin
       )
         return;
@@ -71,5 +76,5 @@ export function useUnsavedChanges(dirty: boolean) {
       window.removeEventListener("beforeunload", leave);
       window.navigation?.removeEventListener("navigate", protect);
     };
-  }, [dirty]);
+  }, [dirty, staysOnPage]);
 }
