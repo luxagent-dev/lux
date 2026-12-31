@@ -255,7 +255,7 @@ test("final reports distinguish bugs, incomplete work and cleanup", () => {
   );
   assert(!reportText(report, "https://lux.test").includes("@everyone"));
   report.run.state = "blocked";
-  assert.match(reportText(report, "https://lux.test"), /did not complete/);
+  assert.match(reportText(report, "https://lux.test"), /did not finish/);
   report.findings = [
     { id: "candidate", status: "candidate", title: "Not confirmed" },
     {
@@ -458,7 +458,7 @@ test("native cards preserve findings, scope, coverage and durable delivery recei
     "https://lux.test",
     "help-1",
   );
-  assert.match(JSON.stringify(help), /Create agent/);
+  assert.match(JSON.stringify(help), /New investigation/);
   const card = renderDiscord(
     { text: "", card: { kind: "agent", agent, origin: "https://target.test" } },
     "https://lux.test",

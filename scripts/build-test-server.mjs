@@ -1,6 +1,7 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
+import { setPriority } from "node:os";
 import { parse } from "yaml";
 
 // A fresh runner cannot reuse intermediate layers. Keep them on machines
@@ -19,10 +20,25 @@ async function podman(...args) {
 // Compose will need both images as soon as the server is built. Pull them
 // during the build without starting any containers or creating volumes.
 const { services } = parse(await readFile("compose.yaml", "utf8"));
+// Browser tests with time limits run beside this build, so it mostly uses the
+// processor time they leave. It takes screenshots with a time limit too, so it
+// always gets a share. Containers belong to user.slice and the tests do not.
+const containers = (weight) =>
+  fresh &&
+  execFileSync("sudo", [
+    "systemctl",
+    "set-property",
+    "--runtime",
+    "user.slice",
+    `CPUWeight=${weight}`,
+  ]);
+if (fresh) setPriority(19);
+containers(30);
 await Promise.all([
   podman(
     "build",
-    ...(fresh ? ["--jobs=2", "--layers=false"] : []),
+    // Its containers go away with the machine, so nobody has to wait for that.
+    ...(fresh ? ["--jobs=2", "--layers=false", "--rm=false"] : []),
     "-f",
     "Containerfile",
     "--ignorefile",
@@ -37,3 +53,5 @@ await Promise.all([
       )
     : []),
 ]);
+// The server itself must answer as fast as any other.
+containers(100);

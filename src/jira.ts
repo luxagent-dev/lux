@@ -1,7 +1,9 @@
+import { messageLinks } from "./message-links.ts";
+import { openPrivateRepository } from "./private-repositories.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
 import * as z from "zod";
 import { appOrigin } from "./agent-oauth.ts";
-import { ensure, UserError } from "./domain.ts";
+import { ensure, UserError, type Finding } from "./domain.ts";
 import { findingReportFields } from "./finding-report.ts";
 import { safeRequest } from "./network.ts";
 import type { PostgresStore } from "./postgres.ts";
@@ -77,6 +79,14 @@ const createdIssue = z.object({
   key: z.string().regex(/^[A-Z][A-Z0-9_]*-\d+$/),
 });
 
+class JiraRejection extends UserError {
+  readonly jiraStatus: number;
+  constructor(message: string, status: number, jiraStatus: number) {
+    super(message, status);
+    this.jiraStatus = jiraStatus;
+  }
+}
+
 async function jiraRequest(
   site: string,
   email: string,
@@ -104,12 +114,19 @@ async function jiraRequest(
     throw new UserError("Jira is unavailable. Try again.", 502, { cause });
   }
   if (response.status === 401 || response.status === 403)
-    throw new UserError(
+    throw new JiraRejection(
       "Jira rejected the email or API token. Check them and try again.",
       400,
+      response.status,
     );
   if (response.status === 404)
-    throw new UserError("Jira project not found. Check the project key.", 400);
+    throw new JiraRejection(
+      "Jira project not found. Check the project key.",
+      400,
+      response.status,
+    );
+  if ([400, 422, 429].includes(response.status))
+    throw new JiraRejection("Jira rejected the request.", 502, response.status);
   ensure(
     response.status >= 200 && response.status < 300,
     "Jira rejected the request.",
@@ -267,79 +284,273 @@ const section = (heading: string, text?: string) =>
       ]
     : [];
 
-// One issue per finding. The workspace lock makes a retry or a second click
-// wait for the first request and reuse its issue.
+export function jiraIssueSections(finding: Finding) {
+  const safe = findingReportFields(finding);
+  return [
+    ...section("Impact", safe.impact),
+    ...section("Expected", safe.expected),
+    ...section("Actual", safe.actual),
+    ...section("Reproduction steps", safe.steps),
+    ...section("Root cause", safe.rootCause),
+    ...section("Code", safe.sourceCode?.map(({ url }) => url).join("\n")),
+    ...section("Suggested fix", safe.suggestedFix),
+    ...section("Team note", safe.note),
+  ];
+}
+
+// Jira stores the finding URL in a link mark, separate from the searchable text.
+const mark = z.object({
+  type: z.string(),
+  attrs: z.object({ href: z.string().optional() }).optional(),
+});
+const inline = z.object({ marks: z.array(mark).optional() });
+const block = z.object({ content: z.array(inline).optional() });
+const description = z.object({ content: z.array(block) });
+const searchPage = z.object({
+  issues: z.array(
+    createdIssue.extend({
+      fields: z.object({ description: description.nullable() }),
+    }),
+  ),
+  nextPageToken: z.string().min(1).optional(),
+  isLast: z.boolean().optional(),
+});
+
+async function findIssue(
+  row: Connection,
+  token: string,
+  projectKey: string,
+  ageMinutes: number,
+  sources: string[],
+) {
+  // Restrict the scan to the attempt, allowing for clock differences.
+  const jql = [
+    `project = ${JSON.stringify(projectKey)}`,
+    'labels = "lux"',
+    `created >= "-${ageMinutes + 5}m"`,
+    ...(ageMinutes > 5 ? [`created <= "-${ageMinutes - 5}m"`] : []),
+  ].join(" AND ");
+  let nextPageToken: string | undefined;
+  const deadline = Date.now() + 12000;
+  do {
+    const page = searchPage.parse(
+      await jiraRequest(
+        row.site_url,
+        row.email,
+        token,
+        "POST",
+        "/rest/api/3/search/jql",
+        {
+          jql: `${jql} ORDER BY created DESC`,
+          fields: ["description"],
+          maxResults: 25,
+          nextPageToken,
+        },
+      ),
+    );
+    const match = page.issues.find(({ fields }) =>
+      fields.description?.content.some((block) =>
+        block.content?.some((node) =>
+          node.marks?.some(
+            (mark) =>
+              mark.type === "link" &&
+              mark.attrs?.href &&
+              sources.includes(mark.attrs.href),
+          ),
+        ),
+      ),
+    );
+    if (match) return match.key;
+    nextPageToken = page.nextPageToken;
+    ensure(
+      nextPageToken || page.isLast !== false,
+      "Jira is unavailable. Try again.",
+      502,
+    );
+  } while (nextPageToken && Date.now() < deadline);
+  ensure(!nextPageToken, "Jira is unavailable. Try again.", 502);
+  return null;
+}
+
+async function submitIssue(
+  store: PostgresStore,
+  row: Connection,
+  finding: Finding,
+  source: string,
+) {
+  const safe = findingReportFields(finding);
+  return createdIssue.parse(
+    await jiraRequest(
+      row.site_url,
+      row.email,
+      unseal(row.token_box, `${store.owner}:jira:token`),
+      "POST",
+      "/rest/api/3/issue",
+      {
+        fields: {
+          project: { key: row.project_key },
+          issuetype: { id: row.issue_type_id },
+          summary: safe.title.replaceAll("\n", " ").slice(0, 250),
+          labels: ["lux"],
+          description: {
+            type: "doc",
+            version: 1,
+            content: [
+              paragraph(`Severity: ${safe.severity}\nSurface: ${safe.surface}`),
+              ...jiraIssueSections(finding),
+              {
+                type: "paragraph",
+                content: [
+                  {
+                    type: "text",
+                    text: "View finding in Lux",
+                    marks: [{ type: "link", attrs: { href: source } }],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    ),
+  );
+}
+
 export async function createJiraIssue(
   store: PostgresStore,
   findingId: string,
   input: unknown,
+  checkAccess: () => Promise<void>,
 ) {
   jiraIssueInputSchema.parse(input);
-  const finding = await store.get("finding", findingId);
-  ensure(
-    ["confirmed", "suspected"].includes(finding.status) && !finding.duplicateOf,
-    "Only an original finding can be sent to Jira.",
-    409,
+  const ids = [store.owner, findingId];
+  const origin = appOrigin();
+  const links = await messageLinks(origin, "jira", store, [findingId]);
+  await openPrivateRepository(
+    store,
+    (await store.get("finding", findingId)).projectId,
   );
-  return store.transaction(async () => {
+  const check = async () => {
     await requireAccountNotDeleted(store);
     await store.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
       `lux-jira:${store.owner}:${findingId}`,
     ]);
-    const existing = await jiraLink(store, findingId);
-    if (existing) return existing;
-    const row = await connection(store);
-    ensure(row, "Connect Jira in Settings first.", 409);
-    const safe = findingReportFields(finding);
-    const source = `${appOrigin()}/#finding/${finding.id}`;
-    const created = createdIssue.parse(
-      await jiraRequest(
-        row.site_url,
-        row.email,
-        unseal(row.token_box, `${store.owner}:jira:token`),
-        "POST",
-        "/rest/api/3/issue",
-        {
-          fields: {
-            project: { key: row.project_key },
-            issuetype: { id: row.issue_type_id },
-            summary: safe.title.replaceAll("\n", " ").slice(0, 250),
-            labels: ["lux"],
-            description: {
-              type: "doc",
-              version: 1,
-              content: [
-                paragraph(
-                  `Severity: ${safe.severity}\nSurface: ${safe.surface}`,
-                ),
-                ...section("Impact", safe.impact),
-                ...section("Expected", safe.expected),
-                ...section("Actual", safe.actual),
-                ...section("Reproduction steps", safe.steps),
-                ...section("Suggested fix", safe.suggestedFix),
-                ...section("Team note", safe.note),
-                {
-                  type: "paragraph",
-                  content: [
-                    {
-                      type: "text",
-                      text: "View finding in Lux",
-                      marks: [{ type: "link", attrs: { href: source } }],
-                    },
-                  ],
-                },
-              ],
-            },
-          },
-        },
-      ),
+    await checkAccess();
+    const finding = await store.get("finding", findingId);
+    ensure(
+      ["confirmed", "suspected"].includes(finding.status) &&
+        !finding.duplicateOf,
+      "Only an original finding can be sent to Jira.",
+      409,
     );
-    const url = `${row.site_url}/browse/${created.key}`;
+    return finding;
+  };
+  const clear = () =>
+    store.query(
+      "DELETE FROM lux_jira_creations WHERE owner=$1 AND finding_id=$2",
+      ids,
+    );
+  const save = async (site: string, key: string) => {
+    const url = `${site}/browse/${key}`;
     await store.query(
       `INSERT INTO lux_jira_links(owner,finding_id,issue_key,issue_url)
-       VALUES($1,$2,$3,$4) ON CONFLICT(owner,finding_id) DO NOTHING`,
-      [store.owner, findingId, created.key, url],
+       VALUES($1,$2,$3,$4)`,
+      [...ids, key, url],
     );
-    return { key: created.key, url };
+    await clear();
+    return { key, url };
+  };
+  // Commit the attempt before sending. Both transactions take the workspace
+  // lock, so a concurrent request can use the link as soon as it is saved.
+  const reservation = await store.transaction(async () => {
+    await check();
+    const existing = await jiraLink(store, findingId);
+    if (existing) return { link: existing };
+    const row = await connection(store);
+    ensure(row, "Connect Jira in Settings first.", 409);
+    const prior = (
+      await store.query(
+        `SELECT site_url,project_key,
+          floor(extract(epoch FROM clock_timestamp()-created_at)/60)::int AS age_minutes
+       FROM lux_jira_creations WHERE owner=$1 AND finding_id=$2`,
+        ids,
+      )
+    ).rows[0];
+    if (prior) {
+      if (prior.site_url === row.site_url) {
+        const key = await findIssue(
+          row,
+          unseal(row.token_box, `${store.owner}:jira:token`),
+          prior.project_key,
+          prior.age_minutes,
+          links.paths("finding", findingId).map((path) => origin + path),
+        ).catch((error: unknown) => {
+          if (
+            prior.project_key !== row.project_key &&
+            error instanceof JiraRejection &&
+            (error.jiraStatus === 400 || error.jiraStatus === 404)
+          )
+            return null;
+          throw error;
+        });
+        if (key) return { link: await save(row.site_url, key) };
+      }
+      // Give Jira a minute to index a new issue. A second transaction checks
+      // for a link saved by another request while this one was waiting.
+      if (prior.age_minutes < 1) return { waiting: true };
+    }
+    const attempt = await store.query(
+      `INSERT INTO lux_jira_creations(owner,finding_id,site_url,project_key,state)
+       VALUES($1,$2,$3,$4,'creating')
+       ON CONFLICT(owner,finding_id) DO UPDATE SET site_url=$3,project_key=$4,state='creating',created_at=clock_timestamp()
+       RETURNING created_at::text AS stamp`,
+      [...ids, row.site_url, row.project_key],
+    );
+    return { stamp: attempt.rows[0].stamp as string };
   });
+  if (reservation.link) return reservation.link;
+  const result = await store.transaction(async () => {
+    const finding = await check();
+    const existing = await jiraLink(store, findingId);
+    if (existing) return existing;
+    ensure(
+      !reservation.waiting,
+      "Jira may have created this issue already. Try again in a minute.",
+      409,
+    );
+    const row = await connection(store);
+    ensure(row, "Connect Jira in Settings first.", 409);
+    ensure(
+      reservation.stamp &&
+        (
+          await store.query(
+            `SELECT 1 FROM lux_jira_creations WHERE owner=$1 AND finding_id=$2
+       AND site_url=$3 AND project_key=$4 AND created_at=$5 AND state='creating'`,
+            [...ids, row.site_url, row.project_key, reservation.stamp],
+          )
+        ).rowCount,
+      "Jira is unavailable. Try again.",
+      502,
+    );
+    let created;
+    try {
+      created = await submitIssue(
+        store,
+        row,
+        finding,
+        links.url("finding", findingId),
+      );
+    } catch (error) {
+      if (error instanceof JiraRejection) await clear();
+      else
+        await store.query(
+          "UPDATE lux_jira_creations SET state='uncertain',created_at=clock_timestamp() WHERE owner=$1 AND finding_id=$2",
+          ids,
+        );
+      return { error };
+    }
+    return save(row.site_url, created.key);
+  });
+  if ("error" in result) throw result.error;
+  return result;
 }

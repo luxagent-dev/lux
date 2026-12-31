@@ -19,13 +19,15 @@ import type {
   ManagedTurn,
   ManagedUsage,
 } from "./managed-session.ts";
-import { ensure, UserError, redact } from "./domain.ts";
+import { ensure, PRIVATE_MODEL_MESSAGE, UserError, redact } from "./domain.ts";
 import { digest } from "./secrets.ts";
 import { providerFetch } from "./provider-request.ts";
-import { modelPrice, type ModelId } from "./models.ts";
+import { currentModel, modelPrice, type ModelId } from "./models.ts";
+import { UnsupportedExecutionPolicy } from "./native-execution.ts";
 import { managedSandbox } from "./managed-sandbox.ts";
 import type { GoogleJournal, GoogleRecord } from "./google-journal.ts";
 import { GOOGLE_RECORD_PREFIX } from "./google-journal.ts";
+import { eachTogether } from "./settled.ts";
 export { memoryGoogleJournal } from "./google-journal.ts";
 
 const googleSessionId = (attempt: string) =>
@@ -250,7 +252,7 @@ export class GoogleAgentsAPI extends AgentsAPI {
       metadata: r.metadata,
       agent: {
         id: "antigravity-preview-09-2026",
-        model: r.model,
+        model: currentModel(r.model),
         instructions: r.instructions,
       },
       usage: this.usage(r),
@@ -363,7 +365,7 @@ export class GoogleAgentsAPI extends AgentsAPI {
           agent: "antigravity-preview-09-2026",
           agent_config: {
             type: "antigravity",
-            model: r.model,
+            model: currentModel(r.model),
             max_total_tokens: String(
               Math.max(1, Math.floor((remaining * 1000000) / maxRate)),
             ),
@@ -737,6 +739,8 @@ export class GoogleAgentsAPI extends AgentsAPI {
     await this.journal.save(r);
     return { id, metadata: r.metadata };
   }
+  // All of a vault's tokens are in one record, which each save replaces.
+  override savesTokensTogether = false;
   override async vaultCredential(
     id: string,
     input: Parameters<AgentsAPI["vaultCredential"]>[1],
@@ -781,8 +785,9 @@ export class GoogleAgentsAPI extends AgentsAPI {
   }
   override async vaultDelete(id: string) {
     const r = await this.vault(id);
-    for (const c of r.credentials)
-      await this.remove("/credentials/" + encodeURIComponent(c.id));
+    await eachTogether(r.credentials, (c) =>
+      this.remove("/credentials/" + encodeURIComponent(c.id)),
+    );
     r.closed = true;
     await this.journal.save(r);
     return { deleted: true };
@@ -840,6 +845,8 @@ export class GoogleAgentsAPI extends AgentsAPI {
   override async createVanilla(
     ...args: Parameters<AgentsAPI["createVanilla"]>
   ) {
+    if (args[6]?.code)
+      throw new UnsupportedExecutionPolicy(PRIVATE_MODEL_MESSAGE);
     const request = this.vanillaRequest(...args),
       runtime = managedSandbox(request, true),
       env: Record<string, unknown> = {};
@@ -1079,10 +1086,10 @@ export class GoogleAgentsAPI extends AgentsAPI {
     r.phase = "closing";
     r.queued = [];
     await this.journal.save(r);
-    for (const t of r.turns) {
+    await eachTogether(r.turns, async (t) => {
       await this.remove("/interactions/" + encodeURIComponent(t.id));
       await this.resources?.closed(t.id);
-    }
+    });
     if (r.environment) {
       await this.remove("/environments/" + encodeURIComponent(r.environment));
       await this.resources?.closed(r.environment);
@@ -1095,32 +1102,33 @@ export class GoogleAgentsAPI extends AgentsAPI {
     await this.journal.save(r);
   }
   override async cleanupAttempt() {
-    for (const resource of (await this.resources?.pending()) || []) {
-      if (resource.kind === "interaction") {
-        try {
-          const current = this.valid(
-            await this.request(
-              "/interactions/" + encodeURIComponent(resource.id),
-            ),
-          );
-          if (this.active(current))
-            await this.request(
-              "/interactions/" + encodeURIComponent(resource.id) + "/cancel",
-              "POST",
-              {},
-            );
-        } catch (error) {
-          if (!(error instanceof APIError) || error.status !== 404) throw error;
-        }
-        await this.remove("/interactions/" + encodeURIComponent(resource.id));
-      } else if (resource.kind === "environment")
-        await this.remove("/environments/" + encodeURIComponent(resource.id));
-      else if (resource.kind === "browser")
-        await stopManagedBrowser(resource.id);
-      else if (resource.kind === "credential")
-        await this.remove("/credentials/" + encodeURIComponent(resource.id));
-      else throw new Error("Unknown Google resource kind.");
-      await this.resources?.closed(resource.id);
-    }
+    const pending = (await this.resources?.pending()) || [];
+    const isInteraction = (resource: { kind: string }) =>
+      resource.kind === "interaction";
+    // An interaction can still use its sandbox and credentials, so stop it first.
+    await eachTogether(pending.filter(isInteraction), async ({ id }) => {
+      const path = "/interactions/" + encodeURIComponent(id);
+      try {
+        const current = this.valid(await this.request(path));
+        if (this.active(current))
+          await this.request(path + "/cancel", "POST", {});
+      } catch (error) {
+        if (!(error instanceof APIError) || error.status !== 404) throw error;
+      }
+      await this.remove(path);
+      await this.resources?.closed(id);
+    });
+    await eachTogether(
+      pending.filter((resource) => !isInteraction(resource)),
+      async ({ kind, id }) => {
+        if (kind === "environment")
+          await this.remove("/environments/" + encodeURIComponent(id));
+        else if (kind === "browser") await stopManagedBrowser(id);
+        else if (kind === "credential")
+          await this.remove("/credentials/" + encodeURIComponent(id));
+        else throw new Error("Unknown Google resource kind.");
+        await this.resources?.closed(id);
+      },
+    );
   }
 }

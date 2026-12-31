@@ -5,10 +5,13 @@
 // them someone believes they see every finding while some are hidden, so each
 // step compares the rows with what the chips on screen say.
 // Uses the production Next server and PostgreSQL. Only sign-in is synthetic.
+import { releaseShare, testMatrix, testParts } from "../scripts/test-cases.mjs";
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import { chromium, type Page } from "playwright";
-import { clerkBuildFixture } from "./clerk-build-fixture.ts";
+import { clerkBuildFixture, refuseClerk } from "./clerk-build-fixture.ts";
 import { pickInFindingsMenu } from "./findings-page.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { performanceDatabase } from "./performance-database.ts";
@@ -25,6 +28,7 @@ type Seeded = {
 };
 type Queue = { projects: Record<string, string>; findings: Seeded[] };
 
+const parts = testParts("test/finding-list-filters-browser.ts");
 const database = await performanceDatabase();
 process.env.LUX_TEST_DATABASE_URL = database.url;
 const browser = await chromium.launch();
@@ -197,7 +201,7 @@ try {
       viewport: { width, height: 844 },
       reducedMotion: "reduce",
     });
-    await context.route(`${clerk.issuer}/**`, (route) => route.abort());
+    await context.route(`${clerk.issuer}/**`, refuseClerk);
     if (!entries)
       await context.addInitScript(() =>
         Object.defineProperty(window, "navigation", { value: undefined }),
@@ -314,6 +318,99 @@ try {
     await shows("open another project", [blog]);
     await search();
     await shows("open a search", found);
+    const copied = new URL(first.url());
+    assert.equal(copied.hash, "#?search=cart");
+    assert.equal(copied.search, "?snooze=all");
+    if (entries) {
+      const tab = await context.newPage();
+      await tab.addInitScript(() => {
+        new MutationObserver(() => {
+          if (
+            [
+              ...document.querySelectorAll<HTMLElement>(
+                ".finding-list-title a",
+              ),
+            ].some(
+              (row) =>
+                row.getClientRects().length &&
+                row.textContent?.includes("page is blank"),
+            )
+          )
+            document.documentElement.dataset.unfiltered = "true";
+        }).observe(document, {
+          subtree: true,
+          childList: true,
+          attributes: true,
+          attributeFilter: ["class", "data-elsewhere"],
+        });
+      });
+      await tab.goto(copied.href);
+      await shows("a copied search", found, { page: tab });
+      assert.equal(
+        await tab.locator("html").getAttribute("data-unfiltered"),
+        null,
+      );
+
+      // A session refresh redirects twice and returns to the same address.
+      // The browser keeps the fragment.
+      const target = origin + copied.pathname + copied.search;
+      const hops: string[] = [];
+      const refresh = createServer((req, res) => {
+        hops.push(req.url!);
+        res.writeHead(302, { Location: target }).end();
+      });
+      refresh.listen(0, "127.0.0.1");
+      await once(refresh, "listening");
+      try {
+        const address = refresh.address();
+        assert.ok(address && typeof address !== "string");
+        await tab.route(
+          target,
+          (route) =>
+            route.fulfill({
+              status: 307,
+              headers: {
+                location: "http://127.0.0.1:" + address.port + "/refresh",
+              },
+            }),
+          { times: 1 },
+        );
+        await tab.reload();
+        await shows("a session refresh", found, { page: tab });
+        assert.deepEqual(hops, ["/refresh"]);
+        assert.equal(tab.url(), copied.href);
+        assert.equal(
+          await tab.locator("html").getAttribute("data-unfiltered"),
+          null,
+        );
+      } finally {
+        refresh.close();
+      }
+      await tab.goto(target + "&search=coupon");
+      await shows("an old search link", ["All findings", "“coupon”"], {
+        page: tab,
+      });
+      assert.equal(tab.url(), target + "#?search=coupon");
+      await tab.goBack();
+      await shows("Back past the old link", found, { page: tab });
+      assert.equal(tab.url(), copied.href);
+
+      // These entries share the same path and filters. Only the words differ.
+      const coupon = ["All findings", "“coupon”"];
+      await go(address("search=coupon&snooze=all"), tab);
+      await shows("another search with the same filters", coupon, {
+        page: tab,
+      });
+      assert.equal(tab.url(), target + "#?search=coupon");
+      await tab.goBack();
+      await shows("Back to cart", found, { page: tab });
+      assert.equal(tab.url(), copied.href);
+      await tab.goForward();
+      await shows("Forward to coupon", coupon, { page: tab });
+      assert.equal(tab.url(), target + "#?search=coupon");
+      await tab.close();
+      await shows("the first tab kept its search", found);
+    }
     await first.goBack();
     await shows("Back to the second project", [blog]);
     await first.reload();
@@ -464,12 +561,10 @@ try {
     await first.goBack();
     await shows("Back from a damaged address", ["Low"]);
     // A project that can't exist: typed, opened and reloaded.
-    for (const id of [
-      "",
-      "bad",
-      "9".repeat(5000),
-      "%00%22%3C%2F%F0%9F%90%9B",
-    ]) {
+    for (const id of releaseShare(
+      ["", "bad", "9".repeat(5000), "%00%22%3C%2F%F0%9F%90%9B"],
+      workspace ? 1 : 0,
+    )) {
       const says = async () => {
         await first
           .getByText("This finding view link has invalid filters")
@@ -635,8 +730,8 @@ try {
       if (width === 1440) {
         await fresh();
         await list.waitFor();
-        await go(address(`severity=high&${usual}`));
-        await shows("a filter, to switch workspace", ["High"]);
+        await go(address(`severity=high&search=cart&${usual}`));
+        await shows("a filter, to switch workspace", ["High", "“cart”"]);
         const switchTo = async (name: RegExp) => {
           await first.locator(".lux-sidebar .workspace-switcher").click();
           await first
@@ -730,20 +825,31 @@ try {
     await context.close();
   };
   // One person after the other, since reading a finding changes their list.
-  const people: Visit[][] = [
-    [
-      ["personal", user, "", 1440, true],
-      ["personal", user, "", 390, true],
-      ["personal", user, "", 1440, false],
-    ],
-    [
-      ["company viewer", viewer, company, 1440, true],
-      ["company viewer", viewer, company, 390, true],
-      ["company viewer", viewer, company, 390, false],
-    ],
-  ];
+  // A release covers each person, width and kind of browser, but not each mix.
+  const people: Visit[][] =
+    testMatrix() === "release"
+      ? [
+          [["personal", user, "", 1440, true]],
+          [["company viewer", viewer, company, 390, false]],
+        ]
+      : [
+          [
+            ["personal", user, "", 1440, true],
+            ["personal", user, "", 390, true],
+            ["personal", user, "", 1440, false],
+          ],
+          [
+            ["company viewer", viewer, company, 1440, true],
+            ["company viewer", viewer, company, 390, true],
+            ["company viewer", viewer, company, 390, false],
+          ],
+        ];
+  const [own, shared] = people;
   await Promise.all(
-    people.map(async (visits) => {
+    [
+      ...(parts.has("personal") ? [own!] : []),
+      ...(parts.has("viewer") ? [shared!] : []),
+    ].map(async (visits) => {
       for (const visit of visits) await walk(visit);
     }),
   );

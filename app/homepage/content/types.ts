@@ -3,6 +3,9 @@ import type { IconName } from "../icons.tsx";
 /** A link inside the page. `view` also opens that place in the console demo, like "reviews" or "findings/SUN-66". */
 export type LinkTo = { label: string; href: string; view?: string };
 
+/** A link in the top bar. `mark` is one of the logos in marks.tsx. */
+export type BarLink = LinkTo & { mark?: string; newTab?: boolean };
+
 /** `label` names the section for screen readers. `rest` goes on in gray, which one section at most should do. */
 /** A line break in the title shows on the page. */
 export type Heading = {
@@ -14,10 +17,11 @@ export type Heading = {
 
 export type SectionId =
   | "product"
-  | "how-it-works"
-  | "replay"
   | "features"
-  | "pricing";
+  | "fixes"
+  | "connect"
+  | "pricing"
+  | "faq";
 
 /** The states a finding moves through, as in Lux. */
 export type FindingStatus =
@@ -31,8 +35,8 @@ export type Severity = "Critical" | "High" | "Medium" | "Low";
 /** Where the pull request of a draft fix stands. */
 export type FixState = "draft" | "revising" | "ready" | "merged" | "closed";
 
-/** What Lux records while it tests. Every kind can end up as a finding. */
-export type EventKind = "click" | "request" | "measure";
+/** What Lux records while it works. Every kind can end up as a finding. */
+export type EventKind = "read" | "test" | "click" | "request" | "measure";
 
 export type LogRow = {
   time: string;
@@ -75,7 +79,16 @@ export type Finding = {
   checked?: boolean;
   /** Why it is closed. */
   closed?: string;
-  shot: {
+  /** The lines the bug is in. `marked` is the line number that is wrong, and `mark` says why. */
+  code?: {
+    path: string;
+    from: number;
+    lines: string[];
+    marked: number;
+    mark: string;
+  };
+  /** For a bug that was found on a page of a pull request's preview. */
+  shot?: {
     address: string;
     phone?: boolean;
     blocks: ShotBlock[];
@@ -120,7 +133,7 @@ export type Run = {
   at?: string;
   /** Why it did not finish. */
   stopped?: string;
-  /** What the pull request changes, or what the agent was asked to test. */
+  /** What the pull request changes, or why Lux chose this part of the code. */
   change: string;
   when: string;
   minutes: number;
@@ -135,13 +148,15 @@ export type Run = {
   starts?: boolean;
 };
 
-/** An assignment that runs again and again. */
+/** Lux at work on one repository. People set when it runs and its limits, and it chooses where to look. */
 export type Agent = {
   id: string;
   name: string;
   project: string;
-  address: string;
-  task: string;
+  repo: string;
+  branch: string;
+  /** The parts it chose, in order, and what in the code led it there. */
+  route: { part: string; why: string; read: string }[];
   schedule?: string;
 };
 
@@ -158,47 +173,8 @@ export type FeatureCell = {
       lead: string;
       rows: { name: string; value: string; bad?: boolean }[];
     }
-  | { kind: "covered"; message: string; button: string }
   | { kind: "list"; items: { icon: IconName; text: string }[] }
 );
 
-export type ReplayStep = {
-  /** Seconds from the start. */
-  at: number;
-  kind: EventKind;
-  /** What changes on the screen, if anything. */
-  does?:
-    | "apply"
-    | "pay"
-    | "approve"
-    | "return"
-    | "result"
-    | "again"
-    | "expiry"
-    | "send"
-    | "measure"
-    | "leave";
-  text: string;
-  /** What the same step says with the fix. */
-  fixed?: string;
-  /** What kind of event it is then, when that differs. */
-  fixedKind?: EventKind;
-  /** The step that shows the finding. */
-  fails?: boolean;
-};
-
-export type ReplayRun = {
-  id: string;
-  /** The finding it shows. */
-  finding: string;
-  /** Its name in the list of three. */
-  tab: string;
-  title: string;
-  device: "Laptop" | "Phone";
-  steps: ReplayStep[];
-  end: string;
-  fixed: string;
-};
-
-/** An app Lux tests. */
+/** A repository Lux investigates. */
 export type Project = { name: string; repo: string };

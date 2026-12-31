@@ -1,9 +1,14 @@
 import { once } from "node:events";
 import { openSetting } from "./settings-page.ts";
+import {
+  closeAgentSetting,
+  openAgentSetting,
+  openManualAgentEditor,
+} from "./agent-actions.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { retainNativeArtifacts } from "../src/native-artifacts.ts";
-import { checkPage } from "./ui-audit.ts";
+import { checkPage, insideOpenMenu } from "./ui-audit.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
@@ -251,15 +256,18 @@ export async function verifyApiTokenJourney({
     });
     // The setting opened over the settings page, so return to Agents first.
     await page.goto(origin + "/#agents", { waitUntil: "domcontentloaded" });
-    await page.locator("#new-agent").click();
+    await openManualAgentEditor(page);
     await page
       .locator("#editor")
       .getByLabel("What should Lux test?")
       .fill("Read the test API using Echo test.");
-    await page.getByRole("checkbox", { name, exact: true }).check();
-    await page
-      .getByRole("button", { name: "More options", exact: true })
-      .click();
+    await (
+      await openAgentSetting(page, "API tokens")
+    )
+      .getByRole("checkbox", { name, exact: true })
+      .check();
+    await closeAgentSetting(page);
+    await openAgentSetting(page, "Tools");
     for (const label of ["gh 2.106.0", "Stripe CLI 1.55.15", "jq 1.8.2"])
       await page.getByRole("checkbox", { name: label, exact: true }).check();
     assert.equal(
@@ -269,13 +277,11 @@ export async function verifyApiTokenJourney({
         .inputValue(),
       "Read the test API using Echo test.",
     );
-    await page
-      .getByRole("button", { name: "More options", exact: true })
-      .evaluate((button) => button.scrollIntoView({ block: "start" }));
     const cliAudit = await checkPage(
       page,
       JSON.parse(await readFile("ui-policy.json", "utf8")),
     );
+    cliAudit.findings = await insideOpenMenu(page, cliAudit.findings);
     await writeFile(
       `test-results/api-token-journey/cli-${width}.json`,
       JSON.stringify(cliAudit, null, 2),
@@ -303,6 +309,7 @@ export async function verifyApiTokenJourney({
         page,
         JSON.parse(await readFile("ui-policy.json", "utf8")),
       );
+      zoomAudit.findings = await insideOpenMenu(page, zoomAudit.findings);
       assert.equal(
         zoomAudit.findings.length,
         0,
@@ -320,7 +327,8 @@ export async function verifyApiTokenJourney({
       await page.setViewportSize({ width, height: 960 });
     }
 
-    assert.equal(await page.locator("#agent-file-upload").count(), 0);
+    await closeAgentSetting(page);
+    await openAgentSetting(page, "Files");
     await page
       .getByRole("checkbox", { name: "customers.csv", exact: true })
       .check();
@@ -524,12 +532,7 @@ export async function verifyApiTokenJourney({
       name: "gh 2.106.0",
       exact: true,
     });
-    const moreOptions = page.getByRole("button", {
-      name: "More options",
-      exact: true,
-    });
-    if ((await moreOptions.getAttribute("aria-expanded")) !== "true")
-      await moreOptions.click();
+    await openAgentSetting(page, "Tools");
     await ghChoice.waitFor({ state: "visible" });
     assert(await ghChoice.isChecked());
     await ghChoice.focus();
@@ -537,6 +540,7 @@ export async function verifyApiTokenJourney({
     assert(!(await ghChoice.isChecked()));
     for (const label of ["Stripe CLI 1.55.15", "jq 1.8.2"])
       await page.getByRole("checkbox", { name: label, exact: true }).uncheck();
+    await closeAgentSetting(page);
     assert.equal(
       await page
         .locator("#editor")

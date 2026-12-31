@@ -26,7 +26,12 @@
 // test: the whole run is marked blocked; the hunt ends early with money left; the
 // gap is not shown; a run that could not sign in is marked finished, even if the
 // agent says that it was not stopped; a session
-// that started before Lux asked the question loses its report.
+// that started before Lux asked the question loses its report. A run that is
+// stopped: a report finished since the last check is lost, whatever stopped the
+// run; the saved report hides why the run stopped; text that was cut off, or a
+// message that is no report, is saved as a result; a report that breaks the
+// format says nothing or keeps the session open; a retried cleanup saves a bug
+// twice or loses it; a stopped fix check writes bug reports.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -41,6 +46,8 @@ import { AnthropicAgentsAPI } from "../src/anthropic-provider.ts";
 import { reconcileVanillaRun, watchRunningRuns } from "../src/vanilla.ts";
 import { seal } from "../src/secrets.ts";
 import { changeRunBudget } from "../src/run-budget.ts";
+import { command } from "../src/hosted-runs.ts";
+import { useAfterResponse } from "../src/after-response.ts";
 
 type Event = { id: string; type: string; [key: string]: unknown };
 
@@ -64,6 +71,8 @@ class FakeSession {
   failNextMessage = false;
   wakeAfterReads = 0;
   missedInterrupts = 0;
+  // The message the agent was finishing when the interrupt arrived.
+  lastMessage?: string;
   budget: number;
   constructor(budget: number) {
     this.budget = budget;
@@ -176,6 +185,10 @@ class FakeSession {
         return Response.json({ data: [], has_more: false });
       }
       if (body.events.some((event: Event) => event.type === "user.interrupt")) {
+        if (this.lastMessage)
+          this.add("agent.message", {
+            content: [{ type: "text", text: this.lastMessage }],
+          });
         this.add("user.interrupt");
         this.idle("end_turn");
       }
@@ -288,6 +301,8 @@ test(
 
     try {
       await migrate(pool);
+      // The test checks each run itself.
+      useAfterResponse(() => {});
       const project = await store.insert(
         "project",
         projectSchema.parse({ origin: "https://example.test" }),
@@ -722,6 +737,134 @@ test(
         await lost.check();
         assert.equal((await lost.bugs()).length, 1);
         await record("lost request to continue", lost);
+      });
+
+      const ended = async (test: Awaited<ReturnType<typeof start>>) => {
+        for (let check = 0; check < 3; check++) {
+          const run = await test.check();
+          if (run.completedAt) return run;
+        }
+        return test.run();
+      };
+      const saved = async (
+        name: string,
+        test: Awaited<ReturnType<typeof start>>,
+        stopReason: string,
+      ) => {
+        const run = await ended(test);
+        await record(name, test);
+        assert.equal((await test.bugs()).length, 1, name);
+        assert.equal(run.stopReason, stopReason);
+        assert.equal(run.state, "completed");
+        assert.equal(run.error, undefined);
+        assert.deepEqual(run.coverage?.tested, ["Editing states"]);
+        assert.match(run.vanillaResult!, /Two states share one name/);
+      };
+
+      await t.test("a stopped run keeps its finished report", async () => {
+        const long = new Date(Date.now() - 31 * 60000).toISOString();
+        for (const [stopReason, stop] of [
+          [
+            "Stopped by user",
+            (run: Run) => command(store, run.id, "stop").then(() => {}),
+          ],
+          [
+            "Time limit reached",
+            (run: Run) =>
+              store.update("run", run.id, { deadline: Date.now() - 1 }),
+          ],
+          [
+            "Browser startup exceeded three minutes",
+            (run: Run) =>
+              store.update("run", run.id, { nativeBrowserStartedAt: long }),
+          ],
+          [
+            "No progress for 30 minutes",
+            (run: Run) => store.update("run", run.id, { progressAt: long }),
+          ],
+        ] as const) {
+          const run = await start();
+          await run.check();
+          run.session.add("agent.message", {
+            content: [{ type: "text", text: run.report }],
+          });
+          run.session.idle("end_turn");
+          await stop(await run.run());
+          await saved(`finished, then: ${stopReason}`, run, stopReason);
+        }
+      });
+
+      await t.test("a report that uses up a stopped run's budget", async () => {
+        const run = await start();
+        run.session.work(24, run.report);
+        await command(store, (await run.run()).id, "stop");
+        await saved("stopped at the cap", run, "Stopped by user");
+      });
+
+      await t.test("a report written as the run is stopped", async () => {
+        const run = await start();
+        await run.check();
+        run.session.lastMessage = run.report;
+        await command(store, (await run.run()).id, "stop");
+        await saved("finished during the stop", run, "Stopped by user");
+      });
+
+      await t.test("a report on a paused run", async () => {
+        const run = await start();
+        await run.check();
+        await command(store, (await run.run()).id, "pause");
+        run.session.work(2, run.report);
+        assert.equal((await run.check()).state, "paused");
+        await command(store, (await run.run()).id, "stop");
+        await saved("paused, then stopped", run, "Stopped by user");
+      });
+
+      await t.test("a stopped run without a whole report", async () => {
+        for (const message of ["Checking the canvas next.", "cut off"]) {
+          const run = await start();
+          run.session.lastMessage =
+            message === "cut off" ? run.report.slice(0, -40) : message;
+          await command(store, (await run.run()).id, "stop");
+          const current = await ended(run);
+          assert.equal(current.state, "stopped");
+          assert.equal(current.error, undefined);
+          assert.equal(current.vanillaResult, undefined);
+          assert.equal((await run.bugs()).length, 0);
+          await record(`stopped, no report: ${message}`, run);
+        }
+        const broken = await start();
+        broken.session.work(2, JSON.stringify({ findings: [{}] }));
+        await command(store, (await broken.run()).id, "stop");
+        const current = await ended(broken);
+        assert.equal(current.state, "stopped");
+        assert.equal(current.stopReason, "Stopped by user");
+        assert.match(current.error!, /report could not be saved/);
+        await record("stopped, broken report", broken);
+      });
+
+      await t.test("a retried cleanup saves a report once", async () => {
+        const run = await start();
+        run.session.work(2, run.report);
+        await command(store, (await run.run()).id, "stop");
+        onDownload = () => {
+          onDownload = undefined;
+          throw new Error("Lost");
+        };
+        await assert.rejects(() => run.check());
+        await saved("cleanup retried", run, "Stopped by user");
+      });
+
+      await t.test("a stopped fix check writes no bug report", async () => {
+        const run = await start(34, {
+          nativeCheck: {
+            findingId: randomUUID(),
+          } as unknown as Run["nativeCheck"],
+        });
+        run.session.work(2, run.report);
+        await command(store, (await run.run()).id, "stop");
+        assert.equal((await ended(run)).state, "stopped");
+        assert.equal((await run.bugs()).length, 0);
+        await record("stopped fix check", run);
       });
 
       await t.test("closing reads the ended session once", async () => {

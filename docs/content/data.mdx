@@ -1,0 +1,39 @@
+---
+title: Data and retention
+description: What Lux keeps, for how long, who can see it, and how to delete it.
+---
+
+## What Lux keeps
+
+- Evidence is what a run saw: its steps, the code it read, and for [a running app](/running-apps) the screenshots, recordings and requests. Lux deletes it 30 days after the run ends.
+- Findings and the record of each run stay. A finding from a public repository keeps the lines it quotes. For a private one, those lines go with the evidence.
+- Keys and passwords are encrypted, and Lux never shows them again.
+
+The code of a run also goes to the company whose model you chose: OpenAI, Anthropic or Google. Runs you pay for with Lux credits use Anthropic. When a run ends, Lux asks that company to delete its session.
+
+## Change how long evidence stays
+
+You can choose from 1 to 365 days. A shorter time also applies to old runs, and what it removes can't be brought back.
+
+In a personal workspace, open **Workspace settings**, then **General**, and change **Evidence retention**. In a company workspace, an administrator changes it under **Data and retention**, and can also turn off saving screenshots, recordings or files, and hide email addresses in saved text.
+
+## Download or delete a run
+
+In a company workspace, an administrator opens **Data and retention** and enters the ID of a run:
+
+- **Download run data** saves everything about it.
+- **Delete run data** removes its records, evidence and findings for good. Billing and audit records stay, and so do copies in Slack, GitHub and other services.
+
+For your personal workspace or your whole account, [contact support](https://luxagent.dev/support).
+
+## Who at Lux can see it
+
+The Lux team can see that a run happened, its model, why it ended and what it cost. They can open a run in Lux, with its code, evidence and findings, only if you allow it for that one run.
+
+If support needs to look, they ask you. You can allow it with [the API](/api) or from [your coding agent](/coding-agents), for up to 7 days, and end it early:
+
+```text
+Let Lux support read my last run for 24 hours.
+```
+
+[Privacy](https://luxagent.dev/privacy) has the full policy.

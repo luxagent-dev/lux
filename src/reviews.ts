@@ -6,7 +6,7 @@ import {
   gh,
   githubClient,
   userAccessToken,
-  installationRepositoryPage,
+  installationHasRepository,
 } from "./github-deployments.ts";
 import type { PostgresStore } from "./postgres.ts";
 import type { GithubRequest } from "./github-deployments.ts";
@@ -105,26 +105,15 @@ export async function reviewGithub(
   const token = await userAccessToken(store, input.installationId);
   const key = `${store.owner}:${input.installationId}:${input.repository.toLowerCase()}`;
   const checked = permittedRepositories.get(key);
-  let permitted =
-    options.reuseCheck === true &&
-    checked !== undefined &&
-    Date.now() - checked < permittedFor;
-  for (let page = 1; !permitted && page <= 100; page++) {
-    const result = await installationRepositoryPage(
+  const permitted =
+    (options.reuseCheck === true &&
+      checked !== undefined &&
+      Date.now() - checked < permittedFor) ||
+    (await installationHasRepository(
       token,
       input.installationId,
-      page,
-    );
-    if (
-      result.repositories.some(
-        (r) => r.full_name.toLowerCase() === input.repository.toLowerCase(),
-      )
-    ) {
-      permitted = true;
-      break;
-    }
-    if (!result.hasMore) break;
-  }
+      input.repository,
+    ));
   ensure(permitted, "Choose a repository from this GitHub installation.", 403);
   if (permittedRepositories.size >= 1000) permittedRepositories.clear();
   permittedRepositories.set(

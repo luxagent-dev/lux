@@ -1,0 +1,70 @@
+---
+title: Command line
+description: Use the lux command with your account, or test an app on your own computer without one.
+---
+
+The command runs from the Lux repository. You need [Bun](https://bun.sh) 1.5 and Node.js 24.
+
+```bash
+git clone https://github.com/luxagent-dev/lux
+cd lux
+bun install
+```
+
+## With your account
+
+Create [a token](/api#get-a-token), then sign in. The command asks for the token, so it doesn't end up in your shell's history:
+
+```bash
+bun run lux login luxagent.dev
+```
+
+Start an investigation. It uses [your own AI key](/payment#your-own-ai-key):
+
+```bash
+bun run lux launch https://github.com/owner/repository
+```
+
+Then follow it and read what it found:
+
+```bash
+bun run lux status <run ID>
+bun run lux findings
+```
+
+| Command | What it does |
+| --- | --- |
+| `agents` | Lists your agents |
+| `run <agent ID>` | Starts an agent |
+| `pause`, `resume`, `stop <run ID>` | Controls a run |
+| `message <run ID> <text>` | Tells a working agent something |
+| `feed` | Lists findings with a suggested fix |
+| `default-model <model>` | Sets the model for new agents |
+| `api GET /projects` | Calls any operation of [the API](/api) |
+
+Answers are JSON. `bun run lux help` lists the rest.
+
+In a script, set `LUX_API_TOKEN` instead of signing in. `LUX_URL` points the command at [a server of your own](/self-host).
+
+## Without an account
+
+`lux run` with an address tests an app from your own computer, so it can reach `localhost`. The model runs through the [Codex CLI](https://github.com/openai/codex), signed in with your account, or through `OPENAI_API_KEY`.
+
+```bash
+bun run lux run http://localhost:3000 --allow-local --max-cost-cents 200 --instructions "Invalid logins must return HTTP 401."
+```
+
+It prints the folder it writes to. Read the report from there:
+
+```bash
+bun run lux report .lux/runs/<run ID>
+```
+
+| Option | What it does |
+| --- | --- |
+| `--methods GET,HEAD` | Allows only these HTTP methods |
+| `--max-minutes` | The time limit |
+| `--max-cost-cents` | The cost limit, in cents |
+| `--max-findings` | Stops at this many findings |
+| `--model` | The model |
+| `--local-provider ollama` | Uses a model on your computer. `lmstudio` works too |

@@ -7,6 +7,7 @@
 // Browser uses the built app and real PostgreSQL handlers. Only identity is
 // supplied by this fixture. Evidence: test-results/activity/*.png and
 // receipt.json.
+import { releaseCases } from "../scripts/test-cases.mjs";
 import "./clerk-accounts.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -428,54 +429,56 @@ try {
     completedAt: new Date().toISOString(),
   } as never);
 
-  for (const width of [1440, 390])
-    for (const colorScheme of ["light", "dark"] as const) {
-      const state = `${width}-${colorScheme}`;
-      // Findings is the first page, and old Home links open it.
-      const mine = await open(owner, width, colorScheme);
-      await mine.page.goto(`${app.origin}/#home`);
-      await busy(mine.page, `personal-${state}`);
-      if (state === "1440-light") {
-        await openActivity(mine.page);
-        await mine.page
-          .locator(".activity-mirror-day")
-          .nth(27)
-          .hover({ force: true });
-        await mine.page.getByText(/· 0 found · 1 fixed · 1 run$/).waitFor();
-        checks.push("chart-hover");
-      }
-      assert.deepEqual(mine.errors, []);
-      await mine.context.close();
-
-      const member = await open(viewer, width, colorScheme, company);
-      await member.page.goto(app.origin);
-      await busy(member.page, `company-viewer-${state}`);
-      assert.deepEqual(member.errors, []);
-      await member.context.close();
-
-      const calm = await open(quiet, width, colorScheme);
-      await calm.page.goto(app.origin);
-      await calm.page
-        .getByRole("heading", { name: "No bugs found in the last run." })
-        .waitFor();
-      assert.equal(await calm.page.locator(".nav-count").count(), 0);
-      const quietActivity = await openActivity(calm.page);
-      await quietActivity.getByText("No runs are scheduled.").waitFor();
-      assert.equal(await figure(calm.page, "Open bugs").innerText(), "0");
-      await audit(calm.page, `quiet-${state}`);
-      await calm.context.close();
-
-      // A new workspace starts with its first test, not an empty dashboard.
-      const first = await open(fresh, width, colorScheme);
-      await first.page.goto(app.origin);
-      await first.page
-        .getByRole("heading", { name: "Findings", exact: true })
-        .waitFor();
-      await first.page.getByRole("textbox").first().waitFor();
-      assert.equal(await first.page.locator(".finding-list-row").count(), 0);
-      await audit(first.page, `new-${state}`);
-      await first.context.close();
+  for (const [width, colorScheme] of releaseCases([1440, 390], [
+    "light",
+    "dark",
+  ] as const)) {
+    const state = `${width}-${colorScheme}`;
+    // Findings is the first page, and old Home links open it.
+    const mine = await open(owner, width, colorScheme);
+    await mine.page.goto(`${app.origin}/#home`);
+    await busy(mine.page, `personal-${state}`);
+    if (state === "1440-light") {
+      await openActivity(mine.page);
+      await mine.page
+        .locator(".activity-mirror-day")
+        .nth(27)
+        .hover({ force: true });
+      await mine.page.getByText(/· 0 found · 1 fixed · 1 run$/).waitFor();
+      checks.push("chart-hover");
     }
+    assert.deepEqual(mine.errors, []);
+    await mine.context.close();
+
+    const member = await open(viewer, width, colorScheme, company);
+    await member.page.goto(app.origin);
+    await busy(member.page, `company-viewer-${state}`);
+    assert.deepEqual(member.errors, []);
+    await member.context.close();
+
+    const calm = await open(quiet, width, colorScheme);
+    await calm.page.goto(app.origin);
+    await calm.page
+      .getByRole("heading", { name: "No bugs found in the last run." })
+      .waitFor();
+    assert.equal(await calm.page.locator(".nav-count").count(), 0);
+    const quietActivity = await openActivity(calm.page);
+    await quietActivity.getByText("No runs are scheduled.").waitFor();
+    assert.equal(await figure(calm.page, "Open bugs").innerText(), "0");
+    await audit(calm.page, `quiet-${state}`);
+    await calm.context.close();
+
+    // A new workspace starts with its first test, not an empty dashboard.
+    const first = await open(fresh, width, colorScheme);
+    await first.page.goto(app.origin);
+    await first.page
+      .getByRole("heading", { name: "Findings", exact: true })
+      .waitFor();
+    await first.page.getByRole("textbox").first().waitFor();
+    assert.equal(await first.page.locator(".finding-list-row").count(), 0);
+    await audit(first.page, `new-${state}`);
+    await first.context.close();
+  }
   checks.push("personal", "company-viewer", "quiet", "new-workspace");
   await writeFile(
     `${output}/receipt.json`,

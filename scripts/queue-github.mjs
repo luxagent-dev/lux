@@ -11,6 +11,22 @@ import { repository } from "../src/repository.ts";
 
 export { repository };
 const root = `/repos/${repository}`;
+// Queue errors are persisted and posted to checks. Only pass through known
+// GitHub messages, which cannot echo credentials or request contents.
+const safeErrorMessages = new Set([
+  "Bad credentials",
+  "Base branch was modified. Review and try the merge again",
+  "Base branch not found",
+  "Head branch was modified. Review and try the merge again",
+  "Merge conflict",
+  "Not Found",
+  "Pull Request is not mergeable",
+  "Reference already exists",
+  "Reference does not exist",
+  "Resource not accessible by integration",
+  "Server Error",
+  "Validation Failed",
+]);
 // The state branch holds no app. Without this file, Vercel starts a preview
 // build for every state update, and each one fails.
 const stateFiles = (content) =>
@@ -70,7 +86,7 @@ export class GithubQueue {
     assert(this.accessToken);
     return this.accessToken;
   }
-  async api(path, method = "GET", body, missing = false) {
+  async api(path, method = "GET", body, missing = false, signal) {
     assert(
       !this.options.readToken || method === "GET",
       "A read-only queue client cannot change GitHub.",
@@ -88,7 +104,7 @@ export class GithubQueue {
             "x-github-api-version": "2026-03-10",
           },
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-          signal: AbortSignal.timeout(20000),
+          signal: signal ?? AbortSignal.timeout(20000),
           redirect: "error",
         },
       );
@@ -97,16 +113,26 @@ export class GithubQueue {
       throw error;
     }
     if (response.status === 404 && missing) return null;
-    // GitHub answers 422, not 404, when the branch to delete is already gone.
-    if (response.status === 422 && missing && method === "DELETE") {
+    if (!response.ok) {
       const reply = await response.json().catch(() => null);
-      if (reply?.message === "Reference does not exist") return null;
-    }
-    if (!response.ok)
+      // GitHub answers 422, not 404, when the branch to delete is already gone.
+      if (
+        response.status === 422 &&
+        missing &&
+        method === "DELETE" &&
+        reply?.message === "Reference does not exist"
+      )
+        return null;
+      const message = String(reply?.message ?? "").replace(/\.$/, "");
+      const detail = safeErrorMessages.has(message) ? ` ${message}.` : "";
       throw Object.assign(
-        Error(`GitHub ${method} ${path} failed (${response.status}).`),
-        { uncertain: method !== "GET" && response.status >= 500 },
+        Error(`GitHub ${method} ${path} failed (${response.status}).${detail}`),
+        {
+          status: response.status,
+          uncertain: method !== "GET" && response.status >= 500,
+        },
       );
+    }
     if (response.status === 204) return null;
     try {
       return await response.json();
@@ -282,11 +308,36 @@ export class GithubQueue {
         ref: `refs/heads/${branch}`,
         sha: base,
       });
-    const merged = await this.api("/merges", "POST", {
+    const input = {
       base: branch,
       head,
       commit_message: `Integrate Lux pull request #${number}`,
-    });
+    };
+    const retryUntil = performance.now() + 3000;
+    const retryDelays = [250, 750, 1500];
+    let merged;
+    let signal;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        merged = await this.api("/merges", "POST", input, false, signal);
+        break;
+      } catch (error) {
+        const delay = retryDelays[attempt];
+        // A newly created ref can take a moment to become visible to /merges.
+        if (
+          existing ||
+          error.status !== 404 ||
+          error.uncertain ||
+          delay === undefined ||
+          performance.now() + delay >= retryUntil
+        )
+          throw error;
+        await setTimeout(delay);
+        const remaining = Math.floor(retryUntil - performance.now());
+        if (remaining <= 0) throw error;
+        signal = AbortSignal.timeout(remaining);
+      }
+    }
     const sha =
       merged?.sha || (await this.api(`/git/ref/heads/${branch}`)).object.sha;
     const commit = await this.api(`/git/commits/${sha}`);
@@ -413,7 +464,7 @@ export class GithubQueue {
       : await this.api(
           "/actions/workflows/queue-integration.yml/runs?event=workflow_dispatch&per_page=50",
         );
-    const run = entry.integrationRunId
+    let run = entry.integrationRunId
       ? await this.api(`/actions/runs/${entry.integrationRunId}`)
       : response.workflow_runs.find(
           (r) =>
@@ -421,6 +472,11 @@ export class GithubQueue {
             r.head_branch === "main" &&
             r.head_repository.full_name === repository,
         );
+    // The end of a run starts this job, but GitHub's list can still show the run
+    // as unfinished. Nothing else would start this job again.
+    const ended = this.options.finishedRun;
+    if (run && ended?.id === run.id && ended.run_attempt === run.run_attempt)
+      run = ended;
     if (run) {
       assert(names.includes(run.display_title));
       assert.equal(run.head_branch, "main");
@@ -475,11 +531,30 @@ export class GithubQueue {
   }
   async merge(entry) {
     assert.equal(await this.main(), entry.base, "The merge base changed.");
-    const merged = await this.api(`/pulls/${entry.number}/merge`, "PUT", {
-      sha: entry.head,
-      merge_method: "merge",
-      commit_title: `Merge queued pull request #${entry.number}`,
-    });
+    let merged;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        merged = await this.api(`/pulls/${entry.number}/merge`, "PUT", {
+          sha: entry.head,
+          merge_method: "merge",
+          commit_title: `Merge queued pull request #${entry.number}`,
+        });
+        break;
+      } catch (error) {
+        // After a server error, GitHub can refuse a merge it accepts moments
+        // later. A pull request merges only once, so asking again is safe.
+        const unsettled =
+          error.uncertain || (attempt > 1 && error.status === 405);
+        if (!unsettled || attempt === 4) throw error;
+        await setTimeout(this.options.mergeRetryMs ?? 10000);
+        const pr = await this.api(`/pulls/${entry.number}`);
+        if (pr.merged) {
+          merged = { merged: true, sha: pr.merge_commit_sha };
+          break;
+        }
+        assert.equal(await this.main(), entry.base, "The merge base changed.");
+      }
+    }
     assert(merged.merged, "GitHub refused the guarded merge.");
     return { sha: merged.sha, tree: await this.tree(merged.sha) };
   }

@@ -3,10 +3,12 @@ import {
   duplicateMcpConnectionMessage,
   ensure,
   projectAccessFields,
+  requireRepositoryProject,
   savedProjectSchema,
   uniqueMcpConnectionNames,
   validateAgentProject,
 } from "./domain.ts";
+import { projectRepository, sameProjectOrigin } from "./repository-address.ts";
 import type { Agent, ProjectInput } from "./domain.ts";
 import type * as z from "zod";
 import type { projectPatchSchema } from "./domain.ts";
@@ -17,7 +19,7 @@ export function editProject(
   current: ProjectInput,
   patch: z.infer<typeof projectPatchSchema>,
   others: readonly ProjectInput[],
-  agents: readonly Pick<Agent, "mcpTools">[],
+  agents: readonly Agent[],
 ) {
   // Defaults a saved project lacks are not a change.
   const saved = savedProjectSchema.parse({
@@ -36,10 +38,11 @@ export function editProject(
       uniqueMcpConnectionNames(next.mcps),
     duplicateMcpConnectionMessage,
   );
+  requireRepositoryProject(next);
   next.name ||= next.origin.slice(0, 200);
   ensure(
-    !others.some((p) => p.origin === next.origin),
-    "A project already exists for this application URL.",
+    !others.some((p) => sameProjectOrigin(p.origin, next.origin)),
+    `A project already exists for this ${projectRepository(next) ? "repository" : "application URL"}.`,
     409,
   );
   ensure(

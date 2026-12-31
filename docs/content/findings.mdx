@@ -1,0 +1,54 @@
+---
+title: Findings
+description: Read a finding, decide what happens to it, and keep the list short.
+---
+
+**Findings** is the list of open bugs from every agent in the workspace.
+
+## Read one
+
+<Picture
+  name="finding"
+  alt="A finding titled Editing an order applies its discount twice. It shows what was expected, what happened, the root cause, and five lines of code from src/orders/update.ts."
+  width={693}
+  height={469}
+/>
+
+- **Expected** and **Happened** say what the software should do and what it does.
+- **Root cause** says why the code does the wrong thing.
+- **Code** has the lines Lux means, at the commit it read. The file name opens them on GitHub.
+- **Steps to reproduce** give the input, or the order of events, that shows the bug.
+- **Suggested fix** describes a change that fixes the cause.
+
+## Decide
+
+The menu at the bottom shows the state of the finding. A new one is in **Triage**. Move it to **Planned** or **In progress**, or close it:
+
+- **Fixed** when the bug is gone. Lux moves it there itself after it has [checked the fix](/check-fixes).
+- **Invalid** when the software is meant to work that way. Say why. Later runs read your reason and don't report it again. **Not a bug**, under **More actions**, does the same.
+- **Duplicate** when another finding covers it.
+
+If your team uses other states, open **Filter and view** above the list, then **Queue settings**.
+
+## Hand it on
+
+**More actions**, next to the state, has the rest:
+
+<Picture
+  name="finding-actions"
+  alt="The open More actions menu, next to the Triage button at the bottom of a finding. It has Mark fixed, Priority, assignee and tags, Add note, Snooze finding, Not a bug, copying and downloading the report, and issues for Linear, GitHub and Jira."
+  width={540}
+  height={528}
+/>
+
+- **Priority, assignee and tags** gives it to someone in the workspace.
+- **Add note** leaves something for the team to read.
+- **Snooze finding** hides it until a day you choose.
+- **GitHub issue** opens a filled-in issue on GitHub for you to send. You can also create an issue in [Linear](/linear#create-an-issue) or [Jira](/jira#create-an-issue).
+- **Copy report** puts the finding on your clipboard, for a chat or a coding agent.
+
+## Find one again
+
+Search by words from the title or by the finding's code, such as `STO-12`. **Filter and view** narrows the list by project, severity, state, assignee or tag, and can save a filter for later.
+
+In the same menu, **Export CSV** downloads up to 5,000 findings with the filters you have on.

@@ -20,18 +20,20 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
   chmod,
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
   readdir,
   rm,
   stat,
+  symlink,
   utimes,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 const run = promisify(execFile);
 const script = join(process.cwd(), "scripts/ci-store.mjs");
@@ -73,8 +75,10 @@ function cli(
   f: { store: string; workspace: string },
   args: string[],
   env: Record<string, string> = {},
+  preload?: string,
 ) {
-  return run("node", [script, ...args], {
+  const options = preload ? ["--import", preload] : [];
+  return run("node", [...options, script, ...args], {
     cwd: f.workspace,
     env: {
       ...process.env,
@@ -84,6 +88,30 @@ function cli(
       ...env,
     },
   });
+}
+
+// Stop the child at a real filesystem operation without racing its next write.
+async function interrupt(
+  base: string,
+  operation: "open" | "unlink",
+  file: string,
+) {
+  const hook = join(base, "stop.mjs");
+  await writeFile(
+    hook,
+    `import fs from "node:fs/promises";
+     import { syncBuiltinESMExports } from "node:module";
+     import { basename } from "node:path";
+     process.umask(0o077);
+     const original = fs.${operation};
+     fs.${operation} = async (path, ...args) => {
+       const result = await original(path, ...args);
+       if (basename(path) === "${file}") process.exit(73);
+       return result;
+     };
+     syncBuiltinESMExports();`,
+  );
+  return hook;
 }
 
 async function files(directory: string): Promise<string[]> {
@@ -267,7 +295,7 @@ test("expired entries, abandoned writes, and excess size are removed", async () 
     await writeFile(meta, JSON.stringify(record));
     await assert.rejects(cli(f, ["get", "old"]), /expired/);
     assert.deepEqual(JSON.parse((await cli(f, ["list", "100"])).stdout), []);
-    const abandoned = join(f.store, "tmp/abandoned");
+    const abandoned = join(f.store, "tmp", "a".repeat(24));
     await mkdir(abandoned, { recursive: true });
     const yesterday = new Date(Date.now() - 86400000);
     await utimes(abandoned, yesterday, yesterday);
@@ -288,6 +316,248 @@ test("expired entries, abandoned writes, and excess size are removed", async () 
     });
     assert.deepEqual(JSON.parse((await cli(f, ["list", "200"])).stdout), []);
     assert.equal(JSON.parse((await cli(f, ["list", "201"])).stdout).length, 1);
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+test("interrupted uploads leave group-writable folders for cleanup", async () => {
+  const f = await fixture();
+  try {
+    const hook = await interrupt(f.base, "open", "log.txt");
+    await assert.rejects(
+      cli(
+        f,
+        ["put"],
+        { INPUT_NAME: "logs", INPUT_PATH: "test-results/" },
+        hook,
+      ),
+      { code: 73 },
+    );
+    const tmp = join(f.store, "tmp");
+    const [name] = await readdir(tmp);
+    assert(name);
+    const staging = join(tmp, name);
+    const group = (await stat(f.store)).gid;
+    for (const path of [staging, join(staging, "nested")]) {
+      const info = await stat(path);
+      assert.equal(info.gid, group);
+      assert.equal(info.mode & 0o777, 0o770);
+    }
+    // An interruption just before chmod can leave an unreadable empty child.
+    await mkdir(join(staging, "empty"), { mode: 0 });
+    const yesterday = new Date(Date.now() - 86400000);
+    await utimes(staging, yesterday, yesterday);
+    await cli(f, ["prune"]);
+    assert.deepEqual(await readdir(tmp), []);
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+test("interrupted deletions leave the name free and the files recoverable by prune", async () => {
+  const f = await fixture();
+  try {
+    const hook = await interrupt(f.base, "unlink", ".lux-store.json");
+    const input = { INPUT_NAME: "receipt", INPUT_PATH: "receipt.json" };
+    const tmp = join(f.store, "tmp");
+    const run = join(f.store, "runs/100");
+    const yesterday = new Date(Date.now() - 86400000);
+    for (const args of [["prune"], ["remove", "receipt"]]) {
+      await cli(f, ["put"], input);
+      await assert.rejects(
+        cli(f, args, { LUX_CI_STORE_MAX_BYTES: "0" }, hook),
+        { code: 73 },
+      );
+      await cli(f, ["put"], { ...input, GITHUB_RUN_ATTEMPT: "2" });
+      const [name] = await readdir(tmp);
+      assert(name);
+      const leftover = join(tmp, name);
+      assert.deepEqual(await readdir(leftover), ["receipt.json"]);
+      await utimes(leftover, yesterday, yesterday);
+      await cli(f, ["prune"]);
+      assert.deepEqual(await readdir(tmp), []);
+      assert.deepEqual(await readdir(run), ["receipt"]);
+      await cli(f, ["remove", "receipt"]);
+    }
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+test("publishing requires real store, staging, run and artifact directories", async () => {
+  for (const path of ["", "tmp", "runs", "runs/100", "runs/100/receipt"]) {
+    const f = await fixture();
+    try {
+      const outside = join(f.base, "other");
+      await mkdir(outside, { mode: 0o700 });
+      const original = await stat(outside);
+      const link = path ? join(f.store, path) : join(f.base, "link");
+      await mkdir(dirname(link), { recursive: true });
+      await symlink(outside, link, "dir");
+      await assert.rejects(
+        cli(f, ["put"], {
+          LUX_CI_STORE: path ? f.store : link,
+          INPUT_NAME: "receipt",
+          INPUT_PATH: "receipt.json",
+          INPUT_OVERWRITE: "true",
+        }),
+        /ENOTDIR|ELOOP/,
+      );
+      assert.deepEqual(await readdir(outside), []);
+      assert.equal((await stat(outside)).mode, original.mode);
+      assert((await lstat(link)).isSymbolicLink());
+    } finally {
+      await rm(f.base, { recursive: true, force: true });
+    }
+  }
+});
+
+test("removal stays within a run and unlinks only the named artifact", async () => {
+  const f = await fixture();
+  try {
+    await cli(f, ["put"], {
+      INPUT_NAME: "receipt",
+      INPUT_PATH: "receipt.json",
+    });
+    const run = join(f.store, "runs/100");
+    await symlink(run, join(f.store, "runs/101"), "dir");
+    await symlink("missing", join(f.store, "runs/102"), "dir");
+    for (const id of ["101", "102"])
+      await assert.rejects(
+        cli(f, ["remove", "--run", id, "receipt"]),
+        /ENOTDIR|ELOOP/,
+      );
+    await symlink("receipt", join(run, "alias"), "dir");
+    await cli(f, ["remove", "alias"]);
+    assert.deepEqual(await readdir(run), ["receipt"]);
+    assert.equal(
+      await readFile(join(run, "receipt/receipt.json"), "utf8"),
+      '{"ok":true}\n',
+    );
+    await cli(f, ["remove", "receipt"]);
+    await cli(f, ["remove", "receipt"]);
+    assert.deepEqual(await readdir(run), []);
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+test("pruning and replacement preserve other files and active writes", async () => {
+  const f = await fixture();
+  try {
+    const input = { INPUT_NAME: "receipt", INPUT_PATH: "receipt.json" };
+    await cli(f, ["put"], input);
+    const runs = join(f.store, "runs");
+    const outside = join(f.base, "other");
+    const other = join(outside, "receipt");
+    await mkdir(other, { recursive: true });
+    await writeFile(join(other, "note"), "keep");
+    const record = JSON.parse(
+      await readFile(join(runs, "100/receipt/.lux-store.json"), "utf8"),
+    );
+    record.expiresAt = new Date(0).toISOString();
+    record.runId = 101;
+    await writeFile(join(other, ".lux-store.json"), JSON.stringify(record));
+    await symlink(outside, join(runs, "101"), "dir");
+    await symlink(other, join(runs, "100/receipt/nested"), "dir");
+    const active = join(f.store, "tmp", "b".repeat(24));
+    const unrelated = join(f.store, "tmp", "other");
+    const notes = join(runs, "100/notes");
+    await mkdir(active);
+    await mkdir(unrelated);
+    await mkdir(notes);
+    await writeFile(join(notes, "keep.txt"), "keep");
+    const yesterday = new Date(Date.now() - 86400000);
+    await utimes(unrelated, yesterday, yesterday);
+    await utimes(notes, yesterday, yesterday);
+    await cli(f, ["put"], { ...input, INPUT_OVERWRITE: "true" });
+    await cli(f, ["prune"], { LUX_CI_STORE_MAX_BYTES: "0" });
+    await assert.rejects(
+      cli(f, ["put"], {
+        ...input,
+        INPUT_NAME: "notes",
+        INPUT_OVERWRITE: "true",
+      }),
+      /ENOENT/,
+    );
+    assert.equal(await readFile(join(notes, "keep.txt"), "utf8"), "keep");
+    assert.equal(await readFile(join(other, "note"), "utf8"), "keep");
+    assert.deepEqual((await readdir(join(f.store, "tmp"))).sort(), [
+      "b".repeat(24),
+      "other",
+    ]);
+    assert((await lstat(join(runs, "101"))).isSymbolicLink());
+    await assert.rejects(stat(join(runs, "100/receipt")), { code: "ENOENT" });
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+test("prune leaves a replacement that arrives during removal intact", async () => {
+  const f = await fixture();
+  try {
+    await cli(f, ["put"], {
+      INPUT_NAME: "receipt",
+      INPUT_PATH: "receipt.json",
+    });
+    const replacement = join(f.base, "replacement");
+    await mkdir(replacement);
+    await writeFile(join(replacement, "note"), "keep");
+    const hook = join(f.base, "replace.mjs");
+    await writeFile(
+      hook,
+      `import fs from "node:fs/promises";
+       import { syncBuiltinESMExports } from "node:module";
+       import { basename } from "node:path";
+       const rename = fs.rename;
+       fs.rename = async (from, to) => {
+         if (basename(from) === "receipt") {
+           await rename(from, "../previous");
+           await rename("../replacement", from);
+         }
+         return rename(from, to);
+       };
+       syncBuiltinESMExports();`,
+    );
+    await cli(f, ["prune"], { LUX_CI_STORE_MAX_BYTES: "0" }, hook);
+    assert.deepEqual((await readdir(join(f.base, "previous"))).sort(), [
+      ".lux-store.json",
+      "receipt.json",
+    ]);
+    assert.equal(
+      await readFile(join(f.store, "runs/100/receipt/note"), "utf8"),
+      "keep",
+    );
+    assert.deepEqual(await readdir(join(f.store, "tmp")), []);
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+test("a failed replacement discards only its own staging directory", async () => {
+  const f = await fixture();
+  try {
+    const input = { INPUT_NAME: "receipt", INPUT_PATH: "receipt.json" };
+    await cli(f, ["put"], input);
+    const active = "c".repeat(24);
+    await mkdir(join(f.store, "tmp", active));
+    // A file with the reserved manifest name conflicts with the final write.
+    await writeFile(join(f.workspace, ".lux-store.json"), "{}");
+    await assert.rejects(
+      cli(f, ["put"], {
+        ...input,
+        INPUT_OVERWRITE: "true",
+        INPUT_INCLUDE_HIDDEN_FILES: "true",
+        INPUT_PATH: ".lux-store.json",
+      }),
+      /EEXIST/,
+    );
+    assert.deepEqual(await readdir(join(f.store, "tmp")), [active]);
+    assert.equal(
+      await readFile(join(f.store, "runs/100/receipt/receipt.json"), "utf8"),
+      '{"ok":true}\n',
+    );
   } finally {
     await rm(f.base, { recursive: true, force: true });
   }

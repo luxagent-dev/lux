@@ -1,9 +1,16 @@
+import { modelInput } from "./model-input.ts";
 import { base64Bytes, LEGACY_SCREENSHOT_BYTES } from "./screenshot-budget.ts";
 import { normalizeTotpSecret } from "./totp.ts";
 import { bugAlertEvents } from "./bug-alerts.ts";
 import type { AdmissionReason } from "./admission-view.ts";
 import { httpUrl } from "./http-url.ts";
 import { githubIssueRepositorySchema } from "./github-issue-inputs.ts";
+import {
+  projectRepository,
+  repositoryAt,
+  repositoryUrl,
+  sameProjectOrigin,
+} from "./repository-address.ts";
 export { httpUrl } from "./http-url.ts";
 import type { VerificationSettings } from "./verification-settings.ts";
 import { agentBrief, MAX_AGENT_BRIEF_LENGTH } from "./agent-brief.ts";
@@ -26,10 +33,10 @@ import type { AttachmentSelection } from "./finding-report.ts";
 import * as z from "zod";
 import { createHash } from "node:crypto";
 import { softwarePlanSchema } from "./software-plan.ts";
-import { validateSchedule } from "./schedule.ts";
-import { DEFAULT_TEST } from "./test-defaults.ts";
+import { validateSchedule } from "./schedule-validation.ts";
+import { DEFAULT_AGENT_NAME, DEFAULT_TEST } from "./test-defaults.ts";
 
-import { MODEL_IDS } from "./models.ts";
+import { modelProvider } from "./models.ts";
 import { EXECUTION_IDS } from "./execution.ts";
 import { UserError } from "./user-error.ts";
 export { DEFAULT_MODEL as MODEL } from "./models.ts";
@@ -93,6 +100,14 @@ export const loginUpdateSchema = loginCredentialsSchema
 // provider's placeholder as value; the provider substitutes the secret.
 export type RunApiToken = { name: string; hosts: string[]; value: string };
 const originUrl = httpUrl.transform((u) => new URL(u).origin);
+const projectOriginUrl = httpUrl
+  .transform((u) => {
+    const repository = repositoryAt(u);
+    return repository ? repositoryUrl(repository) : new URL(u).origin;
+  })
+  .describe(
+    "What the project's agents work on: the address of a running app, or a public GitHub repository such as https://github.com/owner/repository. For a repository, agents read its code and need no running app.",
+  );
 // Whether agents may keep what they create. shared (the default): clean up.
 // dedicated: the account exists for testing, so keep and reuse test data.
 export const testAccountSchema = z
@@ -141,7 +156,7 @@ const mcpConnectionsSchema = z
   .max(10);
 export const projectSchema = z.object({
   name: z.string().trim().max(200).default(""),
-  origin: originUrl,
+  origin: projectOriginUrl,
   notes: z.string().max(20000).default(""),
   references: z.array(httpUrl).max(5).default([]),
   allowLocal: z.boolean().default(false),
@@ -163,7 +178,7 @@ export const savedProjectSchema = projectSchema.extend({
 export const projectPatchSchema = z
   .object({
     name: z.string().trim().max(200),
-    origin: originUrl,
+    origin: projectOriginUrl,
     notes: z.string().max(20000),
     references: z.array(httpUrl).max(5),
     allowLocal: z.boolean(),
@@ -179,17 +194,36 @@ export const projectPatchSchema = z
   );
 export { projectRevision } from "./project-revision.ts";
 export const projectAccessFields = ["origin", "allowLocal", "mcps"] as const;
+// Anyone can write in a public repository, so nothing it could misuse may be
+// connected to a project that reads one.
+export function requireRepositoryProject(
+  project: Pick<
+    z.infer<typeof projectSchema>,
+    "origin" | "allowLocal" | "mcps"
+  >,
+) {
+  ensure(
+    !projectRepository(project) ||
+      (!project.allowLocal && !project.mcps.length),
+    "A repository project can't use private network access or MCP connections.",
+  );
+}
 export function prepareProject(
   project: z.infer<typeof projectSchema>,
   existing: readonly { name: string; origin: string }[],
 ) {
+  requireRepositoryProject(project);
   ensure(
-    !existing.some(({ origin }) => origin === project.origin),
-    "A project already exists for this application URL.",
+    !existing.some(({ origin }) => sameProjectOrigin(origin, project.origin)),
+    `A project already exists for this ${projectRepository(project) ? "repository" : "application URL"}.`,
     409,
   );
   const used = new Set(existing.map(({ name }) => name.toLowerCase()));
-  const base = (project.name || project.origin).slice(0, 200);
+  const base = (
+    project.name ||
+    projectRepository(project) ||
+    project.origin
+  ).slice(0, 200);
   if (!used.has(base.toLowerCase())) return { ...project, name: base };
   for (let number = 2; number <= used.size + 2; number++) {
     const suffix = ` (${number})`;
@@ -278,6 +312,16 @@ export const runStartSchema = z
     "A key revision requires its key alias.",
   );
 
+// Git's own rules for a branch name (git check-ref-format). GitHub allows 255
+// characters. A name may hold quotes, $ and line separators, so never put one
+// in a command, and encode it in an address.
+export const branchName = z
+  .string()
+  .max(255)
+  .regex(
+    /^(?![/.-]|@$)(?![^]*(?:\.\.|\/[/.]|@\{|\.lock(?:\/|$)))[^\0-\x20\x7f~^:?*[\\]+(?<![/.])$/,
+    "Use a branch name, such as main.",
+  );
 const agentFields = {
   automationId: z
     .uuid()
@@ -296,6 +340,11 @@ const agentFields = {
     .optional()
     .describe(
       "Saved billing key alias for this model provider. Omit or use null to follow the provider default.",
+    ),
+  schedulePaymentMethod: paymentMethodSchema
+    .optional()
+    .describe(
+      "What pays for scheduled runs: customer_key (your provider key, the default) or prepaid (Lux credits, Claude models in the hosted sandbox only). With prepaid, Lux holds maxCostCents before each run and skips a run that the balance can't cover. Runs you start choose their own paymentMethod.",
     ),
   inputFiles: z
     .array(z.string().uuid())
@@ -323,13 +372,12 @@ const agentFields = {
     .describe(
       "Private connector ID for local_worker execution. Omit for a local Lux worker.",
     ),
-  model: z
-    .enum(MODEL_IDS)
+  model: modelInput
     .optional()
     .describe(
-      "Model for new runs. A new agent that omits it uses the account default model from PUT /account/launch-defaults, or gpt-6.2-sol. Existing runs keep their saved model and prices.",
+      "Model for new runs. A new agent that omits it uses the account default model from PUT /account/launch-defaults, or a model that your saved key or Lux credits can pay for. Existing runs keep their saved model and prices.",
     ),
-  name: short.default("Find any bug"),
+  name: short.default(DEFAULT_AGENT_NAME),
   task: z
     .string()
     .trim()
@@ -338,6 +386,12 @@ const agentFields = {
     .default(DEFAULT_TEST.task),
   systemPrompt: z.string().trim().max(12000).optional(),
   role: short.default("Customer"),
+  branch: branchName
+    .nullable()
+    .optional()
+    .describe(
+      "For a repository project: the branch to read. Omit or use null for the repository's default branch. Each run reads the newest commit when it starts.",
+    ),
   expectations: z.array(contractExpectationSchema).max(100).default([]),
   additionalOrigins: z
     .array(originUrl)
@@ -535,10 +589,52 @@ export const setupSchema = z
     reuseProject: z.boolean().optional(),
   })
   .strict();
+export const PRIVATE_MODEL_MESSAGE =
+  "Gemini models can't read private repositories yet. Choose a Claude or GPT model.";
 export function validateAgentProject(
-  agent: Pick<AgentInput, "mcpTools">,
-  project: Pick<ProjectInput, "mcps">,
+  agent: Pick<AgentInput, "mcpTools"> &
+    Partial<
+      Pick<
+        AgentInput,
+        | "branch"
+        | "model"
+        | "execution"
+        | "additionalOrigins"
+        | "apiCredentials"
+        | "inputFiles"
+        | "software"
+        | "expectations"
+      >
+    >,
+  project: Pick<ProjectInput, "mcps" | "origin"> &
+    Partial<Pick<Project, "privateRepository">>,
 ) {
+  if (projectRepository(project)) {
+    ensure(
+      !project.privateRepository ||
+        !agent.model ||
+        modelProvider(agent.model) !== "google",
+      PRIVATE_MODEL_MESSAGE,
+      409,
+    );
+    ensure(
+      agent.execution !== "local_worker",
+      "Agents read a repository in the hosted sandbox. Choose hosted execution.",
+    );
+    ensure(
+      !agent.mcpTools.length &&
+        !agent.additionalOrigins?.length &&
+        !agent.apiCredentials?.length &&
+        !agent.inputFiles?.length &&
+        !agent.software &&
+        !agent.expectations?.length,
+      "An agent that reads a repository can't use MCP tools, API tokens, input files, software, contract goals or additional origins.",
+    );
+  } else
+    ensure(
+      !agent.branch,
+      "Only an agent that reads a repository has a branch.",
+    );
   ensure(
     agent.mcpTools.every((selected) =>
       project.mcps.some((connection) =>
@@ -597,6 +693,8 @@ export type Project = ProjectInput &
     verificationReservedCents?: number;
     repairSettings?: RepairSettings;
     repairEnabledAt?: string;
+    // Set when the repository is private. lost says why Lux can't read it now.
+    privateRepository?: { lost?: string };
   };
 export type Agent = AgentInput &
   RecordBase & {
@@ -685,9 +783,13 @@ export interface PreviewReport {
     evidenceId: string | null;
   }[];
 }
-// A repair and a preview run both execute code nobody has merged or reviewed.
-export const runsUntrustedCode = (run: Pick<Run, "repair" | "pullRequest">) =>
-  !!(run.repair || run.pullRequest);
+// A repair and a preview run both execute code nobody has merged or reviewed. A
+// repository run reads text that anyone may have written, which can try to
+// steer the agent. None of them receives a secret.
+export const runsUntrustedCode = (
+  run: Pick<Run, "repair" | "pullRequest" | "snapshot">,
+) =>
+  !!(run.repair || run.pullRequest || projectRepository(run.snapshot.project));
 export interface Run extends RecordBase {
   budgetCents?: number;
   budgetPause?: { at: string; maxCostCents: number; expiresAt: string };
@@ -722,6 +824,8 @@ export interface Run extends RecordBase {
   nativeBrowserStartedAt?: string;
   nativeBrowserReadyAt?: string;
   repair?: RepairPlan;
+  // Verified at request time, separate from the plan sent to the model.
+  repairRequesterId?: number;
   repairResult?: RepairResult;
   repairPublishing?: boolean;
   // The commit Lux made for this fix, saved before any branch points at it.
@@ -743,6 +847,14 @@ export interface Run extends RecordBase {
   // saved logins, tokens, files, or connections.
   pullRequest?: PullRequestCheck;
   previewReport?: PreviewReport;
+  // The code a repository run reads. Fixed when the run starts, so its report
+  // can be checked against the same commit.
+  investigation?: {
+    repository: string;
+    branch: string;
+    commit: string;
+    private?: true;
+  };
   fixCheck?: {
     findingId: string;
     sourceRunId: string;
@@ -973,7 +1085,10 @@ export function evidenceDetail(e: Evidence): Evidence {
   };
 }
 // Keep list responses small. Full saved inputs and results load on demand.
-export function evidenceSummary(e: Evidence): Evidence {
+export function evidenceSummary(
+  // A stored row also holds the location of its full copy. Nobody reads it here.
+  { blob: _blob, ...e }: Evidence & { blob?: unknown },
+): Evidence {
   return {
     ...e,
     action: {
@@ -1072,6 +1187,17 @@ export const assertionComparisonSchema = z
   })
   .strict();
 export type AssertionComparison = z.infer<typeof assertionComparisonSchema>;
+// Lines Lux read from the repository at the investigated commit.
+export interface CodeExcerpt {
+  path: string;
+  startLine: number;
+  endLine: number;
+  // Missing for a private repository: its lines are kept apart. See
+  // private-repositories.ts.
+  text?: string;
+  // The same lines on GitHub, at that commit.
+  url: string;
+}
 export interface Finding extends RecordBase {
   // The short code people see, such as NOR-12. The hosted database assigns it
   // and it never changes; a finding saved on this computer has none.
@@ -1099,6 +1225,9 @@ export interface Finding extends RecordBase {
   steps: string;
   impact?: string;
   suggestedFix?: string;
+  // Set on a bug found by reading a repository.
+  rootCause?: string;
+  sourceCode?: CodeExcerpt[];
   evidenceIds: string[];
   assertion?: Assertion;
   status:
@@ -1261,6 +1390,9 @@ export function sameEndpoint(
   return a.origin === b.origin && a.pathname === b.pathname;
 }
 export function scopeOverlap(a: Snapshot, b: Snapshot): boolean {
+  // Runs that only read a repository can't disturb each other.
+  if (projectRepository(a.project) && projectRepository(b.project))
+    return false;
   return (
     targetOrigins(a).some((origin) => targetOrigins(b).includes(origin)) &&
     overlap(a.agent, { ...b.agent, projectId: a.agent.projectId })
@@ -1341,27 +1473,50 @@ export function canPropose(evidence: Evidence, assertion: Assertion): boolean {
     !evidence.observation.blocked?.length
   );
 }
+const longestFirst = (values: string[]) =>
+  [...new Set(values)].sort((a, b) => b.length - a.length);
 export function secretVariants(values: string[]) {
-  return [
-    ...new Set(
-      values
-        .filter(Boolean)
-        .flatMap((value) => [
-          value,
-          encodeURIComponent(value),
-          new URLSearchParams({ value }).toString().slice(6),
-          JSON.stringify(value).slice(1, -1),
-          value
-            .replaceAll("&", "&amp;")
-            .replaceAll("<", "&lt;")
-            .replaceAll(">", "&gt;")
-            .replaceAll('"', "&quot;")
-            .replaceAll("'", "&#39;"),
-        ]),
-    ),
-  ].sort((a, b) => b.length - a.length);
+  return longestFirst(
+    values
+      .filter(Boolean)
+      .flatMap((value) => [
+        value,
+        encodeURIComponent(value),
+        new URLSearchParams({ value }).toString().slice(6),
+        JSON.stringify(value).slice(1, -1),
+        value
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;")
+          .replaceAll("'", "&#39;"),
+      ]),
+  );
+}
+// The environment's secrets rarely change, so their variants are kept until one
+// does. Secrets passed to redact are never kept.
+let environment = { values: [] as string[], variants: [] as string[] };
+function environmentSecrets() {
+  const values = Object.keys(process.env)
+    .filter((name) =>
+      /KEY|TOKEN|SECRET|PASSWORD|DATABASE_URL|LUX_TARGET_/i.test(name),
+    )
+    .map((name) => process.env[name] || "")
+    .filter((value) => value.length >= 6);
+  if (
+    values.length !== environment.values.length ||
+    values.some((value, index) => value !== environment.values[index])
+  )
+    environment = { values, variants: secretVariants(values) };
+  return environment.variants;
 }
 export function redact<T>(value: T, extraSecrets: string[] = []): T {
+  return redactor(extraSecrets)(value);
+}
+// Finding the environment's secrets takes longer than cleaning a short text. To
+// clean many texts at once, make one of these and use it for all of them.
+export type Redact = <T>(value: T) => T;
+export function redactor(extraSecrets: string[] = []): Redact {
   const reference = (v: unknown) => {
     if (typeof v !== "string") return false;
     try {
@@ -1372,17 +1527,9 @@ export function redact<T>(value: T, extraSecrets: string[] = []): T {
       return false;
     }
   };
-  const secrets = secretVariants([
-    ...Object.entries(process.env)
-      .filter(
-        ([k, v]) =>
-          /KEY|TOKEN|SECRET|PASSWORD|DATABASE_URL|LUX_TARGET_/i.test(k) &&
-          v &&
-          v.length >= 6,
-      )
-      .map(([, v]) => v!),
-    ...extraSecrets,
-  ]);
+  const secrets = extraSecrets.length
+    ? longestFirst([...environmentSecrets(), ...secretVariants(extraSecrets)])
+    : environmentSecrets();
   const walk = (v: unknown, key = ""): unknown => {
     if (/password|passwd|secret|token|authorization|cookie|api.?key/i.test(key))
       return reference(v) ? v : "[redacted]";
@@ -1390,10 +1537,12 @@ export function redact<T>(value: T, extraSecrets: string[] = []): T {
       if (reference(v)) return v;
       let s = v;
       for (const secret of secrets)
-        s = s
-          .split("[redacted]")
-          .map((part) => part.split(secret).join("[redacted]"))
-          .join("[redacted]");
+        // Most text holds no secret, so check before rebuilding it.
+        if (s.includes(secret))
+          s = s
+            .split("[redacted]")
+            .map((part) => part.split(secret).join("[redacted]"))
+            .join("[redacted]");
       return s
         .replace(/\blux_browser_[A-Za-z0-9_-]+\b/g, "[redacted]")
         .replace(/Bearer\s+[^\s"<>]+/gi, (value) =>
@@ -1417,7 +1566,7 @@ export function redact<T>(value: T, extraSecrets: string[] = []): T {
       );
     return v;
   };
-  return walk(value) as T;
+  return <T>(value: T) => walk(value) as T;
 }
 export function checkAssertion(
   evidence: Evidence,

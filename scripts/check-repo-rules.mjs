@@ -2,15 +2,16 @@
 // Failure cases this catches:
 // - a script, workflow, or package script runs the Docker CLI instead of Podman;
 // - a change adds a Markdown file (tracked, or untracked and not ignored);
+// - a repository guide loses a link or mentions a retired command;
 // - the dashboard calls an API path that agents cannot reach through MCP;
 // - an operation has no recorded decision for company workspaces, or the
 //   server enforces something other than that decision;
 // - a route answers without a log line that explains a failure;
 // - a change commits PR evidence or a large screenshot or video.
-import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
-import { repositoryMediaProblems } from "./repo-media.mjs";
+import { repositoryFiles, repositoryMediaProblems } from "./repo-media.mjs";
+import { repositoryDocProblems } from "./repo-docs.ts";
 import { customerGuide } from "../src/customer-guide.ts";
 import {
   workspaceAccess,
@@ -54,8 +55,7 @@ for (const file of [
 // here with the reason it does not need to.
 const ROUTES_WITHOUT_REQUEST_LOGS = {
   "app/llms.txt/route.ts": "Static text.",
-  "app/results.csv/route.ts": "Static data.",
-  "app/results.json/route.ts": "Static data.",
+  "app/(public)/blog/rss.xml/route.ts": "Static text.",
   "app/markdown/[...path]/route.ts": "Static text.",
   "app/api/route.ts": "Reuses a route that logs.",
   "app/api/health/route.ts": "Fixed liveness answer.",
@@ -79,7 +79,7 @@ for (const file of files("app", /^route\.ts$/))
       `${file} hides its failures. Wrap its handler in requestDiagnostics.`,
     );
 
-// Keep repository documentation and contributor-facing templates in named files.
+// Keep repository guidance in these files. Review evidence belongs on the PR.
 const MARKDOWN = new Set([
   ".github/pull_request_template.md",
   "AGENTS.md",
@@ -88,24 +88,35 @@ const MARKDOWN = new Set([
   "DEPLOYMENT.md",
   "DESIGN.md",
   "README.md",
+  "ROADMAP.md",
   "SECURITY.md",
-  "docs/README.md",
 ]);
-const listed = execFileSync(
-  "git",
-  ["ls-files", "--cached", "--others", "--exclude-standard", "--", "*.md"],
-  { cwd: root, encoding: "utf8" },
-)
-  .split("\n")
-  .filter(Boolean);
+const listed = repositoryFiles(root);
 for (const file of listed)
-  // The public evidence pages and guides are built from these files.
-  if (!MARKDOWN.has(file) && !file.startsWith("content/"))
+  // The blog and guides are built from these files.
+  if (
+    file.endsWith(".md") &&
+    !MARKDOWN.has(file) &&
+    !file.startsWith("content/")
+  )
     problems.push(
       `${file} adds a Markdown file. Put the content in code, a test, or your reply.`,
     );
 
-problems.push(...repositoryMediaProblems(root));
+const documents = Object.fromEntries(
+  [...MARKDOWN].map((file) => [
+    file,
+    listed.has(file) ? readFileSync(join(root, file), "utf8") : "",
+  ]),
+);
+problems.push(
+  ...repositoryDocProblems(
+    documents,
+    listed,
+    JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts,
+  ),
+);
+problems.push(...repositoryMediaProblems(root, listed));
 
 // Agent parity: every API path the dashboard calls is an MCP operation, or is
 // listed here with the reason agents should not have it.
@@ -118,6 +129,9 @@ const DASHBOARD_ONLY = {
   "/findings/team/members/{id}": "Existing gap before this check.",
   "/alert-emails":
     "The person who got the email decides. Their link is the credential, so agents must not use it.",
+  "/operator/admins/{id}": "Published as /operator/admins/{userId}.",
+  "/operator/accounts/{id}/allowance":
+    "Published as /operator/accounts/{userId}/allowance.",
   "/operator/logs/open": "Operator console, not a customer operation.",
   "/account/billing/checkout":
     "A person pays in Stripe checkout. Agents can read the balance and spend credits.",
@@ -175,9 +189,14 @@ function readPaths(source, start) {
   return { end: index, paths };
 }
 
-// The demo app serves its own fake API; route handlers are server code.
+// The demo app serves its own fake API; route handlers are server code. The
+// homepage's content is words, and the code it quotes is never run.
 for (const file of [...files("web", /\.tsx?$/), ...files("app", /\.tsx?$/)]) {
-  if (file.startsWith("app/demo/") || /(^|\/)route\.ts$/.test(file)) continue;
+  if (
+    /^app\/(demo|homepage\/content)\//.test(file) ||
+    /(^|\/)route\.ts$/.test(file)
+  )
+    continue;
   const source = readFileSync(join(root, file), "utf8");
   for (const match of source.matchAll(/[`"']\/api[/`"']/g))
     for (const path of readPaths(source, match.index).paths.map(

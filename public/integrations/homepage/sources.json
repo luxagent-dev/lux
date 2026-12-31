@@ -1,0 +1,119 @@
+{
+  "note": "The names and logos belong to their companies. The licenses cover the drawings.",
+  "files": {
+    "slack.svg": {
+      "source": "simple-icons 16.42.0",
+      "license": "CC0-1.0",
+      "icon": "slack",
+      "change": "Each part has its color.",
+      "sha256": "2dbf7f5aa8d7e81e686aabe38e73da685a114b180f0f533e1b3d36c1e4db6d6e"
+    },
+    "github.svg": {
+      "source": "simple-icons 16.42.0",
+      "license": "CC0-1.0",
+      "icon": "github",
+      "change": "Off-white.",
+      "sha256": "af245bed9a8a649ede58ac79a4816b0fef99c823d339fbebb934b27e43386b12"
+    },
+    "linear.svg": {
+      "source": "https://linear.app/brand",
+      "license": "Linear brand assets",
+      "change": "In Linear’s own blue.",
+      "sha256": "004235b0a1088fbb19a9165c16f8b1738f19128eba9ca74a59a1386cbe6c1726"
+    },
+    "jira.svg": {
+      "source": "simple-icons 16.42.0",
+      "license": "CC0-1.0",
+      "icon": "jira",
+      "change": "In Jira’s own blue.",
+      "sha256": "c8fd59f13af3018caed73734327f9335cb205ab52b7d0aedcc10f9683d5510b6"
+    },
+    "discord.svg": {
+      "source": "simple-icons 16.42.0",
+      "license": "CC0-1.0",
+      "icon": "discord",
+      "change": "In Discord’s own blue.",
+      "sha256": "8c7085b7c822bc663fb544917e3ca69e1a4660d785d1954c28a366ec691f0d1b"
+    },
+    "gmail.svg": {
+      "source": "github.com/gilbarbara/logos at 875d71c5a8e4 (2026-11-22)",
+      "license": "CC0-1.0",
+      "icon": "google-gmail",
+      "sha256": "4e4a8dd4379ec84a286c61c6d1d6eaf7c2bf7d79f3670b821ba4550cc5cd3e76"
+    },
+    "webhooks.svg": {
+      "source": "github.com/gilbarbara/logos at 875d71c5a8e4 (2026-11-22)",
+      "license": "CC0-1.0",
+      "icon": "webhooks",
+      "change": "The dark gray is lighter, because it disappears on black.",
+      "sha256": "1dd28b4816a8fb3808043d323f70495c30aeb9af48f5098b19b8eef619ed3787"
+    },
+    "posthog.svg": {
+      "source": "github.com/gilbarbara/logos at 875d71c5a8e4 (2026-11-22)",
+      "license": "CC0-1.0",
+      "icon": "posthog-icon",
+      "change": "The black part is off-white, because it disappears on black.",
+      "sha256": "66043a1a38776c0d1f2651a3132520b1a0825379267475cf151c224d020b8524"
+    },
+    "gitlab.svg": {
+      "source": "github.com/gilbarbara/logos at 875d71c5a8e4 (2026-11-22)",
+      "license": "CC0-1.0",
+      "icon": "gitlab-icon",
+      "sha256": "f5a89c59df1cde0f2154f42c20cd8bf374d4a18d192b318e615ec7a7dde07800"
+    },
+    "datadog.svg": {
+      "source": "simple-icons 16.42.0",
+      "license": "CC0-1.0",
+      "icon": "datadog",
+      "change": "In Datadog’s own purple.",
+      "sha256": "b1138645022fb88253ba71850c823f635689197dc0c81b5cb7dd3dca327f4b39"
+    },
+    "sentry.svg": {
+      "source": "simple-icons 16.42.0",
+      "license": "CC0-1.0",
+      "icon": "sentry",
+      "change": "In Sentry’s own purple.",
+      "sha256": "e532251e0d5f87fb2bbefeab224f881ba6007e9e0f11771375fca7c72c22411d"
+    },
+    "agents/claude.svg": {
+      "source": "@lobehub/icons-static-svg 1.107.0",
+      "license": "MIT",
+      "icon": "claudecode-color",
+      "sha256": "815e627c4f6e625d56302920c869921b92e3b3087526f16db572aaadd13f37ce"
+    },
+    "agents/codex.svg": {
+      "source": "@lobehub/icons-static-svg 1.107.0",
+      "license": "MIT",
+      "icon": "codex-color",
+      "change": "Without the square behind it.",
+      "sha256": "49521f7f08d82bfd1d1c77ccc6e0e214e404b16c2e72c4acb2749d919f5df3ce"
+    },
+    "agents/grok.svg": {
+      "source": "@lobehub/icons-static-svg 1.107.0",
+      "license": "MIT",
+      "icon": "grok",
+      "change": "Off-white.",
+      "sha256": "340d7b9aae8b25d9020b9373bdc840f51d6e56f997ae5955ae4f1d6945e2f50d"
+    },
+    "agents/gemini.svg": {
+      "source": "@lobehub/icons-static-svg 1.107.0",
+      "license": "MIT",
+      "icon": "gemini-color",
+      "sha256": "ff5cb02e8047ed7d59f3c138a00d8f2993c0f7f96546c23483c2daf48293203b"
+    },
+    "agents/opencode.svg": {
+      "source": "@lobehub/icons-static-svg 1.107.0",
+      "license": "MIT",
+      "icon": "opencode",
+      "change": "Off-white.",
+      "sha256": "6161d3a3f7dfdb6260b73fda9935a4685964a43ef96338e82d26bc02fdc21b16"
+    },
+    "agents/copilot.svg": {
+      "source": "@lobehub/icons-static-svg 1.107.0",
+      "license": "MIT",
+      "icon": "githubcopilot",
+      "change": "Off-white.",
+      "sha256": "a6c181803cede278700042a31c7fb1355f04a690354ec75a512de7bc807a64c9"
+    }
+  }
+}

@@ -1,5 +1,6 @@
 import { reportReserveCents, reportsFindings } from "./run-limits.ts";
 import { memberId } from "./identity.ts";
+import { endDeletedOperator } from "./operator-access.ts";
 import {
   cancelInvitationsTo,
   personAddresses,
@@ -30,7 +31,8 @@ import {
   providerBudgetCents,
   runBillingMode,
 } from "./prepaid.ts";
-import { removeFindingTeamMember } from "./finding-queue.ts";
+import { memberAddresses, removeFindingTeamMember } from "./finding-queue.ts";
+import { projectRepository } from "./repository-address.ts";
 import {
   captureSessionTrace,
   captureProviderDiagnostics,
@@ -239,10 +241,11 @@ export async function accountProvider(
     api.budgetCents = prepaid ? providerBudgetCents(limit) : limit;
     if (run && api.supportsBudgetResume && reportsFindings(run))
       api.reportReserveCents = reportReserveCents(api.budgetCents);
-    // Software and MCP tests may have no web page to begin with.
+    // Repositories, software and MCP tests may have no web page to begin with.
     api.openStartPage = Boolean(
       run &&
       reportsFindings(run) &&
+      !projectRepository(run.snapshot.project) &&
       !run.snapshot.agent.software &&
       !run.snapshot.agent.mcpTools.length,
     );
@@ -364,14 +367,18 @@ const erasable = `k.deleted_at IS NOT NULL AND NOT (
     OR (${NATIVE_RUN_SQL} AND data->>'state' NOT IN ('completed','stopped','failed') AND NOT(data->>'state'='blocked' AND data->>'completedAt' IS NOT NULL))
     OR EXISTS(SELECT 1 FROM jsonb_array_elements_text(jsonb_build_array(data->>'sessionId',data->>'explorerSessionId') || COALESCE(data->'verifierSessionIds','[]'::jsonb)) s(id) WHERE s.id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM lux_sessions tracked WHERE tracked.owner=k.owner AND tracked.run_id=lux_records.id AND tracked.session_id=s.id AND tracked.closed))
   )))`;
-// Deleted accounts k that still hold credentials and can be erased now. The
+// Deleted accounts k that still have data to erase and are ready now. The
 // dispatcher's due check and its selection use this, so an account whose
 // cleanup is blocked is not retried every minute. What unblocks one is a
 // customer write, which wakes the dispatcher, or dispatcher work, which keeps
 // it awake.
 export const ERASABLE_DELETED_ACCOUNT = `${erasable} AND (k.value IS NOT NULL
   OR EXISTS(SELECT 1 FROM lux_secrets s WHERE s.owner=k.owner)
+  OR EXISTS(SELECT 1 FROM lux_files f WHERE f.owner=k.owner)
+  OR EXISTS(SELECT 1 FROM lux_google_journal j WHERE j.owner=k.owner)
   OR EXISTS(SELECT 1 FROM lux_github_installations g WHERE g.owner=k.owner)
+  OR EXISTS(SELECT 1 FROM lux_private_repositories r WHERE r.owner=k.owner)
+  OR EXISTS(SELECT 1 FROM lux_private_code c WHERE c.owner=k.owner)
   OR EXISTS(SELECT 1 FROM lux_trace_secrets t WHERE t.owner=k.owner)
   OR EXISTS(SELECT 1 FROM lux_saved_provider_keys n WHERE n.owner=k.owner)
   OR EXISTS(SELECT 1 FROM lux_provider_keys p WHERE p.owner=k.owner))`;
@@ -391,6 +398,8 @@ export async function eraseDeletedAccountKey(store: PostgresStore) {
       "lux_secrets",
       "lux_files",
       "lux_github_installations",
+      "lux_private_repositories",
+      "lux_private_code",
       "lux_trace_secrets",
       "lux_provider_keys",
       "lux_saved_provider_keys",
@@ -408,6 +417,7 @@ export async function eraseDeletedAccountKey(store: PostgresStore) {
   });
 }
 export async function requestAccountDeletion(store: PostgresStore) {
+  await endDeletedOperator(store);
   const userId = memberId(store.owner);
   const memberOf = (
     await store.query(
@@ -420,6 +430,9 @@ export async function requestAccountDeletion(store: PostgresStore) {
       "INSERT INTO lux_openai_keys(owner,deleted_at) VALUES($1,now()) ON CONFLICT(owner) DO UPDATE SET deleted_at=COALESCE(lux_openai_keys.deleted_at,now())",
       [store.owner],
     );
+    await store.query("DELETE FROM lux_outcome_pulls WHERE owner=$1", [
+      store.owner,
+    ]);
     await store.query(
       "UPDATE lux_records SET data=(data-'nextRunAt'-'cronExpression') || '{\"intervalMinutes\":0}'::jsonb WHERE owner=$1 AND kind='agent'",
       [store.owner],
@@ -479,6 +492,9 @@ export async function requestAccountDeletion(store: PostgresStore) {
       store.owner,
     ]);
     await store.query("DELETE FROM lux_linear_connections WHERE owner=$1", [
+      store.owner,
+    ]);
+    await store.query("DELETE FROM lux_jira_creations WHERE owner=$1", [
       store.owner,
     ]);
     await store.query("DELETE FROM lux_jira_links WHERE owner=$1", [
@@ -545,12 +561,14 @@ export async function requestAccountDeletion(store: PostgresStore) {
       });
     }
   });
+  const addresses = await memberAddresses(userId);
   for (const owner of memberOf)
     await attempt(() =>
       removeFindingTeamMember(
         new PostgresStore(owner, store.pool),
         userId,
         userId,
+        addresses,
       ),
     );
   if (failure) throw failure;

@@ -468,14 +468,19 @@ export async function accountModelEstimate(
            bool_or(state='unknown') AND
              max(estimated_usd_micros) FILTER (WHERE turn_id='__session__') IS NULL AS unknown
          FROM lux_model_usage WHERE owner=$1 GROUP BY run_id,session_id
+       ), runs AS MATERIALIZED (
+         -- Take the two facts out before the join, or it sorts every run's
+         -- whole record, which can need a temporary file.
+         SELECT id,(data#>>'{billing,markupPercent}')::int AS markup_percent,
+           data->>'createdAt' AS created_at FROM ${billingRunRows} facts
        ), rated AS (
          SELECT s.*,
-           coalesce((r.data#>>'{billing,markupPercent}')::int,
+           coalesce(r.markup_percent,
              CASE WHEN p.run_id IS NOT NULL THEN 30 ELSE 0 END) AS markup_percent
          FROM sessions s
-         LEFT JOIN ${billingRunRows} r ON r.owner=$1 AND r.id=s.run_id AND r.kind='run'
+         LEFT JOIN runs r ON r.id=s.run_id
          LEFT JOIN lux_prepaid_reservations p ON p.owner=$1 AND p.run_id=s.run_id
-         WHERE $2::timestamptz IS NULL OR (r.data->>'createdAt')::timestamptz >= $2
+         WHERE $2::timestamptz IS NULL OR r.created_at::timestamptz >= $2
        ) SELECT coalesce(sum(ceil(greatest(coalesce(session_cost,0),turn_cost)::numeric
            * (100+markup_percent)/100)),0)::bigint AS micros,
          count(*) FILTER (WHERE pending)::int AS pending_sessions,
@@ -489,6 +494,24 @@ export async function accountModelEstimate(
   );
 }
 
+// The cost facts that monthly totals add up. A run saved before Lux kept them
+// has the same fields in its saved run. Erased runs add their missing sessions.
+type CostRun = Pick<
+  Run,
+  | "createdAt"
+  | "completedAt"
+  | "vanillaStartedAt"
+  | "source"
+  | "model"
+  | "billing"
+  | "fixCheck"
+> & {
+  snapshot?: {
+    agent?: Pick<Run["snapshot"]["agent"], "mode">;
+    project?: Pick<Run["snapshot"]["project"], "id" | "name">;
+  };
+};
+
 async function attributedCosts(
   store: PostgresStore,
   grouping: "source" | "project",
@@ -497,43 +520,44 @@ async function attributedCosts(
   const month = new Date();
   month.setUTCDate(1);
   month.setUTCHours(0, 0, 0, 0);
-  const [runRows, modelRows, workerRows, sessionRows] = await Promise.all([
-    store.query(
-      `SELECT id,data FROM ${billingRunRows} WHERE owner=$1 AND kind='run'
-      AND (data->>'createdAt')::timestamptz >= $2 AND ($3::text[] IS NULL OR data#>>'{snapshot,project,id}'=ANY($3))`,
+  const runs = (
+    await store.query(
+      `SELECT r.id,r.data,
+        CASE WHEN live.id IS NULL THEN (r.data->>'missingUsageSessions')::int END AS "missingSessions",
+        (live.id IS NULL AND r.data->>'hasNativeSession'='true')
+          OR EXISTS(SELECT 1 FROM lux_sessions s WHERE s.owner=$1 AND s.run_id=r.id) AS "openedSession"
+      FROM ${billingRunRows} r
+      LEFT JOIN lux_records live ON live.owner=$1 AND live.kind='run' AND live.id=r.id
+      WHERE (r.data->>'createdAt')::timestamptz >= $2
+        AND ($3::text[] IS NULL OR r.data#>>'{snapshot,project,id}'=ANY($3))`,
       [store.owner, month, projectIds || null],
-    ),
+    )
+  ).rows as {
+    id: string;
+    data: CostRun;
+    missingSessions: number | null;
+    openedSession: boolean;
+  }[];
+  const runIds = runs.map((run) => run.id);
+  const [modelRows, workerRows] = await Promise.all([
     store.query(
-      `WITH sessions AS (
-        SELECT u.run_id,u.session_id,
+      `SELECT u.run_id,
           max(estimated_usd_micros) FILTER (WHERE turn_id='__session__') AS session_cost,
-          coalesce(sum(estimated_usd_micros) FILTER (WHERE turn_id<>'__session__'),0) AS turn_cost,bool_or(state IN ('unknown','pending')) AS incomplete
-        FROM lux_model_usage u JOIN ${billingRunRows} r ON r.owner=u.owner AND r.id=u.run_id AND r.kind='run'
-        WHERE u.owner=$1 AND (r.data->>'createdAt')::timestamptz >= $2 AND ($3::text[] IS NULL OR r.data#>>'{snapshot,project,id}'=ANY($3))
-        GROUP BY u.run_id,u.session_id
-      ) SELECT s.run_id,s.session_cost,s.turn_cost,(s.incomplete AND s.session_cost IS NULL) AS incomplete,
-          coalesce((r.data#>>'{billing,markupPercent}')::int,
-            CASE WHEN p.run_id IS NOT NULL THEN 30 ELSE 0 END) AS markup_percent
-        FROM sessions s JOIN ${billingRunRows} r ON r.owner=$1 AND r.id=s.run_id AND r.kind='run'
-        LEFT JOIN lux_prepaid_reservations p ON p.owner=$1 AND p.run_id=s.run_id WHERE $3::text[] IS NULL OR r.data#>>'{snapshot,project,id}'=ANY($3)`,
-      [store.owner, month, projectIds || null],
+          coalesce(sum(estimated_usd_micros) FILTER (WHERE turn_id<>'__session__'),0) AS turn_cost,
+          bool_or(state IN ('unknown','pending'))
+            AND max(estimated_usd_micros) FILTER (WHERE turn_id='__session__') IS NULL AS incomplete,
+          EXISTS(SELECT 1 FROM lux_prepaid_reservations p WHERE p.owner=$1 AND p.run_id=u.run_id) AS prepaid
+        FROM lux_model_usage u WHERE u.owner=$1 AND u.run_id=ANY($2::uuid[])
+        GROUP BY u.run_id,u.session_id`,
+      [store.owner, runIds],
     ),
     store.query(
       `SELECT run_id,worker_estimated_usd_micros,machine_started_at,
-      machine_stopped_at,worker_nanos_per_second FROM lux_reservations w
-      JOIN ${billingRunRows} r ON r.owner=w.owner AND r.id=w.run_id AND r.kind='run'
-      WHERE w.owner=$1 AND (r.data->>'createdAt')::timestamptz >= $2 AND ($3::text[] IS NULL OR r.data#>>'{snapshot,project,id}'=ANY($3))`,
-      [store.owner, month, projectIds || null],
-    ),
-    store.query(
-      `SELECT r.id AS run_id,GREATEST((SELECT count(*)::int FROM lux_sessions s WHERE s.owner=r.owner AND s.run_id=r.id),CASE WHEN r.data->>'hasNativeSession'='true' THEN 1 ELSE 0 END) AS count FROM ${billingRunRows} r WHERE r.owner=$1 AND (r.data->>'createdAt')::timestamptz >= $2 AND ($3::text[] IS NULL OR r.data#>>'{snapshot,project,id}'=ANY($3))`,
-      [store.owner, month, projectIds || null],
+        machine_stopped_at,worker_nanos_per_second
+       FROM lux_reservations WHERE owner=$1 AND run_id=ANY($2::uuid[])`,
+      [store.owner, runIds],
     ),
   ]);
-  const runs = runRows.rows as {
-    id: string;
-    data: Run & { missingUsageSessions?: number };
-  }[];
   const byRun = new Map(runs.map((row) => [row.id, row.data]));
   const totals = new Map<
     string,
@@ -547,7 +571,7 @@ async function attributedCosts(
       incomplete: boolean;
     }
   >();
-  const group = (run: Run | undefined) =>
+  const group = (run: CostRun | undefined) =>
     grouping === "source"
       ? run?.source || "unattributed"
       : run?.snapshot?.project?.id || "unattributed";
@@ -566,7 +590,7 @@ async function attributedCosts(
       incomplete: false,
     };
     entry.runs++;
-    entry.incomplete ||= (row.data.missingUsageSessions || 0) > 0;
+    entry.incomplete ||= (row.missingSessions || 0) > 0;
     totals.set(source, entry);
   }
   const entryFor = (runId: string) => totals.get(group(byRun.get(runId)));
@@ -578,7 +602,11 @@ async function attributedCosts(
       Number(row.turn_cost || 0),
     );
     entryFor(row.run_id)!.modelEstimatedMicros += Math.ceil(
-      (micros * (100 + Number(row.markup_percent))) / 100,
+      (micros *
+        (100 +
+          (byRun.get(row.run_id)?.billing?.markupPercent ??
+            (row.prepaid ? 30 : 0)))) /
+        100,
     );
   }
   let workerProviderEstimatedMicros = 0;
@@ -605,17 +633,15 @@ async function attributedCosts(
       providerMicros,
     );
   }
-  for (const row of sessionRows.rows) {
-    const run = byRun.get(row.run_id);
+  for (const { id, data: run, openedSession } of runs) {
     if (
-      !run ||
-      modelProvider(run.model) !== "openai" ||
+      !openedSession ||
+      modelProvider(run.model ?? undefined) !== "openai" ||
       run.snapshot?.agent?.mode !== "vanilla" ||
-      run.fixCheck ||
-      !row.count
+      run.fixCheck
     )
       continue;
-    entryFor(row.run_id)!.sandboxEstimatedMicros +=
+    entryFor(id)!.sandboxEstimatedMicros +=
       Math.max(
         5,
         Math.ceil(
@@ -665,7 +691,7 @@ export async function accountCost(store: PostgresStore) {
     store.query(
       `SELECT w.worker_app,w.machine_started_at,w.machine_stopped_at,w.settled_at,
         w.worker_nanos_per_second,w.worker_estimated_usd_micros,r.data->'billing' AS billing
-       FROM lux_reservations w JOIN ${billingRunRows} r ON r.owner=w.owner AND r.id=w.run_id AND r.kind='run' WHERE w.owner=$1`,
+       FROM lux_reservations w JOIN ${billingRunRows} r ON r.id=w.run_id WHERE w.owner=$1`,
       [store.owner],
     ),
     store.query(

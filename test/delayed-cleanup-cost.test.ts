@@ -74,6 +74,35 @@ test(
       if (method === "DELETE") session = undefined;
       return Response.json(body);
     };
+    let claudeSession = false;
+    const anthropic = (method: string, path: string) => {
+      if (path.endsWith("/events"))
+        return Response.json({ data: [], has_more: false, next_page: null });
+      if (path === "/v1/sessions" && method === "GET")
+        return Response.json({ data: [], next_page: null });
+      if (!path.startsWith("/v1/sessions")) {
+        if (cleanupFails && (method === "DELETE" || path.endsWith("/archive")))
+          return refuse(503);
+        return Response.json({ id: "resource_" + randomUUID(), metadata: {} });
+      }
+      if (path === "/v1/sessions" && method === "POST") claudeSession = true;
+      if (!claudeSession) return refuse(404);
+      if (method === "DELETE") claudeSession = false;
+      return Response.json({
+        id: "sesn_test",
+        agent: {
+          id: "agent_test",
+          model: { id: "claude-sonnet-5-5" },
+          system: null,
+        },
+        environment_id: "env_test",
+        status:
+          method === "POST" && path === "/v1/sessions" ? "running" : "idle",
+        created_at: new Date().toISOString(),
+        metadata: {},
+        usage: { input_tokens: 20, output_tokens: 10, active_seconds: 600 },
+      });
+    };
     const google = (method: string, path: string) => {
       if (path.startsWith("/upload/"))
         return new Response("{}", {
@@ -102,6 +131,8 @@ test(
         const { hostname, pathname } = new URL(address);
         if (pathname.includes("/models/"))
           return Response.json({ id: pathname.split("/").at(-1) });
+        if (hostname === "api.anthropic.com")
+          return anthropic(method, pathname);
         if (hostname === "api.openai.com") return openai(method, pathname);
         if (hostname === "browser.example") return new Response("ok");
         assert.equal(hostname, "generativelanguage.googleapis.com");
@@ -133,10 +164,15 @@ test(
     useAfterResponse(() => {});
     const started = async (model: string, apiCredentials: string[]) => {
       const store = new PostgresStore(`clerk:cleanup_${randomUUID()}`);
-      if (model.startsWith("gemini"))
+      const provider = model.startsWith("claude") ? "anthropic" : "google";
+      if (model.startsWith("gemini") || model.startsWith("claude"))
         await store.query(
-          "INSERT INTO lux_provider_keys(owner,provider,value,validated) VALUES($1,'google',$2,true)",
-          [store.owner, seal("synthetic-key", `${store.owner}:google`)],
+          "INSERT INTO lux_provider_keys(owner,provider,value,validated) VALUES($1,$2,$3,true)",
+          [
+            store.owner,
+            provider,
+            seal("synthetic-key", `${store.owner}:${provider}`),
+          ],
         );
       else
         await store.query(
@@ -212,6 +248,22 @@ test(
     };
     const check = () => dispatchVanilla();
 
+    const claude = await started("claude-sonnet-5-5", []);
+    await check();
+    assert.equal((await claude.run()).state, "running");
+    await claude.wait(10);
+    await claude.stop();
+    await check();
+    assert.equal(claudeSession, false);
+    assert.equal((await claude.run()).state, "stopping");
+    await claude.wait(60);
+    cleanupFails = false;
+    await check();
+    assert.equal((await claude.run()).state, "stopped");
+    const { minutes } = await claude.cost();
+    assert(minutes >= 10 && minutes <= 11, `${minutes} minutes`);
+
+    cleanupFails = true;
     // OpenAI removes the session, then refuses to delete the vault.
     const openaiRun = await started("gpt-6.2-sol", ["Shop"]);
     await check();

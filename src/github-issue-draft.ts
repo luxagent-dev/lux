@@ -3,11 +3,16 @@ export const githubRepositoryPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 export const githubIssueRepositoryMessage =
   "Use owner/repository or a GitHub repository URL.";
 
+export const privateIssueMessage =
+  "This finding is about a private repository. Its issue can only go to that repository.";
+
 export type GithubIssueReport = {
   repository?: string;
   title: string;
   body: string;
   sourceUrl: string;
+  /** The private repository this is about: only it may get the issue. */
+  privateRepository?: string;
 };
 export type GithubIssueDraft = GithubIssueReport & {
   repository: string;
@@ -45,6 +50,14 @@ export function githubIssueRepository(input: string): string | undefined {
     : undefined;
 }
 
+/** A finding about a private repository may only become an issue there. */
+export const issueAllowedIn = (
+  { privateRepository }: Pick<GithubIssueReport, "privateRepository">,
+  repository: string,
+) =>
+  privateRepository === undefined ||
+  privateRepository.toLowerCase() === repository.toLowerCase();
+
 // The browser and read-only API use the same validated destination and URL limit.
 // A long report remains complete in body; its URL carries a source link instead.
 export function githubIssueDraft(
@@ -53,6 +66,7 @@ export function githubIssueDraft(
 ): GithubIssueDraft {
   const repository = githubIssueRepository(input);
   if (!repository) throw new Error(githubIssueRepositoryMessage);
+  if (!issueAllowedIn(report, repository)) throw new Error(privateIssueMessage);
   const url = new URL(`https://github.com/${repository}/issues/new`);
   url.search = new URLSearchParams({
     title: report.title.slice(0, 240),

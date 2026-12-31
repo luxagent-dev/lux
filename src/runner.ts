@@ -40,7 +40,6 @@ import {
   checkAssertion,
   evaluateAssertion,
   canPropose,
-  MODEL,
   UserError,
   agentSchema,
 } from "./domain.ts";
@@ -54,7 +53,7 @@ import type {
 import { matchingFixEvidence } from "./fix-check.ts";
 import type { FixPreparation } from "./fix-check.ts";
 import { softwareSurface } from "./software-plan.ts";
-import { modelPrice } from "./models.ts";
+import { currentModel, modelPrice, runModel } from "./models.ts";
 import { selectedPaymentMethod, PREPAID_MARKUP_PERCENT } from "./prepaid.ts";
 import { activeLuxTest } from "./self-test.ts";
 import { BrowserObservationPresenter } from "./browser-observation.ts";
@@ -196,7 +195,8 @@ export class Runner {
         throw new ScopeConflictError(conflict.id, conflict.snapshot.agent.name);
       const repair = fix && "repair" in fix ? fix.repair : undefined;
       const replay = fix && "check" in fix ? fix : undefined;
-      const model = agent.model || MODEL;
+      if (agent.model) agent.model = currentModel(agent.model);
+      const model = runModel(agent.model);
       const run = await this.store.insert("run", {
         agentId,
         ...(agent.execution === "local_worker"
@@ -687,7 +687,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
           input,
           runId,
           attempt,
-          run.model,
+          currentModel(run.model),
         )
         .catch(async (error: unknown) => {
           if (
@@ -709,7 +709,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
           throw error;
         });
       if (!session) return;
-      if (session.agent.model !== run.model) {
+      if (currentModel(session.agent.model) !== currentModel(run.model)) {
         await this.api.cancel(session.id);
         throw new Error("The provider returned a different model.");
       }
@@ -735,7 +735,10 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
       return;
     }
     const session = await this.api.retrieve(run.sessionId);
-    ensure(session.agent.model === run.model, "Unexpected model in session.");
+    ensure(
+      currentModel(session.agent.model) === currentModel(run.model),
+      "Unexpected model in session.",
+    );
     for (const action of session.required_actions) {
       if (session.status === "failed") break;
       run = await this.store.get("run", runId);
@@ -971,27 +974,44 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
     }
   }
 
+  private async savedEvidence(run: Run, id: string) {
+    try {
+      const evidence = await this.store.get("evidence", id);
+      return evidence.runId === run.id ? evidence : undefined;
+    } catch (error) {
+      if (error instanceof UserError && [403, 404].includes(error.status))
+        return undefined;
+      throw error;
+    }
+  }
   async evidenceFor(run: Run, ids: string[]): Promise<Evidence[]> {
-    const saved = await this.store.forRun("evidence", run.id, false);
+    // A long run saves hundreds of records, mostly model steps. List them only
+    // for an ID that isn't a saved record's own.
+    let listed: Promise<Evidence[]> | undefined;
     return Promise.all(
       ids.map(async (id) => {
-        const record = saved.find(
-          (e) =>
-            e.id === id ||
-            (e.kind !== "trace" && e.trace?.source === `evidence:${id}`),
-        );
-        ensure(
-          record,
-          `Evidence reference ${id} is not saved in this run. Use inspect_run to get saved evidence IDs, then retry the report or continue testing. Recent saved test evidence: ${JSON.stringify(
-            recentTestEvidence(saved, 6, 2).map((e) => ({
-              id: e.id,
-              url: e.observation.url?.slice(0, 200),
-              kind: e.kind,
-              createdAt: e.createdAt,
-            })),
-          )}`,
-        );
-        const e = await this.store.get("evidence", record.id);
+        let e = await this.savedEvidence(run, id);
+        if (!e) {
+          const saved = await (listed ??= Promise.resolve(
+            this.store.forRun("evidence", run.id, false),
+          ));
+          const record = saved.find(
+            (item) =>
+              item.kind !== "trace" && item.trace?.source === `evidence:${id}`,
+          );
+          ensure(
+            record,
+            `Evidence reference ${id} is not saved in this run. Use inspect_run to get saved evidence IDs, then retry the report or continue testing. Recent saved test evidence: ${JSON.stringify(
+              recentTestEvidence(saved, 6, 2).map((e) => ({
+                id: e.id,
+                url: e.observation.url?.slice(0, 200),
+                kind: e.kind,
+                createdAt: e.createdAt,
+              })),
+            )}`,
+          );
+          e = await this.store.hydrate(record);
+        }
         ensure(e.kind !== "trace", "Model trace text is not test evidence.");
         return e;
       }),
@@ -1117,7 +1137,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
         const records = await this.store.forRun("evidence", run.id, false);
         const end = records.findIndex((e) => e.id === observed.id);
         for (const summary of records.slice(before, end + 1).reverse()) {
-          const evidence = await this.store.get("evidence", summary.id);
+          const evidence = await this.store.hydrate(summary);
           if (matchingFixEvidence(run, evidence)) {
             result = evidence;
             break;
@@ -1219,9 +1239,7 @@ Assignment: ${JSON.stringify(this.executor.redact(run.snapshot.agent))}`;
       const selected = evidenceIds
         ? await this.evidenceFor(run, evidenceIds)
         : await Promise.all(
-            recentTestEvidence(saved).map(async (e) =>
-              this.store.get("evidence", e.id),
-            ),
+            recentTestEvidence(saved).map(async (e) => this.store.hydrate(e)),
           );
       return {
         candidate: run.candidateId

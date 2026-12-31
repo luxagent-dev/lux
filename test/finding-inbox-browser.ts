@@ -233,7 +233,7 @@ try {
   );
   assert.equal(
     await page
-      .getByRole("button", { name: "Create agent", exact: true })
+      .getByRole("button", { name: "New investigation", exact: true })
       .count(),
     0,
   );

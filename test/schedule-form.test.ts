@@ -5,7 +5,7 @@ import {
   describeCron,
   monthlyRunLimit,
   readSchedule,
-} from "../web/schedule-form.ts";
+} from "../web/schedule/schedule-form.ts";
 
 // Failure cases: an unscheduled agent reads as scheduled; a schedule the
 // simple controls cannot represent (an interval, a step or range in a time

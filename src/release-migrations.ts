@@ -8,6 +8,7 @@ import { applyDatabaseMigrations } from "./database-migrations.ts";
 import { SCHEMA_VERSION } from "./schema.ts";
 import { owner, ownerId, repository, repositoryId } from "./repository.ts";
 import { log } from "./operational-logs.ts";
+import { saveSourceLines } from "./ci-runs.ts";
 import { checkEvidenceStorage } from "./evidence-storage-check.ts";
 
 const issuer = "https://token.actions.githubusercontent.com";
@@ -105,6 +106,16 @@ async function applyProductionMigrations() {
     { close: true },
   );
 }
+// The build counts its own lines; see scripts/source-lines.mjs.
+async function saveReleaseLines(sha: string) {
+  const lines = Number(process.env.LUX_BUILD_SOURCE_LINES);
+  if (!(lines > 0)) return;
+  await withDatabaseClient(
+    migrationDatabase(),
+    (client) => saveSourceLines(client, sha, lines),
+    { close: true },
+  );
+}
 export async function releaseMigration(
   request: Request,
   expectedSha: string,
@@ -112,6 +123,7 @@ export async function releaseMigration(
     verify: verifyReleaseIdentity,
     apply: applyProductionMigrations,
     checkStorage: checkEvidenceStorage,
+    saveLines: saveReleaseLines,
   },
 ) {
   const authorized = await readReleaseRequest(
@@ -126,6 +138,12 @@ export async function releaseMigration(
     const storage = await dependencies.checkStorage();
     stage = "migration";
     const migration = await dependencies.apply();
+    // Only the CI page needs the line count, so it never stops a release.
+    await dependencies
+      .saveLines(sha)
+      .catch((error) =>
+        log.warn("release.source_lines.failed", { sourceSha: sha, error }),
+      );
     return Response.json(
       {
         passed: true,

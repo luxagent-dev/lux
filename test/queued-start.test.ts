@@ -150,7 +150,12 @@ test(
         chat.waiting,
         "Waiting for Docs A to finish. This run starts automatically after that.",
       );
-      assert.equal(chat.link, `https://lux.example/#agent/${b}`);
+      const slug = (
+        await store.query("SELECT lux_workspace_slug($1) AS slug", [
+          store.owner,
+        ])
+      ).rows[0].slug;
+      assert.equal(chat.link, `https://lux.example/${slug}/agent/2`);
       const replay = await startChatRun(
         input,
         undefined,

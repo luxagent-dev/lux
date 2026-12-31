@@ -4,7 +4,8 @@
 // is hidden and the browser check still runs; the browser check starts before a
 // slow download ends; the package check waits for the download; fonts are read
 // only when the browser first starts, or after the download; a sandbox whose
-// fonts can't be read fails setup.
+// fonts can't be read fails setup; a sandbox with another Playwright on its path
+// downloads the browser for that one, and Lux can't start its own.
 // Runs the real setup script. Only the sandbox's own commands are replaced.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -42,8 +43,15 @@ async function setup(fails: string[], slowDownload = false) {
       "cat",
       `echo "${fonts}" >>"${calls}"\n${fails.includes(fonts) ? "exit 1" : ""}`,
     );
+    // Lux starts the browser with the package it installed, not with this one.
+    await command("playwright", `echo "another playwright $*" >>"${calls}"`);
+    await mkdir(join(root, "npm/playwright"), { recursive: true });
+    await writeFile(
+      join(root, "npm/playwright/cli.js"),
+      `process.exit(require("node:child_process").spawnSync("installed-playwright", process.argv.slice(2), { stdio: "inherit" }).status);`,
+    );
     await command(
-      "playwright",
+      "installed-playwright",
       [
         `echo "$*" >>"${calls}"`,
         ...(slowDownload

@@ -84,7 +84,9 @@ export async function createHostedHTTPFixture(
           sid: `sess_${sub}`,
           iss: clerk.issuer,
           azp: origin,
-          iat: now,
+          // Clerk refuses a token that is older than the sign-in time in the cookie.
+          // Tests read that time just after this, perhaps in the next second.
+          iat: now + 1,
           nbf: now - 5,
           exp: now + 300,
           sts: "active",

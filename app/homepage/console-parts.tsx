@@ -1,4 +1,9 @@
-import type { ComponentType, ReactNode } from "react";
+import type { ComponentProps, ComponentType, ReactNode } from "react";
+import {
+  CHECKING_FIX,
+  FindingStateMark,
+} from "../../web/finding-state-mark.tsx";
+import { SeverityMark } from "../../web/severity-mark.tsx";
 import type {
   Finding,
   FindingStatus,
@@ -7,12 +12,12 @@ import type {
   LogRow,
   Project,
   Run,
-  Severity,
 } from "./content/types.ts";
 import { KINDS } from "./events.ts";
 import { Icon, type IconName } from "./icons.tsx";
+import { levelOf } from "./severity-level.ts";
 
-/** Where the console is: "findings", "findings/SUN-66", "agents/cart", "reviews", "reviews/SUN-58", "runs/R-48", "settings/usage". */
+/** Where the console is: "findings", "findings/SUN-66", "agents/shop", "reviews", "reviews/SUN-58", "runs/R-48", "settings/usage". */
 export type Place = string;
 export type Go = (place: Place) => void;
 
@@ -50,87 +55,41 @@ export type ConsoleState = {
   setValue: (id: string, value: number) => void;
 };
 
-export const STATUS: Record<FindingStatus, string> = {
-  triage: "Triage",
-  planned: "Planned",
-  progress: "In progress",
-  fixed: "Fixed",
-  invalid: "Invalid",
-  duplicate: "Duplicate",
+type WorkflowState = ComponentProps<typeof FindingStateMark>["state"] & {};
+/** The states a workspace starts with. src/finding-workflow.ts has them too, but brings its schemas along. */
+const STATES: Record<FindingStatus, WorkflowState> = {
+  triage: { key: "triage", name: "Triage", category: "open" },
+  planned: { key: "planned", name: "Planned", category: "open" },
+  progress: { key: "in_progress", name: "In progress", category: "open" },
+  fixed: { key: "fixed", name: "Fixed", category: "done" },
+  invalid: { key: "invalid", name: "Invalid", category: "canceled" },
+  duplicate: { key: "duplicate", name: "Duplicate", category: "canceled" },
 };
+/** A fix that is still to be checked shows as a state of its own. */
+export const stateOf = (status: FindingStatus, checking = false) =>
+  checking ? CHECKING_FIX : STATES[status];
+export const STATUSES = Object.keys(STATES) as FindingStatus[];
 export const pending = (s: FindingStatus) =>
   s === "triage" || s === "planned" || s === "progress";
 
-/** An open ring, a half ring for work under way, a filled check, a crossed ring. */
-export function StatusMark({ status }: { status: FindingStatus }) {
-  const color =
-    status === "fixed"
-      ? "text-success"
-      : pending(status)
-        ? "text-[#a4a4a2]"
-        : "text-[#6f6f6f]";
+/** The mark in the list. Its name shows on hover, and is always there on a phone or a touch screen. */
+export function ListMark({
+  status,
+  checking,
+}: {
+  status: FindingStatus;
+  checking: boolean;
+}) {
+  const state = stateOf(status, checking);
   return (
-    <svg
-      viewBox="0 0 14 14"
-      className={`size-[0.9375rem] shrink-0 ${color}`}
-      aria-hidden="true"
+    <span
+      data-tip={state.name}
+      className="relative flex h-5 items-center justify-end gap-1 whitespace-nowrap"
     >
-      {status === "fixed" ? (
-        <>
-          <circle cx="7" cy="7" r="7" fill="currentColor" />
-          <path
-            d="M4 7.2 6.2 9.3 10 5"
-            fill="none"
-            stroke="#0a0a0a"
-            strokeWidth="1.6"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </>
-      ) : (
-        <>
-          <circle
-            cx="7"
-            cy="7"
-            r="6"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-          />
-          {status === "progress" && (
-            <path d="M7 3.5a3.5 3.5 0 0 1 0 7Z" fill="currentColor" />
-          )}
-          {!pending(status) && (
-            <path
-              d="M4.5 7h5"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-            />
-          )}
-        </>
-      )}
-    </svg>
-  );
-}
-
-const LEVELS: Severity[] = ["Low", "Medium", "High", "Critical"];
-
-/** Quiet on purpose: red is for something failing, not for a word. */
-export function SeverityMark({ level }: { level: Severity }) {
-  return (
-    <span className="inline-flex items-center gap-[0.45em] whitespace-nowrap text-[#a8a8a6]">
-      <span aria-hidden="true" className="flex items-end gap-[0.125em]">
-        {LEVELS.map((x, i) => (
-          <span
-            key={x}
-            className={`w-[0.1875em] rounded-[0.0625em] ${i <= LEVELS.indexOf(level) ? "bg-current" : "bg-white/[0.16]"}`}
-            style={{ height: `${0.3 + i * 0.17}em` }}
-          />
-        ))}
+      <FindingStateMark state={state} />
+      <span className="text-[max(0.75rem,12px)] text-[#a4a4a2] lg:[@media(hover:hover)]:sr-only">
+        {state.name}
       </span>
-      {level}
-      <span className="sr-only"> severity</span>
     </span>
   );
 }
@@ -488,7 +447,7 @@ export function Log({
             </span>
             {found ? (
               <span className="flex items-center gap-2 whitespace-nowrap">
-                <SeverityMark level={found.severity} />
+                <SeverityMark level={levelOf(found.severity)} />
                 <Icon name="chevron" className="size-4 text-[#858585]" />
               </span>
             ) : (

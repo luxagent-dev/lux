@@ -13,6 +13,7 @@ export async function admitOperationalUsage(
   count: number,
   perMinute: number,
   perDay: number,
+  message = "Platform log limit reached. Open Axiom or try again later.",
 ) {
   const result = await store.query(
     `
@@ -28,11 +29,7 @@ export async function admitOperationalUsage(
     RETURNING daily_count`,
     [key, count, perMinute, perDay],
   );
-  ensure(
-    result.rowCount === 1,
-    "Platform log limit reached. Open Axiom or try again later.",
-    429,
-  );
+  ensure(result.rowCount === 1, message, 429);
 }
 export const admitOperationalQuery = (store: PostgresStore) =>
   admitOperationalUsage(store, "search", 1, 10, 200);

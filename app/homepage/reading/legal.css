@@ -1,0 +1,201 @@
+/* Keep the public layout mounted across navigation. Legal has its own bar. */
+.landing:has(.legal) > :is(.bar, .footer) {
+  display: none;
+}
+/* Keep the hidden fallback-font sample from extending the page by a line. */
+.landing:has(.legal)::after {
+  top: 0;
+}
+html:has(.landing .legal) {
+  --paper: #0a0a0a;
+  &,
+  body,
+  .landing {
+    background: var(--paper);
+  }
+}
+html[data-mode="light"]:has(.landing .legal) {
+  color-scheme: light;
+  --paper: var(--console-bg);
+}
+html:has(.legal dialog[open]) {
+  overflow: hidden;
+}
+
+.landing.landing .legal {
+  --color-accent: var(--console-focus);
+  --sidebar: #040404;
+  background: var(--paper);
+  color: var(--console-text);
+  font-family: var(--font-ui);
+  font-size: max(0.875rem, 12px);
+  :is(aside, header, fieldset, button, th, td, tr) {
+    border-color: var(--console-line);
+  }
+  header {
+    background: var(--paper);
+    z-index: 1;
+  }
+  .bar-skip {
+    z-index: 2;
+  }
+  aside:first-of-type,
+  dialog {
+    background: var(--sidebar);
+  }
+  aside,
+  dialog,
+  header {
+    color: var(--console-nav);
+  }
+  dialog {
+    width: min(18rem, 100%);
+    height: 100dvh;
+    max-height: none;
+    max-width: none;
+    inset-block: 0;
+    margin-block: 0;
+    overflow-y: auto;
+  }
+  [role="tooltip"] {
+    position: absolute;
+    top: 100%;
+    background: var(--console-menu);
+    color: var(--console-ink);
+    padding: 0.5rem;
+    border-radius: 0.5rem;
+    visibility: hidden;
+  }
+  button:is(:focus-visible, :hover) + [role="tooltip"] {
+    visibility: visible;
+  }
+  dialog::backdrop {
+    background: var(--console-edge);
+  }
+  dialog[open] {
+    display: block;
+  }
+  :is(aside, dialog) {
+    font-size: max(0.8125rem, 13px);
+  }
+  :where(nav a, nav p, header > .ml-auto a) {
+    display: flex;
+    align-items: center;
+    min-height: 1.75rem;
+    padding-inline: 0.75rem;
+    border-radius: 0.5rem;
+  }
+  nav p,
+  main > p,
+  th {
+    color: var(--console-sub);
+  }
+  nav[aria-label="Legal and help"] a {
+    font-size: max(0.875rem, 12px);
+  }
+  header > nav a,
+  header > .ml-auto a {
+    min-height: 2rem;
+    padding-inline: 0.625rem;
+  }
+  header > .ml-auto a {
+    background: var(--console-strong);
+    color: var(--console-strong-ink);
+    font-weight: 500;
+    padding-inline: 0.75rem;
+  }
+  button {
+    cursor: pointer;
+  }
+  nav a:hover,
+  button:hover {
+    background: var(--console-hover);
+    color: var(--console-ink);
+  }
+  [aria-current="page"],
+  button[aria-pressed="true"] {
+    background: var(--console-active);
+    color: var(--console-ink);
+    font-weight: 500;
+  }
+  :is(
+    h1,
+    h2,
+    h3,
+    .serif,
+    [aria-current="location"],
+    td:first-child,
+    .legal-copy a
+  ) {
+    color: var(--console-ink);
+  }
+  [aria-current="location"] {
+    font-weight: 500;
+  }
+  :is(h1, h2, h3, section) {
+    scroll-margin-top: 5rem;
+  }
+  article > p {
+    color: var(--console-nav);
+  }
+  .legal-copy :is(p, ul) {
+    margin-top: 0.75rem;
+  }
+  .legal-copy a {
+    text-decoration: underline;
+  }
+  .legal-copy li {
+    margin-block: 0.25rem;
+  }
+  section > div:has(> table) {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    margin-top: 0.5rem;
+  }
+  table {
+    font-size: max(0.875rem, 12px);
+    line-height: 1.5;
+    table-layout: auto;
+  }
+  th,
+  td {
+    padding: 0.5rem 0.75rem 0.5rem 0;
+    text-align: left;
+    vertical-align: top;
+    font-weight: 400;
+  }
+  th:first-child {
+    width: 30%;
+  }
+  td {
+    color: var(--console-text);
+  }
+  tr {
+    border-bottom: 1px solid var(--console-line);
+  }
+  @media (width < 1280px) {
+    dialog nav a {
+      min-height: 2.75rem;
+    }
+  }
+  @media (width < 1024px) {
+    header > nav a {
+      min-height: 2.75rem;
+    }
+    header > .ml-auto a {
+      min-height: 2.5rem;
+    }
+  }
+  @media (width < 23.4375rem) {
+    header > .ml-auto > div {
+      display: none;
+    }
+  }
+}
+html[data-mode="light"] .landing.landing .legal {
+  --sidebar: var(--console-raised);
+  img {
+    filter: invert(1);
+  }
+}

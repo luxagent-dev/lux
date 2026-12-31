@@ -1,3 +1,4 @@
+import { projectSchema } from "../src/domain.ts";
 import { saveElementPicture } from "./element-picture.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -6,8 +7,15 @@ import { join } from "node:path";
 import { chromium, type Locator, type Page } from "playwright";
 import { modelProvider } from "../src/models.ts";
 import { createLux } from "./local-server.ts";
-import { openManualAgentEditor } from "./agent-actions.ts";
-import { checkPage } from "./ui-audit.ts";
+import {
+  closeAgentSetting,
+  nameAgent,
+  openAgentSetting,
+  openManualAgentEditor,
+} from "./agent-actions.ts";
+import { checkPage, insideOpenMenu } from "./ui-audit.ts";
+import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
+import { releaseCases } from "../scripts/test-cases.mjs";
 
 // A person schedules an agent with the simple controls: weekdays at 9:30 AM
 // New York time. Lux saves one cron schedule in that time zone, shows it in
@@ -31,6 +39,20 @@ const pressed = async (page: Page, group: string) =>
     .locator('button[aria-pressed="true"]')
     .allTextContents();
 
+// The panel covers part of the window, so its text is measured on its own.
+async function panelFindings(page: Page) {
+  const findings = await insideOpenMenu(
+    page,
+    (await checkPage(page, policy)).findings,
+  );
+  const measured = new Set(
+    (await reviewUnmeasuredContrast(page, findings)).map(
+      ({ selector }) => selector,
+    ),
+  );
+  return findings.filter(({ selector }) => !measured.has(selector));
+}
+
 async function openSettings(page: Page, id: string) {
   // A fresh load reads the saved agent, not a still-open dialog.
   await page.goto("about:blank");
@@ -39,8 +61,7 @@ async function openSettings(page: Page, id: string) {
     .getByRole("button", { name: "Edit agent settings", exact: true })
     .click();
   await page.locator("#editor").waitFor();
-  const more = page.getByRole("button", { name: "More options", exact: true });
-  if ((await more.getAttribute("aria-expanded")) !== "true") await more.click();
+  await openAgentSetting(page, "Schedule");
 }
 
 async function checkKeySpacing(action: Locator, width: number) {
@@ -63,7 +84,7 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
     let saved: boolean | undefined;
     let updatedAt: string | null = null;
     app.store.update("agent", id, {
-      lastScheduleSkipReason: "Scheduled tests need your own AI key.",
+      lastScheduleSkipReason: "Scheduled runs need your own AI key.",
       skippedScheduledRuns: 1,
     });
     await page.route("**/api/state*", async (route) => {
@@ -103,7 +124,7 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
     await page.goto(`${app.origin}/#agent/${id}`);
     await page
       .getByText(
-        /The last test was skipped. Scheduled tests need your own AI key/,
+        /The last run was skipped. Scheduled runs need your own AI key/,
       )
       .waitFor();
     const keys = page.getByRole("button", {
@@ -119,7 +140,7 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
       await page.locator("#openai-form").waitFor({ state: "hidden" });
     }
     await openSettings(page, id);
-    const editor = page.locator("#editor");
+    const editor = page.getByRole("dialog", { name: "Schedule", exact: true });
     const open = editor.getByRole("button", {
       name: "Add a key",
       exact: true,
@@ -127,21 +148,23 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
     const warning = editor.getByText(
       member
         ? /Ask an admin to add an AI key/
-        : /Scheduled tests need your own AI key/,
+        : /Scheduled runs need your own AI key/,
     );
     await warning.waitFor();
     assert.equal(await open.count(), member ? 0 : 1);
     if (!member) {
       await checkKeySpacing(open, width);
-      const name = editor.locator("#f-name");
-      await name.fill("Keep this edit");
+      const task = page.locator("#editor").getByLabel("What should Lux test?");
+      await closeAgentSetting(page);
+      await task.fill("Keep this edit");
+      await openAgentSetting(page, "Schedule");
       await open.click();
       const dialog = page.getByRole("dialog", { name: "AI provider keys" });
       await dialog.locator("#openai-form").waitFor();
       await page.keyboard.press("Escape");
       await dialog.waitFor({ state: "hidden" });
       await warning.waitFor();
-      assert.equal(await name.inputValue(), "Keep this edit");
+      assert.equal(await task.inputValue(), "Keep this edit");
     }
     await frequency(page).getByRole("button", { name: "Off" }).click();
     await warning.waitFor({ state: "hidden" });
@@ -154,7 +177,7 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
     await page.goto(`${app.origin}/#agent/${id}`);
     await page.reload();
     await page
-      .getByText("The last test was skipped. Your AI key was refused.")
+      .getByText("The last run was skipped. Your AI key was refused.")
       .waitFor();
     await openSettings(page, id);
     await editor
@@ -178,7 +201,7 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
     saved = true;
     await page.reload();
     await page
-      .getByText("The last test was skipped. Your AI key was refused.")
+      .getByText("The last run was skipped. Your AI key was refused.")
       .waitFor();
     assert.equal(
       await page.getByRole("button", { name: "Check your key" }).count(),
@@ -194,7 +217,7 @@ async function scheduleHelp(id: string, width: number, member: boolean) {
     saved = false;
     await page.reload();
     await page
-      .getByText("The last test was skipped. Your AI key was refused.")
+      .getByText("The last run was skipped. Your AI key was refused.")
       .waitFor();
 
     saved = true;
@@ -217,16 +240,23 @@ try {
   });
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
+  app.store.insert(
+    "project",
+    projectSchema.parse({ origin: "https://example.test" }),
+  );
   await page.goto(`${app.origin}/#agents`);
   await openManualAgentEditor(page);
-  await page.getByRole("button", { name: "More options", exact: true }).click();
-  await page.getByLabel("Application URL").fill("https://example.test");
-  await page.getByLabel("Agent name").fill("Weekday checkout");
+  await nameAgent(page, "Weekday checkout");
   await page
     .locator("#editor")
     .getByLabel("What should Lux test?")
     .fill("Check that saved addresses survive reload.");
-  await page.getByLabel("Projected cost limit (USD)").fill("1");
+  await page.locator("#f-maxCostDollars").fill("1");
+  const row = page
+    .locator("#editor")
+    .getByRole("button", { name: /^Schedule: / });
+  assert.equal(await row.getAttribute("aria-label"), "Schedule: Off");
+  await openAgentSetting(page, "Schedule");
 
   // Off by default; Weekly starts on weekdays at 9:00 AM.
   assert.deepEqual(await pressed(page, "How often"), ["Off"]);
@@ -261,11 +291,16 @@ try {
     .waitFor();
 
   await saveElementPicture(
-    page.locator("#editor"),
+    page.getByRole("dialog", { name: "Schedule", exact: true }),
     `${output}/schedule-desktop-dark.png`,
   );
-  const desktopAudit = await checkPage(page, policy);
+  const desktopAudit = await panelFindings(page);
 
+  await closeAgentSetting(page);
+  assert.match(
+    (await row.getAttribute("aria-label")) ?? "",
+    /^Schedule: Every weekday at 9:30 AM/,
+  );
   await page.locator("#save-editor").click();
   const confirm = page.getByRole("alertdialog");
   await confirm.waitFor();
@@ -330,9 +365,7 @@ try {
     await phone.screenshot({
       path: `${output}/schedule-mobile-${colorScheme}.png`,
     });
-    receipt[`mobileAudit-${colorScheme}`] = (
-      await checkPage(phone, policy)
-    ).findings;
+    receipt[`mobileAudit-${colorScheme}`] = await panelFindings(phone);
     await phone.close();
   }
 
@@ -347,7 +380,8 @@ try {
     await page.locator("#f-cronExpression").inputValue(),
     "*/15 9-17 * * 1-5",
   );
-  await page.getByLabel("Agent name").fill("Business hours checkout");
+  await closeAgentSetting(page);
+  await nameAgent(page, "Business hours checkout");
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   const kept = app.store.get("agent", saved.id);
@@ -374,6 +408,7 @@ try {
     await pacificPage
       .getByLabel("End date and time")
       .fill(`${endYear}-12-20T14:00`);
+    await closeAgentSetting(pacificPage);
     await pacificPage.locator("#save-editor").click();
     await pacificPage
       .getByRole("button", { name: "Schedule agent", exact: true })
@@ -390,7 +425,8 @@ try {
       await pacificPage.getByLabel("End date and time").inputValue(),
       `${endYear}-12-20T14:00`,
     );
-    await pacificPage.getByLabel("Agent name").fill("Pacific schedule check");
+    await closeAgentSetting(pacificPage);
+    await nameAgent(pacificPage, "Pacific schedule check");
     await pacificPage.locator("#save-editor").click();
     await pacificPage.locator("#editor").waitFor({ state: "hidden" });
     assert.equal(
@@ -401,13 +437,13 @@ try {
     await pacific.close();
   }
 
-  for (const width of [390, 1440])
-    for (const member of [false, true])
-      await scheduleHelp(saved.id, width, member);
+  for (const [width, member] of releaseCases([390, 1440], [false, true]))
+    await scheduleHelp(saved.id, width, member);
 
   // Turning the schedule off saves a manual agent.
   await openSettings(page, saved.id);
   await frequency(page).getByRole("button", { name: "Off" }).click();
+  await closeAgentSetting(page);
   await page.locator("#save-editor").click();
   await page.locator("#editor").waitFor({ state: "hidden" });
   const off = app.store.get("agent", saved.id);
@@ -415,7 +451,7 @@ try {
   assert.equal(off.intervalMinutes, 0);
 
   assert.deepEqual(errors, []);
-  receipt.desktopAudit = desktopAudit.findings;
+  receipt.desktopAudit = desktopAudit;
   for (const key of ["desktopAudit", "mobileAudit-light", "mobileAudit-dark"])
     assert.deepEqual(receipt[key], [], `${key} has UI findings.`);
   receipt.result = "passed";

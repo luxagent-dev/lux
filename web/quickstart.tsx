@@ -1,16 +1,16 @@
 "use client";
 import { COST_LIMIT_NOTICE, runDuration } from "../src/run-cost-copy.ts";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input, InputArea } from "@cloudflare/kumo/components/input";
 import type { Agent, ProjectInput } from "../src/domain.ts";
 import type { SoftwarePlan } from "../src/software-plan.ts";
 import { softwareSecretName } from "../src/software-secret.ts";
+import { projectRepository } from "../src/repository-address.ts";
 import type { RequestFn } from "./model.ts";
 import { DialogFrame, focusAfterKey } from "./ui.tsx";
-import { ArrowRightIcon, GlobeIcon, PullRequestIcon } from "./icons.tsx";
 
 type Proposal = {
   prompt: string;
@@ -26,6 +26,7 @@ type Proposal = {
       effect: string;
     }[];
     software?: SoftwarePlan;
+    branch?: string | null;
     mode: "first";
     maxFindings: number;
     maxMinutes: number;
@@ -42,16 +43,20 @@ const EXAMPLES = [
 ];
 
 const hasUrl = (value: string) => /https?:\/\/\S/.test(value);
+const urlOrigin = (value: string) => {
+  const url = /https?:\/\/[^\s<>"']+/.exec(value)?.[0] ?? "";
+  return URL.canParse(url) ? new URL(url).origin : undefined;
+};
 const siteLabel = (origin: string) => {
   try {
-    return new URL(origin).host;
+    return projectRepository({ origin }) ?? new URL(origin).host;
   } catch {
     return origin;
   }
 };
 
 // Plans a test from a prompt that names a URL, then shows the plan for
-// approval before the first run. Shared by every quick-start entry point.
+// approval before the first run.
 function useTestPlan({
   request,
   refresh,
@@ -60,8 +65,8 @@ function useTestPlan({
 }: {
   request: RequestFn;
   refresh: () => Promise<void>;
-  start: (agentId: string) => void;
-  onApproved?: () => void;
+  start: (agent: Agent) => void;
+  onApproved: () => void;
 }) {
   const [proposal, setProposal] = useState<Proposal>();
   const [values, setValues] = useState<Record<string, string>>({});
@@ -115,8 +120,8 @@ function useTestPlan({
       await refresh();
       setProposal(undefined);
       setValues({});
-      onApproved?.();
-      start(saved.agent.id);
+      onApproved();
+      start(saved.agent);
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -131,6 +136,7 @@ function useTestPlan({
   const closeReview = () => {
     if (!working) setProposal(undefined);
   };
+  const repository = proposal && projectRepository(proposal.project);
   const review = proposal ? (
     <Dialog.Root
       open
@@ -183,8 +189,15 @@ function useTestPlan({
           </div>
           <dl className="quickstart-facts">
             <div>
-              <dt>Stays on</dt>
+              <dt>{repository ? "Reads" : "Stays on"}</dt>
               <dd>{siteLabel(proposal.project.origin)}</dd>
+              {repository ? (
+                <dd className="quickstart-fact-note">
+                  {proposal.agent.branch
+                    ? `Branch ${proposal.agent.branch}`
+                    : "Default branch"}
+                </dd>
+              ) : null}
               {proposal.project.references.length > 1 ? (
                 <dd className="quickstart-fact-note">
                   Reads {proposal.project.references.length - 1} more{" "}
@@ -205,11 +218,13 @@ function useTestPlan({
             <div>
               <dt>Uses</dt>
               <dd>
-                {proposal.agent.software
-                  ? "Browser, HTTP, and installed software"
-                  : "Browser and HTTP"}
+                {repository
+                  ? "The code, without running it"
+                  : proposal.agent.software
+                    ? "Browser, HTTP, and installed software"
+                    : "Browser and HTTP"}
               </dd>
-              {proposal.agent.software ? null : (
+              {proposal.agent.software || repository ? null : (
                 <dd className="quickstart-fact-note">
                   No software is installed
                 </dd>
@@ -285,36 +300,28 @@ function useTestPlan({
   return { prepare, working, error, proposal, review };
 }
 
+/** Asks what to test in a running app. Workspaces that have one can open it. */
 export function QuickStart({
   request,
   refresh,
   start,
   manual,
-  modal,
-  sites = [],
+  close,
+  sites,
 }: {
   request: RequestFn;
-  // Origins of the workspace's sites. Choosing one adds its URL to the prompt.
-  sites?: string[];
+  // Origins of the workspace's apps. Choosing one adds its URL to the prompt.
+  sites: string[];
   refresh: () => Promise<void>;
-  start: (agentId: string) => void;
-  modal?: { open: boolean; onOpenChange: (open: boolean) => void };
-  // Opens the existing full agent form.
-  manual?: () => void;
+  start: (agent: Agent) => void;
+  close: () => void;
+  // Opens the full agent form, with what was written and chosen here.
+  manual: (draft: { task: string; origin?: string }) => void;
 }) {
   const [prompt, setPrompt] = useState("");
   const promptField = useRef<HTMLTextAreaElement>(null);
   const [site, setSite] = useState<string>();
-  const plan = useTestPlan({
-    request,
-    refresh,
-    start,
-    onApproved: () => {
-      setPrompt("");
-      setSite(undefined);
-      modal?.onOpenChange(false);
-    },
-  });
+  const plan = useTestPlan({ request, refresh, start, onApproved: close });
   const { working, error, proposal } = plan;
 
   function prepare(event: FormEvent<HTMLFormElement>) {
@@ -325,32 +332,11 @@ export function QuickStart({
   }
 
   const closePrompt = () => {
-    if (!working) modal?.onOpenChange(false);
+    if (!working) close();
   };
-  const submit = (
-    <Button
-      type="submit"
-      form="quickstart-form"
-      className="primary-action"
-      disabled={working}
-    >
-      {working ? "Preparing test…" : "Prepare test"}
-    </Button>
-  );
-  const manualButton = manual ? (
-    <Button
-      id={modal ? undefined : "new-agent"}
-      className="quickstart-manual"
-      variant="ghost"
-      onClick={manual}
-      disabled={working}
-    >
-      Set up manually
-    </Button>
-  ) : null;
   const form = (
     <section
-      className={modal ? "quickstart-dialog-content" : "quickstart-card"}
+      className="quickstart-dialog-content"
       aria-label="Start a test from context"
     >
       <form id="quickstart-form" onSubmit={prepare}>
@@ -416,12 +402,6 @@ export function QuickStart({
             </div>
           </div>
         ) : null}
-        {modal ? null : (
-          <div className="quickstart-actions">
-            {submit}
-            {manualButton}
-          </div>
-        )}
       </form>
       {error && !proposal ? (
         <p className="form-error" role="alert">
@@ -432,275 +412,48 @@ export function QuickStart({
   );
   return (
     <>
-      {modal ? (
-        <Dialog.Root
-          open={modal.open && !proposal}
-          onOpenChange={(open) => {
-            if (!open) closePrompt();
-          }}
+      <Dialog.Root
+        open={!proposal}
+        onOpenChange={(open) => {
+          if (!open) closePrompt();
+        }}
+      >
+        <DialogFrame
+          id="quickstart-create"
+          title="Test an app"
+          onClose={closePrompt}
+          closeDisabled={working}
+          wide
+          footer={
+            <>
+              <Button
+                className="quickstart-manual"
+                variant="ghost"
+                onClick={() =>
+                  manual({
+                    task: prompt.trim(),
+                    origin: hasUrl(prompt) ? urlOrigin(prompt) : site,
+                  })
+                }
+                disabled={working}
+              >
+                Set up manually
+              </Button>
+              <Button
+                type="submit"
+                form="quickstart-form"
+                className="primary-action"
+                disabled={working}
+              >
+                {working ? "Preparing test…" : "Prepare test"}
+              </Button>
+            </>
+          }
         >
-          <DialogFrame
-            id="quickstart-create"
-            title="Create agent"
-            onClose={closePrompt}
-            closeDisabled={working}
-            wide
-            footer={
-              <>
-                {manualButton}
-                {submit}
-              </>
-            }
-          >
-            {form}
-          </DialogFrame>
-        </Dialog.Root>
-      ) : (
-        form
-      )}
+          {form}
+        </DialogFrame>
+      </Dialog.Root>
       {plan.review}
     </>
-  );
-}
-
-// Accepts "example.com" as well as a full address.
-const appAddress = (value: string) => {
-  const text = value.trim();
-  const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(text)
-    ? text
-    : `https://${text}`;
-  try {
-    const url = new URL(candidate);
-    return /^https?:$/.test(url.protocol) && url.hostname.includes(".")
-      ? url.href.replace(/\/$/, "")
-      : undefined;
-  } catch {
-    return undefined;
-  }
-};
-
-// The Findings page before a workspace has any agent: one address starts a
-// planned first test, and an example shows what a finished fix looks like.
-export function FirstTest({
-  request,
-  refresh,
-  start,
-}: {
-  request: RequestFn;
-  refresh: () => Promise<void>;
-  start: (agentId: string) => void;
-}) {
-  const [address, setAddress] = useState("");
-  const [task, setTask] = useState("");
-  // The checked address while Lux asks what to test; unset otherwise.
-  const [asking, setAsking] = useState<string>();
-  const [invalid, setInvalid] = useState(false);
-  // Counts clicks on the example card, which only looks real. Each click
-  // shows the note again; it hides itself after a few seconds.
-  const [examplePokes, setExamplePokes] = useState(0);
-  useEffect(() => {
-    if (!examplePokes) return;
-    const timer = setTimeout(() => setExamplePokes(0), 3000);
-    return () => clearTimeout(timer);
-  }, [examplePokes]);
-  const plan = useTestPlan({
-    request,
-    refresh,
-    start,
-    onApproved: () => {
-      setAddress("");
-      setTask("");
-    },
-  });
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const url = appAddress(address);
-    if (!url) {
-      setInvalid(true);
-      document.getElementById("first-test-url")?.focus();
-      return;
-    }
-    setAsking(url);
-  }
-
-  // Skipping sends only the address, so Lux explores the whole site.
-  function prepare(instructions: string) {
-    if (!asking) return;
-    setAsking(undefined);
-    void plan.prepare(`${asking} ${instructions.trim()}`.trim());
-  }
-
-  return (
-    <div className="first-test" data-bug-feed-empty data-first-test>
-      <section className="first-test-intro" aria-labelledby="first-test-title">
-        <h2 id="first-test-title">
-          Lux finds bugs on your app while you sleep
-        </h2>
-        <p>Enter the address of your app, and Lux will:</p>
-        <ol>
-          <li>Visit your site</li>
-          <li>Poke around and find bugs</li>
-          <li>Report if it finds anything</li>
-          <li>(Optional) draft PRs to fix the bugs!</li>
-        </ol>
-      </section>
-      <form className="first-test-form" onSubmit={submit} noValidate>
-        <div className="first-test-field" data-invalid={invalid || undefined}>
-          <GlobeIcon className="first-test-globe" />
-          {/* design-system: native input: the address and its submit button share one field. */}
-          <input
-            id="first-test-url"
-            type="url"
-            inputMode="url"
-            autoComplete="url"
-            spellCheck={false}
-            aria-label="App address"
-            aria-invalid={invalid || undefined}
-            aria-describedby={invalid ? "first-test-url-error" : undefined}
-            placeholder="https://staging.example.com"
-            value={address}
-            onChange={(event) => {
-              setAddress(event.target.value);
-              setInvalid(false);
-            }}
-          />
-          <Button
-            id="start-testing"
-            type="submit"
-            className="primary-action"
-            disabled={plan.working}
-          >
-            {plan.working ? "Preparing test…" : "Start testing"}
-            {plan.working ? null : <ArrowRightIcon />}
-          </Button>
-        </div>
-        {invalid ? (
-          <p id="first-test-url-error" className="form-error" role="alert">
-            Enter an address like https://staging.example.com.
-          </p>
-        ) : null}
-        {plan.error && !plan.proposal ? (
-          <p className="form-error" role="alert">
-            {plan.error}
-          </p>
-        ) : null}
-      </form>
-      <section
-        className="first-test-example"
-        aria-labelledby="first-test-example-title"
-      >
-        <h3 id="first-test-example-title">
-          What a fix looks like <span>· Example</span>
-        </h3>
-        <article
-          className="first-test-card"
-          onClick={() => setExamplePokes((count) => count + 1)}
-        >
-          <div className="first-test-shot" aria-hidden="true">
-            <div className="first-test-shot-bar">
-              <i />
-              <i />
-              <i />
-              <b />
-            </div>
-            <div className="first-test-shot-body">
-              <div className="first-test-shot-query" />
-              <div className="first-test-shot-change" />
-              <i style={{ width: "78%" }} />
-              <i style={{ width: "56%" }} />
-              <i style={{ width: "64%" }} />
-            </div>
-            <span className="first-test-shot-play" />
-          </div>
-          <div className="first-test-card-copy">
-            <p className="first-test-meta">
-              <span className="first-test-severity">Medium</span>
-              <span>docs.example.com/search</span>
-            </p>
-            <h4>Search can’t find the rate limits page</h4>
-            <p>
-              Reference pages are missing from the search index, so readers get
-              no results.
-            </p>
-            <p className="first-test-pr">
-              <PullRequestIcon />
-              <span>Draft fix ready · 1 file changed</span>
-            </p>
-          </div>
-          <p className="first-test-example-note" role="status">
-            {examplePokes ? (
-              <span key={examplePokes}>
-                Just an example. Start a test to see real fixes.
-              </span>
-            ) : null}
-          </p>
-        </article>
-      </section>
-      {asking ? (
-        <Dialog.Root
-          open
-          onOpenChange={(next) => {
-            if (!next) setAsking(undefined);
-          }}
-        >
-          <DialogFrame
-            id="first-test-ask"
-            title="What should Lux test?"
-            onClose={() => setAsking(undefined)}
-            wide
-            footer={
-              <>
-                <Button variant="secondary" onClick={() => prepare("")}>
-                  Skip
-                </Button>
-                <Button
-                  className="primary-action"
-                  disabled={!task.trim()}
-                  onClick={() => prepare(task)}
-                >
-                  Continue
-                </Button>
-              </>
-            }
-          >
-            <div className="quickstart-plan">
-              <InputArea
-                id="first-test-task"
-                autoFocus
-                aria-label="Instructions"
-                placeholder="Check that a returning customer can check out with a saved address."
-                rows={3}
-                maxLength={11_000}
-                value={task}
-                onValueChange={setTask}
-              />
-              <div
-                className="quickstart-choices"
-                role="group"
-                aria-label="Examples"
-              >
-                <span>Examples</span>
-                <div className="quickstart-chips">
-                  {EXAMPLES.map((example) => (
-                    <Button
-                      key={example}
-                      size="sm"
-                      variant="secondary"
-                      aria-pressed={task === example}
-                      onClick={() => setTask(example)}
-                    >
-                      {example}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-              <p>Skip to let Lux explore the whole site.</p>
-            </div>
-          </DialogFrame>
-        </Dialog.Root>
-      ) : null}
-      {plan.review}
-    </div>
   );
 }

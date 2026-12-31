@@ -1,20 +1,28 @@
 "use client";
 
 import {
-  createContext,
   useCallback,
   useContext,
   useEffect,
-  useId,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
-  type KeyboardEvent,
   type PointerEvent,
   type ReactNode,
 } from "react";
+import {
+  Hover,
+  Legend,
+  Row,
+  TICK_HEIGHT,
+  TimeChart,
+  Track,
+  Unavailable,
+  useHydrated,
+  useReducedMotion,
+  useWidth,
+  type Axis,
+} from "./admin-charts.tsx";
 import { FilterTabs } from "./filter-tabs.tsx";
 import { OpenIcon, PauseIcon, PlayIcon } from "./icons.tsx";
 import {
@@ -232,16 +240,6 @@ function useOverview(window: OverviewWindow, initial: Overview | null) {
   return { ...feed, pause, resume };
 }
 
-// The server has another clock, time zone and locale. Until hydration ends,
-// render only time text that both sides compute from the same data.
-const noSubscription = () => () => {};
-function useHydrated() {
-  return useSyncExternalStore(
-    noSubscription,
-    () => true,
-    () => false,
-  );
-}
 function useNow(interval: number, fallback: number) {
   const hydrated = useHydrated();
   const [now, setNow] = useState(() => Date.now());
@@ -251,86 +249,6 @@ function useNow(interval: number, fallback: number) {
   }, [interval]);
   return hydrated ? now : fallback;
 }
-function useReducedMotion() {
-  const [reduced, setReduced] = useState(false);
-  useEffect(() => {
-    const query = matchMedia("(prefers-reduced-motion: reduce)");
-    setReduced(query.matches);
-    const change = () => setReduced(query.matches);
-    query.addEventListener("change", change);
-    return () => query.removeEventListener("change", change);
-  }, []);
-  return reduced;
-}
-
-// --- Time axis -----------------------------------------------------------
-// Every chart shares one moving time axis and one hovered bucket.
-type Axis = {
-  window: OverviewWindow;
-  start: number;
-  bucketMs: number;
-  spanMs: number;
-  buckets: number;
-  anchor: number; // the wall-clock time the charts were laid out at
-  live: boolean;
-  reduced: boolean;
-  local: boolean; // clock labels use the browser's time zone
-};
-const Hover = createContext<{
-  index: number | null;
-  set: (index: number | null) => void;
-}>({ index: null, set: () => {} });
-
-function useWidth<T extends HTMLElement>() {
-  const ref = useRef<T>(null);
-  const [width, setWidth] = useState(0);
-  useLayoutEffect(() => {
-    const node = ref.current;
-    if (!node) return;
-    setWidth(node.clientWidth);
-    const observer = new ResizeObserver(([entry]) =>
-      setWidth(Math.round(entry!.contentRect.width)),
-    );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
-  return [ref, width] as const;
-}
-
-// Slides the plot left in real time between refreshes. No React renders.
-function useDrift(axis: Axis, width: number) {
-  const ref = useRef<SVGGElement>(null);
-  useEffect(() => {
-    const node = ref.current;
-    if (!node || !width) return;
-    node.setAttribute("transform", "translate(0 0)");
-    if (!axis.live || axis.reduced) return;
-    let frame = 0;
-    const scale = width / axis.spanMs;
-    const step = () => {
-      const shift = Math.min((Date.now() - axis.anchor) * scale, width * 0.25);
-      node.setAttribute("transform", `translate(${(-shift).toFixed(2)} 0)`);
-      frame = requestAnimationFrame(step);
-    };
-    frame = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(frame);
-  }, [axis.anchor, axis.live, axis.reduced, axis.spanMs, width]);
-  return ref;
-}
-
-function niceMax(value: number) {
-  if (value <= 0) return 1;
-  const power = 10 ** Math.floor(Math.log10(value));
-  for (const step of [1, 2, 2.5, 5, 10])
-    if (step * power >= value) return step * power;
-  return 10 * power;
-}
-// Whole-number axes split evenly in half: 4, 6, 8, 10, 20, 40, 60...
-function wholeMax(value: number) {
-  for (let power = 1; ; power *= 10)
-    for (const step of power === 1 ? [4, 6, 8, 10] : [2, 4, 6, 8, 10])
-      if (step * power >= value) return step * power;
-}
 const TICK_MS: Record<OverviewWindow, number> = {
   "15m": 3 * 60000,
   "1h": 15 * 60000,
@@ -339,380 +257,20 @@ const TICK_MS: Record<OverviewWindow, number> = {
   "7d": 86400000,
 };
 
-type Layer = { key: string; label: string; values: number[] };
-// Bar finishes. Gradient for the main series, stripes for secondary ones.
-const FINISH: Record<string, "gradient" | "hatched"> = {
-  people: "gradient",
-  clientErrors: "hatched",
-  automated: "hatched",
-};
-// Layer keys whose color token has a shorter name.
-const CHART_COLOR: Record<string, string> = {
-  clientErrors: "client",
-  serverErrors: "server",
-};
-
-// Every track in the timeline shares this layout, so one minute has one x.
-const GUTTER = 44; // y labels live here, never over the data
-const TICK_HEIGHT = 22;
-
-type Line = { key: string; label: string; values: (number | null)[] };
-
-function TimeChart({
-  axis,
-  height,
-  label,
-  bars,
-  lines,
-  band,
-  sparse,
-  format,
-  grid = true,
-  ticks = true,
-  whole = false,
-  children,
-}: {
-  axis: Axis;
-  height: number;
-  label: string;
-  bars?: Layer[];
-  lines?: Line[];
-  // A shaded range under the lines, such as median to p95.
-  band?: { key: string; low: (number | null)[]; high: (number | null)[] };
-  // Buckets with too little data to trust. They are drawn faintly.
-  sparse?: boolean[];
-  format: (value: number) => string;
-  grid?: boolean;
-  ticks?: boolean;
-  whole?: boolean;
-  children?: (layout: {
-    x: (time: number) => number;
-    plotTop: number;
-    plotHeight: number;
-    cell: number;
-  }) => ReactNode;
-}) {
-  const [frame, width] = useWidth<HTMLDivElement>();
-  const plotWidth = Math.max(1, width - GUTTER);
-  const drift = useDrift(axis, plotWidth);
-  const hover = useContext(Hover);
-  const clip = useId();
-  const paint = useId();
-  const glow = useId();
-  const plotTop = 6;
-  const plotHeight = height - plotTop - (ticks ? TICK_HEIGHT : 2);
-  const scale = plotWidth / axis.spanMs;
-  // x of a time, laid out at the anchor; the drift group moves it with time.
-  const x = (time: number) =>
-    GUTTER + (time - (axis.anchor - axis.spanMs)) * scale;
-  const step = axis.bucketMs * scale;
-  const cell = Math.max(1, step - (step > 6 ? 2 : 1));
-  const half = axis.bucketMs / 2;
-  const center = (index: number) =>
-    x(axis.start + index * axis.bucketMs + half);
-  const last = axis.buckets - 1; // the current bucket is still filling
-  const totals = Array.from({ length: axis.buckets }, (_, index) =>
-    (bars || []).reduce((sum, layer) => sum + (layer.values[index] || 0), 0),
-  );
-  // Faint buckets do not set the scale, so one slow request cannot flatten the rest.
-  const trusted = (values: (number | null)[]) =>
-    values.filter(
-      (value, index): value is number => value !== null && !sparse?.[index],
-    );
-  const lineValues = [
-    ...(lines || []).flatMap((line) => line.values),
-    ...(band?.high || []),
-  ];
-  const top = (whole ? wholeMax : niceMax)(
-    Math.max(
-      ...totals,
-      ...(trusted(lineValues).length
-        ? trusted(lineValues)
-        : lineValues.filter((value): value is number => value !== null)),
-    ),
-  );
-  const y = (value: number) => plotTop + plotHeight * (1 - value / top);
-  const tickTimes: number[] = [];
-  const tick = TICK_MS[axis.window];
+type TimeAxis = Axis & { window: OverviewWindow };
+function tickTimes(window: OverviewWindow, anchor: number, spanMs: number) {
+  const times: number[] = [];
+  const tick = TICK_MS[window];
   // Labels at local midnight for daily ticks; others on round UTC multiples.
-  const offset =
-    axis.window === "7d" ? new Date().getTimezoneOffset() * 60000 : 0;
+  const offset = window === "7d" ? new Date().getTimezoneOffset() * 60000 : 0;
   for (
     let time =
-      Math.ceil((axis.anchor - axis.spanMs - tick + offset) / tick) * tick -
-      offset;
-    time <= axis.anchor + axis.spanMs * 0.25;
+      Math.ceil((anchor - spanMs - tick + offset) / tick) * tick - offset;
+    time <= anchor + spanMs * 0.25;
     time += tick
   )
-    tickTimes.push(time);
-
-  function pick(clientX: number, rect: DOMRect) {
-    const shift = axis.live && !axis.reduced ? Date.now() - axis.anchor : 0;
-    const time =
-      axis.anchor -
-      axis.spanMs +
-      shift +
-      ((clientX - rect.left - GUTTER) / (rect.width - GUTTER)) * axis.spanMs;
-    const index = Math.floor((time - axis.start) / axis.bucketMs);
-    hover.set(index >= 0 && index < axis.buckets ? index : null);
-  }
-  function key(event: KeyboardEvent<HTMLDivElement>) {
-    if (
-      !["ArrowLeft", "ArrowRight", "Home", "End", "Escape"].includes(event.key)
-    )
-      return;
-    event.preventDefault();
-    const current = hover.index ?? last;
-    hover.set(
-      event.key === "Escape"
-        ? null
-        : event.key === "Home"
-          ? 0
-          : event.key === "End"
-            ? last
-            : Math.min(
-                last,
-                Math.max(0, current + (event.key === "ArrowLeft" ? -1 : 1)),
-              ),
-    );
-  }
-  const hovered = hover.index;
-  const color = (key: string) => `var(--chart-${CHART_COLOR[key] ?? key})`;
-  return (
-    <div
-      ref={frame}
-      className="overview-chart"
-      style={{ height }}
-      role="img"
-      aria-label={label}
-      tabIndex={0}
-      onKeyDown={key}
-      onPointerMove={(event: PointerEvent<HTMLDivElement>) =>
-        pick(event.clientX, event.currentTarget.getBoundingClientRect())
-      }
-      onBlur={() => hover.set(null)}
-    >
-      {width > 0 && (
-        <svg width={width} height={height} aria-hidden="true">
-          <defs>
-            <clipPath id={clip}>
-              <rect x={GUTTER} y={0} width={plotWidth} height={height} />
-            </clipPath>
-            <filter id={glow} x="-10%" y="-50%" width="120%" height="200%">
-              <feGaussianBlur stdDeviation="3" result="blur" />
-              <feMerge>
-                <feMergeNode in="blur" />
-                <feMergeNode in="SourceGraphic" />
-              </feMerge>
-            </filter>
-            {bars?.map(({ key }) =>
-              FINISH[key] === "gradient" ? (
-                <linearGradient
-                  key={key}
-                  id={`${paint}-${key}`}
-                  x1="0"
-                  x2="0"
-                  y1="0"
-                  y2="1"
-                >
-                  <stop offset="0%" style={{ stopColor: color(key) }} />
-                  <stop
-                    offset="100%"
-                    style={{ stopColor: color(key), stopOpacity: 0.4 }}
-                  />
-                </linearGradient>
-              ) : FINISH[key] === "hatched" ? (
-                <pattern
-                  key={key}
-                  id={`${paint}-${key}`}
-                  width={5}
-                  height={5}
-                  patternUnits="userSpaceOnUse"
-                  patternTransform="rotate(-45)"
-                >
-                  <rect
-                    width={5}
-                    height={5}
-                    style={{ fill: color(key), fillOpacity: 0.3 }}
-                  />
-                  <rect width={1.5} height={5} style={{ fill: color(key) }} />
-                </pattern>
-              ) : null,
-            )}
-          </defs>
-          {grid &&
-            [0.5, 1].map((fraction) => (
-              <g key={fraction} className="overview-grid">
-                <line
-                  x1={GUTTER}
-                  x2={width}
-                  y1={y(top * fraction)}
-                  y2={y(top * fraction)}
-                />
-                <text x={GUTTER - 10} y={y(top * fraction) + 4}>
-                  {format(top * fraction)}
-                </text>
-              </g>
-            ))}
-          {grid && (
-            <line
-              className="overview-baseline"
-              x1={GUTTER}
-              x2={width}
-              y1={plotTop + plotHeight + 0.5}
-              y2={plotTop + plotHeight + 0.5}
-            />
-          )}
-          <g clipPath={`url(#${clip})`}>
-            <g ref={drift}>
-              {ticks &&
-                tickTimes.map((time) => (
-                  <text
-                    data-edge={
-                      x(time) < GUTTER + 28 || x(time) > width - 28
-                        ? ""
-                        : undefined
-                    }
-                    key={time}
-                    className="overview-tick"
-                    x={x(time)}
-                    y={height - 5}
-                    textAnchor="middle"
-                  >
-                    {axis.local && clock(time, axis.window)}
-                  </text>
-                ))}
-              {hovered !== null && (
-                <rect
-                  className="overview-hover"
-                  x={x(axis.start + hovered * axis.bucketMs)}
-                  y={0}
-                  width={Math.max(cell, 2)}
-                  height={plotTop + plotHeight}
-                />
-              )}
-              {bars &&
-                totals.map((_, index) => {
-                  let base = 0;
-                  const left = x(axis.start + index * axis.bucketMs);
-                  return (
-                    <g
-                      key={index}
-                      data-dim={
-                        hovered !== null && hovered !== index ? "" : undefined
-                      }
-                      data-partial={index === last ? "" : undefined}
-                    >
-                      {bars.map((layer) => {
-                        const value = layer.values[index] || 0;
-                        const from = base;
-                        base += value;
-                        if (!value) return null;
-                        // A pixel of gap separates stacked segments.
-                        const bottom = y(from) - (from ? 1 : 0);
-                        const size = Math.max(1, bottom - y(from + value));
-                        const upper = bottom - size;
-                        return (
-                          <rect
-                            key={layer.key}
-                            className={`overview-bar overview-${layer.key}`}
-                            x={left}
-                            width={cell}
-                            y={upper}
-                            height={size}
-                            rx={cell >= 5 ? 2 : 0}
-                            style={{
-                              y: upper,
-                              height: size,
-                              ...(FINISH[layer.key]
-                                ? { fill: `url(#${paint}-${layer.key})` }
-                                : {}),
-                            }}
-                          />
-                        );
-                      })}
-                    </g>
-                  );
-                })}
-              {band &&
-                band.high.map((high, index) => {
-                  const previous = index - 1;
-                  const low = band.low[index];
-                  const highBefore = band.high[previous];
-                  const lowBefore = band.low[previous];
-                  if (
-                    index === 0 ||
-                    high === null ||
-                    low === null ||
-                    low === undefined ||
-                    highBefore === null ||
-                    highBefore === undefined ||
-                    lowBefore === null ||
-                    lowBefore === undefined
-                  )
-                    return null;
-                  return (
-                    <polygon
-                      key={index}
-                      className={`overview-band overview-${band.key}`}
-                      data-sparse={
-                        sparse?.[index] || sparse?.[previous] ? "" : undefined
-                      }
-                      data-partial={index === last ? "" : undefined}
-                      points={`${center(previous)},${y(highBefore)} ${center(index)},${y(high)} ${center(index)},${y(low)} ${center(previous)},${y(lowBefore)}`}
-                    />
-                  );
-                })}
-              {lines?.map((line) => (
-                <g
-                  key={line.key}
-                  className={`overview-line overview-${line.key}`}
-                  filter={line.key === band?.key ? `url(#${glow})` : undefined}
-                >
-                  {/* Segment by segment, so faint and filling buckets can differ. */}
-                  {line.values.map((value, index) => {
-                    const before = line.values[index - 1];
-                    if (
-                      index === 0 ||
-                      value === null ||
-                      before === null ||
-                      before === undefined
-                    )
-                      return null;
-                    return (
-                      <line
-                        key={index}
-                        x1={center(index - 1)}
-                        y1={y(before)}
-                        x2={center(index)}
-                        y2={y(value)}
-                        data-sparse={
-                          sparse?.[index] || sparse?.[index - 1]
-                            ? ""
-                            : undefined
-                        }
-                        data-partial={index === last ? "" : undefined}
-                      />
-                    );
-                  })}
-                  {hovered !== null &&
-                    line.values[hovered] !== null &&
-                    line.values[hovered] !== undefined && (
-                      <circle
-                        cx={center(hovered)}
-                        cy={y(line.values[hovered])}
-                        r={3}
-                      />
-                    )}
-                </g>
-              ))}
-              {children?.({ x, plotTop, plotHeight, cell })}
-            </g>
-          </g>
-        </svg>
-      )}
-    </div>
-  );
+    times.push(time);
+  return times;
 }
 
 // --- Panels --------------------------------------------------------------
@@ -744,71 +302,10 @@ function Panel({
     </section>
   );
 }
-function Unavailable({ message }: { message: string }) {
-  return <p className="overview-unavailable">{message}</p>;
-}
-function Legend({
-  items,
-}: {
-  items: {
-    key: string;
-    label: string;
-    value: string;
-    off?: boolean;
-    toggle?: () => void;
-  }[];
-}) {
-  return (
-    <ul className="overview-legend">
-      {items.map((item) => (
-        <li key={item.key} data-off={item.off || undefined}>
-          {item.toggle ? (
-            // design-system: native button: a legend entry that shows or hides its series.
-            <button
-              type="button"
-              aria-pressed={!item.off}
-              onClick={item.toggle}
-            >
-              <i className={`overview-swatch overview-${item.key}`} />
-              {item.label}
-              <b>{item.value}</b>
-            </button>
-          ) : (
-            <span>
-              <i className={`overview-swatch overview-${item.key}`} />
-              {item.label}
-              <b>{item.value}</b>
-            </span>
-          )}
-        </li>
-      ))}
-    </ul>
-  );
-}
 const sum = (values: number[]) =>
   values.reduce((total, value) => total + value, 0);
 // Below this many requests in a bucket, p95 is just the slowest request.
 const FEW_REQUESTS = 3;
-
-function Track({
-  title,
-  legend,
-  children,
-}: {
-  title: string;
-  legend?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <section className="overview-track" aria-label={title}>
-      <header>
-        <h3>{title}</h3>
-        {legend}
-      </header>
-      {children}
-    </section>
-  );
-}
 
 // The middle of the well-sampled minutes. With none, every minute counts.
 function typical(
@@ -840,7 +337,7 @@ function Timeline({
   data,
   now,
 }: {
-  axis: Axis;
+  axis: TimeAxis;
   data: Overview;
   now: number;
 }) {
@@ -1184,16 +681,6 @@ function Timeline({
   );
 }
 
-function Row({ k, label, value }: { k: string; label: string; value: string }) {
-  return (
-    <p>
-      <span className={`overview-swatch overview-${k}`} />
-      {label}
-      <b>{value}</b>
-    </p>
-  );
-}
-
 // The same failure every minute is one problem, not a list of them.
 function Failures({
   failures,
@@ -1352,6 +839,22 @@ function Work({ work, now }: { work: Ready<"work">; now: number }) {
   );
 }
 
+// How old the proof behind the headline is. No check starts a run, so the last
+// successful one is the only sign that runs work.
+function Proof({ data, now }: { data: Overview; now: number }) {
+  const full =
+    "data" in data.synthetics ? data.synthetics.data.latest.full : null;
+  const runs = "data" in data.work ? data.work.data.runs : null;
+  const facts = [
+    full && `API, MCP and sign-in checked ${ago(full.checkedAt, now)}.`,
+    runs &&
+      (runs.lastSucceededAt
+        ? `Last successful run ended ${ago(runs.lastSucceededAt, now)}.`
+        : "No run has succeeded yet."),
+  ].filter(Boolean);
+  return facts.length ? <p>{facts.join(" ")}</p> : null;
+}
+
 // Totals for the whole window. They stay put while the pointer explores.
 function Vitals({ data, now }: { data: Overview; now: number }) {
   const traffic = "data" in data.traffic ? data.traffic.data : null;
@@ -1487,18 +990,23 @@ export default function AdminOverview({
   const reduced = useReducedMotion();
   const [hover, setHover] = useState<number | null>(null);
   const data = feed.data;
-  const axis = useMemo<Axis | null>(() => {
+  const axis = useMemo<TimeAxis | null>(() => {
     if (!data) return null;
     const bucketMs = data.bucketSeconds * 1000;
     const start = Date.parse(data.start);
     const buckets = Math.round((Date.parse(data.end) - start) / bucketMs);
+    const spanMs = buckets * bucketMs - bucketMs;
+    const anchor = Date.parse(data.generatedAt);
     return {
       window: data.window,
       start,
       bucketMs,
       buckets,
-      spanMs: buckets * bucketMs - bucketMs,
-      anchor: Date.parse(data.generatedAt),
+      spanMs,
+      anchor,
+      filling: true,
+      ticks: tickTimes(data.window, anchor, spanMs),
+      tickLabel: (time) => clock(time, data.window),
       live: !feed.paused,
       reduced,
       local: hydrated,
@@ -1548,6 +1056,7 @@ export default function AdminOverview({
                 )}
               </p>
             )}
+            {data && <Proof data={data} now={now} />}
           </div>
         </div>
         <div className="overview-controls">

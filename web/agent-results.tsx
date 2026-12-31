@@ -7,7 +7,7 @@ import {
   date,
   terminalRun,
   testsSite,
-  type Detail,
+  type RunResults,
   type FindingSummary,
   type RequestFn,
   type RunSummary,
@@ -19,7 +19,7 @@ type Result =
   | { phase: "loading" }
   | { phase: "empty" }
   | { phase: "error"; message: string }
-  | { phase: "ready"; detail: Detail };
+  | { phase: "ready"; detail: RunResults };
 
 export function AgentLatestResult({
   canRun,
@@ -68,7 +68,7 @@ export function AgentLatestResult({
         setResult({ phase: "empty" });
         return;
       }
-      const detail = await request<Detail>(`/api/runs/${id}`);
+      const detail = await request<RunResults>(`/api/runs/${id}?view=results`);
       if (current) setResult({ phase: "ready", detail });
     };
     void load().catch((cause: unknown) => {
@@ -137,7 +137,7 @@ export function AgentLatestResult({
           {regression
             ? `Regression ${regression} on ${date(detail.run.createdAt)}`
             : !terminalRun(detail.run.state)
-              ? `Testing now, started ${date(detail.run.createdAt)}`
+              ? `Running now, started ${date(detail.run.createdAt)}`
               : detail.run.state === "completed"
                 ? `Last checked ${date(detail.run.createdAt)}`
                 : `The last run did not finish${
@@ -198,7 +198,7 @@ export function AgentLatestResult({
 
 // One open bug from the latest run. A repeat reports the original bug.
 function openBug(
-  finding: Detail["findings"][number],
+  finding: RunResults["findings"][number],
   seenAt: string,
   findings: FindingSummary[],
   runs: RunSummary[],

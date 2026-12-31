@@ -1,14 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { FindingStateMark } from "../../web/finding-state-mark.tsx";
 import type { Finding, FindingStatus, Fixed } from "./content/types.ts";
 import { Dialog } from "./console-dialog.tsx";
 import {
   Button,
   FixMark,
   fixName,
-  STATUS,
-  StatusMark,
+  stateOf,
+  STATUSES,
   type ConsoleState,
 } from "./console-parts.tsx";
 import { Menu, MenuChoices, MenuItem } from "./console-menu.tsx";
@@ -57,11 +58,11 @@ export function FindingActions({
         trigger={
           <button
             type="button"
-            aria-label={`State: ${STATUS[f.status]}`}
+            aria-label={`State: ${stateOf(f.status).name}`}
             className="flex h-[2.125rem] cursor-pointer items-center gap-2 whitespace-nowrap rounded-[0.5rem] border border-white/[0.1] bg-white/[0.04] px-3 font-medium text-[#e0e0de] transition hover:border-white/[0.22] hover:text-white max-lg:h-11"
           >
-            <StatusMark status={f.status} />
-            {STATUS[f.status]}
+            <FindingStateMark state={stateOf(f.status)} />
+            {stateOf(f.status).name}
             <Icon name="open" className="size-[0.875rem] text-[#8a8a8a]" />
           </button>
         }
@@ -69,9 +70,9 @@ export function FindingActions({
         <MenuChoices
           value={f.status}
           onChange={(to) => app.move(f.id, to as FindingStatus)}
-          choices={Object.entries(STATUS).map(([value, name]) => ({
+          choices={STATUSES.map((value) => ({
             value,
-            name,
+            name: stateOf(value).name,
           }))}
         />
       </Menu>

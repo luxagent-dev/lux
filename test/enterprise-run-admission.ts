@@ -5,6 +5,7 @@
 // replaced before its removal is confirmed.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { blockedAccounts, savedAddresses } from "./clerk-accounts.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { enterpriseStorage } from "./enterprise-storage.ts";
 import { PostgresStore } from "../src/postgres.ts";
@@ -278,6 +279,36 @@ try {
     assert.equal(ended.queuedStart, undefined, change);
     assert.match(ended.queuedStartError!, reason);
   }
+  await queueFromAgent();
+  for (let outage = 0; outage < 5; outage++) {
+    savedAddresses.set(admin, "unavailable");
+    try {
+      await startQueuedRun(north.store, north.agents[2].id);
+      assert.equal(
+        (await north.store.get("agent", north.agents[2].id)).queuedStart
+          ?.reason,
+        "retry",
+      );
+    } finally {
+      savedAddresses.delete(admin);
+    }
+    await startQueuedRun(north.store, north.agents[2].id);
+    assert.equal(
+      (await north.store.get("agent", north.agents[2].id)).queuedStart?.reason,
+      "workspace_capacity",
+    );
+  }
+  await north.call(`/agents/${north.agents[2].id}/queued-start`, "DELETE");
+  await queueFromAgent();
+  blockedAccounts.add(admin);
+  try {
+    await startQueuedRun(north.store, north.agents[2].id);
+    const ended = await north.store.get("agent", north.agents[2].id);
+    assert.equal(ended.queuedStart, undefined);
+    assert.match(ended.queuedStartError!, /account access is disabled/i);
+  } finally {
+    blockedAccounts.delete(admin);
+  }
   assert.equal(
     (await north.call(`/agents/${north.agents[2].id}/runs`, "POST", {})).status,
     202,
@@ -452,6 +483,52 @@ try {
   assert.equal(
     (await personalStore.get("agent", personalAgent.id)).queuedStart,
     undefined,
+  );
+  // A person's own API token has no service account. Its start waits too, and
+  // runs once there is room.
+  const token = (
+    await personalCall("/tokens", "POST", {
+      name: "Own",
+      scopes: ["read", "run"],
+      expiresInDays: 1,
+    })
+  ).data;
+  const next = (
+    await personalCall("/agents", "POST", {
+      projectId: personalProject.id,
+      name: "Next",
+      maxMinutes: 1,
+      maxCostCents: 100,
+      model: "gpt-6.2-sol",
+    })
+  ).data;
+  const waiting = await f.call(
+    personal,
+    `/agents/${next.id}/runs`,
+    "POST",
+    {},
+    undefined,
+    await authenticateCustomer(
+      new Request("http://localhost/api/v1", {
+        headers: { authorization: `Bearer ${token.token}` },
+      }),
+    ),
+  );
+  assert.equal(waiting.status, 202, JSON.stringify(waiting.data));
+  assert((await personalStore.get("agent", next.id)).queuedStart);
+  const [earlier] = await personalStore.list("run");
+  await personalStore.update("run", earlier!.id, { state: "stopping" });
+  await personalStore.update("run", earlier!.id, {
+    state: "stopped",
+    completedAt: new Date().toISOString(),
+  });
+  await settleReservation(personalStore, earlier!.id, earlier!.sessionAttempt!);
+  await startQueuedRun(personalStore, next.id);
+  assert.equal(
+    (await personalStore.list("run")).filter((run) => run.agentId === next.id)
+      .length,
+    1,
+    (await personalStore.get("agent", next.id)).queuedStartError,
   );
   console.log(
     "Capacity admission, tenant fairness, concurrent sweeps, original authority, cancellation, changed settings, expiry, bounded retries, stale-worker cleanup and legacy personal starts passed.",

@@ -40,6 +40,7 @@ test("native chat alerts keep links, mentions, and fix controls scoped", () => {
     type: "finding.suspected" as const,
     finding: {
       ...finding,
+      url: "https://luxagent.dev/northwind/finding/NOR-12",
       status: "suspected" as const,
       impact: "Customers cannot sign in.",
       suggestedFix: "Return the saved session after successful sign-in.",
@@ -61,6 +62,7 @@ test("native chat alerts keep links, mentions, and fix controls scoped", () => {
       ),
     );
     assert(rendered.includes(suggested.finding.impact));
+    assert(rendered.includes(suggested.finding.url), kind);
     assert.equal(
       rendered.includes(suggested.finding.suggestedFix),
       kind === "slack",

@@ -48,6 +48,7 @@ export function formVersion(agent: Agent, section: FormSection) {
       "maxScheduledMinutes",
       "maxScheduledCostCents",
       "stopOnFinding",
+      "schedulePaymentMethod",
     ],
     notifications: ["notificationEvents"],
     tools: ["mcpTools", "apiCredentials"],
@@ -149,6 +150,7 @@ export function parseFormSave(argument: string, agent: Agent) {
       "maxScheduledMinutes",
       "maxScheduledCostCents",
       "stopOnFinding",
+      "schedulePaymentMethod",
     ],
     notifications: ["notificationEvents"],
     tools: ["mcpTools", "apiCredentials"],
@@ -187,8 +189,30 @@ export function agentSettingsRevision(
   agent: Agent | z.infer<typeof agentSchema>,
   origin: string,
 ) {
+  return settingsRevision(agentSchema.parse(agent), origin);
+}
+
+export function matchesQueuedSettings(
+  agent: Agent,
+  origin: string,
+  revision: string,
+) {
+  const settings = agentSchema.parse(agent);
+  if (settingsRevision(settings, origin) === revision) return true;
+  // Reproduce the pre-deploy revision with only the former model ID.
+  return (
+    settings.model === "gemini-4-carbon" &&
+    settingsRevision({ ...settings, model: "gemini-4-argon" }, origin) ===
+      revision
+  );
+}
+
+function settingsRevision(
+  settings: z.infer<typeof agentSchema>,
+  origin: string,
+) {
   return createHash("sha256")
-    .update(JSON.stringify([agentSchema.parse(agent), origin]))
+    .update(JSON.stringify([settings, origin]))
     .digest("hex")
     .slice(0, 12);
 }

@@ -40,7 +40,7 @@ tools=()
 if [[ "${1:-full}" != container ]]; then
   tools+=(certutil:libnss3-tools)
 fi
-if [[ "${1:-full}" == full ]]; then
+if [[ "${1:-full}" == full || "${1:-full}" == checks ]]; then
   tools+=(ffmpeg:ffmpeg)
 fi
 if [[ "${1:-full}" != browser && "${1:-full}" != pages ]]; then
@@ -53,15 +53,20 @@ for tool in "${tools[@]-}"; do
   fi
 done
 if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
-  if [[ "${1:-full}" == pages ]]; then
-    # Keep the Playwright font set for checks that measure text. Liberation
-    # ships on x64 but not arm64. APT pulls in xfonts-utils and encodings.
-    for font in fonts-{freefont-ttf,ipafont-gothic,liberation,noto-color-emoji,tlwg-loma-otf,unifont,wqy-zenhei} xfonts-{cyrillic,scalable}; do
-      if [[ "$(dpkg-query -W -f='${Status}' "$font" 2>/dev/null)" != "install ok installed" ]]; then
-        missing+=("$font")
-      fi
-    done
-  fi
+  # The app falls back to Arial. Liberation stands in for it, and ships on x64
+  # but not arm64. Checks that measure text need the Playwright font set. APT
+  # pulls in xfonts-utils and encodings.
+  fonts=()
+  case "${1:-full}" in
+    services) fonts=(fonts-liberation) ;;
+    pages | checks) fonts=(fonts-{freefont-ttf,ipafont-gothic,liberation,noto-color-emoji,tlwg-loma-otf,unifont,wqy-zenhei} xfonts-{cyrillic,scalable}) ;;
+  esac
+  for font in "${fonts[@]-}"; do
+    [[ -n "$font" ]] || continue
+    if [[ "$(dpkg-query -W -f='${Status}' "$font" 2>/dev/null)" != "install ok installed" ]]; then
+      missing+=("$font")
+    fi
+  done
   if [[ ${#missing[@]} -gt 0 ]]; then
     bash .github/actions/browser-tools/packages.sh "${missing[@]}"
   fi

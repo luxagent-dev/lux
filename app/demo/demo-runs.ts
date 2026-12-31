@@ -1,5 +1,6 @@
 import type { Activity, Agent, Finding, Run } from "../../src/domain.ts";
 import { siteHost } from "../../src/site.ts";
+import { codeUrl, projectRepository } from "../../src/repository-address.ts";
 import {
   evidenceRecord,
   track,
@@ -30,6 +31,11 @@ export type Bug = Pick<
   key: string;
   coverage: string;
 };
+/** A bug that a run found by reading a repository. */
+type CodeBug = Omit<Bug, "page" | "coverage" | "method" | "status"> & {
+  rootCause: string;
+  code: { path: string; startLine: number; lines: string[] }[];
+};
 type Step =
   | {
       tool: "browser";
@@ -45,10 +51,11 @@ type Step =
       description: string;
       status: "planned" | "passed" | "bug";
     }
+  | { tool: "read"; message: string }
   | { tool: "candidate"; bug: number }
   | { tool: "verdict"; bug: number }
   | { tool: "phase"; phase: "verify" | "explore" };
-type Script = { steps: Step[]; bugs: Bug[] };
+type Script = { steps: Step[]; bugs: (Bug | CodeBug)[] };
 
 const checkoutBug: Bug = {
   key: "checkout-saved-address",
@@ -344,6 +351,114 @@ const scripts: Record<string, Script> = {
   },
 };
 
+// The commit that the demo's repository runs read.
+const DEMO_COMMIT = "4c1d9e2b7a6f0e3d8c5b2a1f9e8d7c6b5a4f3e2d";
+const codeBugs: CodeBug[] = [
+  {
+    key: "code-discount-twice",
+    title: "Editing an order applies its discount twice",
+    severity: "high",
+    path: "src/orders/update.ts",
+    expected: "An edited order keeps its discount of 10%.",
+    actual:
+      "Each edit takes another 10% off the price that was already reduced.",
+    steps:
+      "1. Place an order for $100.00 with the code WELCOME10. It costs $90.00.\n2. Change the delivery note and save.\n3. The order now costs $81.00.",
+    impact:
+      "The store loses money each time a customer or the support team edits an order with a discount.",
+    suggestedFix:
+      "Start from `order.subtotalCents`, the price before the discount, when `updateOrder` calculates the total.",
+    basis: "`createOrder` applies the discount to the subtotal, once.",
+    rootCause:
+      "`updateOrder` passes `order.totalCents` to `applyDiscount`. That total already has the discount in it.",
+    code: [
+      {
+        path: "src/orders/update.ts",
+        startLine: 28,
+        lines: [
+          "export async function updateOrder(order: Order, changes: OrderChanges) {",
+          "  const next = { ...order, ...changes };",
+          "  next.totalCents = applyDiscount(order.totalCents, order.discount);",
+          "  return orders.save(next);",
+          "}",
+        ],
+      },
+      {
+        path: "src/orders/create.ts",
+        startLine: 41,
+        lines: [
+          "  const subtotalCents = sum(lines.map((line) => line.cents * line.quantity));",
+          "  const totalCents = applyDiscount(subtotalCents, discount);",
+        ],
+      },
+    ],
+  },
+  {
+    key: "code-refund-month-end",
+    title: "Refunds on the last day of a month are left out of reports",
+    severity: "medium",
+    path: "src/reports/refunds.ts",
+    expected: "The report for a month has every refund of that month.",
+    actual: "Refunds made on the last day are missing.",
+    steps:
+      "1. Refund an order on 31 March at 10:00.\n2. Open the refund report for March.\n3. The refund isn't in it.",
+    impact:
+      "Monthly totals don't match the payments, so the books need correcting by hand.",
+    suggestedFix:
+      "Compare with the first moment of the next month: `refund.createdAt < startOfNextMonth`.",
+    basis: "The sales report in the same folder includes the last day.",
+    rootCause:
+      "`lastDay` is midnight at the start of the last day, so every refund later that day is after it.",
+    code: [
+      {
+        path: "src/reports/refunds.ts",
+        startLine: 12,
+        lines: [
+          "  const lastDay = new Date(Date.UTC(year, month + 1, 0));",
+          "  return refunds.filter(",
+          "    (refund) => refund.createdAt >= firstDay && refund.createdAt <= lastDay,",
+          "  );",
+        ],
+      },
+    ],
+  },
+];
+const storefrontCode: Script = {
+  bugs: codeBugs,
+  steps: [
+    { tool: "read", message: "Read the README and the folder structure." },
+    {
+      tool: "read",
+      message: "Read src/orders/create.ts and src/orders/update.ts.",
+    },
+    { tool: "candidate", bug: 0 },
+    { tool: "read", message: "Read every place that calls updateOrder." },
+    { tool: "verdict", bug: 0 },
+    {
+      tool: "read",
+      message: "Read src/reports/sales.ts and src/reports/refunds.ts.",
+    },
+    { tool: "candidate", bug: 1 },
+    { tool: "verdict", bug: 1 },
+    { tool: "read", message: "Read src/cart. No bug worth reporting." },
+  ],
+};
+// A repository that a visitor adds gets no invented bugs either.
+const otherCode: Script = {
+  bugs: [],
+  steps: [
+    { tool: "read", message: "Read the README and the folder structure." },
+    {
+      tool: "read",
+      message: "Read the code that handles input and saves data.",
+    },
+    {
+      tool: "read",
+      message: "Read the callers of the code that looked wrong.",
+    },
+  ],
+};
+
 // Sites a visitor adds get a short tour with no invented bugs.
 function genericScript(origin: string): Script {
   const site = siteHost(new URL(origin).host);
@@ -400,6 +515,11 @@ function genericScript(origin: string): Script {
 }
 
 export function scriptFor(origin: string): Script {
+  const repository = projectRepository({ origin });
+  if (repository)
+    return repository.toLowerCase() === "acme/storefront"
+      ? storefrontCode
+      : otherCode;
   return scripts[new URL(origin).host] ?? genericScript(origin);
 }
 export function bugsFor(origin: string) {
@@ -441,6 +561,7 @@ export function event(
 export function newRun(db: Db, agent: Agent, extra: Partial<Run> = {}): Run {
   const project = db.projects.find((item) => item.id === agent.projectId)!;
   const now = new Date().toISOString();
+  const repository = projectRepository(project);
   const run: Run = {
     id: uid(),
     createdAt: now,
@@ -460,6 +581,15 @@ export function newRun(db: Db, agent: Agent, extra: Partial<Run> = {}): Run {
     execution: "openai_hosted",
     cleanPasses: 0,
     agentReportVersion: 2,
+    ...(repository
+      ? {
+          investigation: {
+            repository,
+            branch: agent.branch ?? "main",
+            commit: DEMO_COMMIT,
+          },
+        }
+      : {}),
     prompts: {
       explore:
         "You are a careful customer testing this application. Stay within the approved scope, record what you observe, and report only bugs you can reproduce.",
@@ -492,6 +622,11 @@ function playStep(db: Db, run: Run, state: Live, step: Step) {
   const origin = run.snapshot.project.origin;
   const script = scriptFor(origin);
   const now = new Date().toISOString();
+  if (step.tool === "read") {
+    run.actions += 1;
+    event(db, run, step.message);
+    return;
+  }
   if (step.tool === "phase") {
     run.phase = step.phase;
     if (step.phase === "verify") {
@@ -581,17 +716,28 @@ function playStep(db: Db, run: Run, state: Live, step: Step) {
   }
   const bug = script.bugs[step.bug] ?? state.solved!;
   const project = run.snapshot.project;
-  const surface = new URL(bug.path, origin).href;
+  const source = run.investigation;
+  const surface = source
+    ? codeUrl(source.repository, source.branch, bug.path)
+    : new URL(bug.path, origin).href;
   const runEvidence = db.evidence.filter((item) => item.runId === run.id);
   const shot =
-    [...runEvidence].reverse().find((item) => item.page === bug.page) ??
-    addEvidence(db, run, {
-      kind: "browser",
-      action: { action: "screenshot", url: surface },
-      observation: { url: surface },
-      page: bug.page,
-      createdAt: now,
-    });
+    "code" in bug
+      ? (runEvidence.find((item) => item.observation.url === surface) ??
+        addEvidence(db, run, {
+          kind: "agent_report",
+          action: { action: "Agent report" },
+          observation: { url: surface, body: bug.actual },
+          createdAt: now,
+        }))
+      : ([...runEvidence].reverse().find((item) => item.page === bug.page) ??
+        addEvidence(db, run, {
+          kind: "browser",
+          action: { action: "screenshot", url: surface },
+          observation: { url: surface },
+          page: bug.page,
+          createdAt: now,
+        }));
   if (step.tool === "candidate") {
     const finding: Finding = {
       id: uid(),
@@ -615,8 +761,25 @@ function playStep(db: Db, run: Run, state: Live, step: Step) {
       ].filter((id, index, all) => all.indexOf(id) === index),
       status: "candidate",
       fingerprint: bug.key,
-      method: bug.method ?? "GET",
-      ...(bug.status
+      ...("code" in bug && source
+        ? {
+            rootCause: bug.rootCause,
+            sourceCode: bug.code.map(({ path, startLine, lines }) => {
+              const endLine = startLine + lines.length - 1;
+              return {
+                path,
+                startLine,
+                endLine,
+                text: lines.join("\n"),
+                url: codeUrl(source.repository, source.commit, path, {
+                  startLine,
+                  endLine,
+                }),
+              };
+            }),
+          }
+        : { method: ("method" in bug && bug.method) || "GET" }),
+      ...("status" in bug && bug.status
         ? {
             assertion: {
               field: "status",
@@ -649,15 +812,18 @@ function playStep(db: Db, run: Run, state: Live, step: Step) {
       ["confirmed", "suspected"].includes(item.status),
   );
   finding.verifiedAt = now;
-  finding.verification =
-    "A fresh browser session reproduced the failure with the saved steps.";
+  finding.verification = source
+    ? `Found by reading the code at commit ${source.commit.slice(0, 7)}. Lux did not run it.`
+    : "A fresh browser session reproduced the failure with the saved steps.";
   finding.updatedAt = now;
   if (root) {
     finding.status = "duplicate";
     finding.duplicateOf = root.id;
     // A bug seen again after its fix is a regression, as on the real server.
     if (root.queueState === "fixed") finding.regressionOf = root.id;
-    finding.duplicateReason = "Same failure as an earlier report on this page.";
+    finding.duplicateReason = source
+      ? "Same bug as an earlier report on this code."
+      : "Same failure as an earlier report on this page.";
     root.occurrenceCount = (root.occurrenceCount ?? 1) + 1;
     root.lastObservedAt = now;
     root.latestOccurrenceId = finding.id;
@@ -709,7 +875,13 @@ function advance(db: Db, run: Run, hooks: RunHooks) {
     run.state = "running";
     run.explorerSessionId = `sess_${uid().slice(-8)}`;
     run.sessionId = run.explorerSessionId;
-    event(db, run, "Agent started in a hosted browser.");
+    event(
+      db,
+      run,
+      run.investigation
+        ? `Agent started. It reads ${run.investigation.repository} at commit ${run.investigation.commit.slice(0, 7)}.`
+        : "Agent started in a hosted browser.",
+    );
     touch(db, run);
     hooks.changed();
     schedule(db, run, hooks);
@@ -718,16 +890,23 @@ function advance(db: Db, run: Run, hooks: RunHooks) {
   const steps = scriptFor(run.snapshot.project.origin).steps;
   const step = steps[state.index];
   if (!step) {
-    const confirmed = db.findings.filter(
-      (item) => item.runId === run.id && item.status === "confirmed",
-    ).length;
+    // A bug that an earlier run reported was found again.
+    const found = db.findings.some(
+      (item) =>
+        item.runId === run.id &&
+        ["confirmed", "duplicate"].includes(item.status),
+    );
     finish(
       db,
       run,
       hooks,
-      confirmed
-        ? "Testing finished. Cleanup will be verified."
-        : "Testing finished with no bugs found.",
+      run.investigation
+        ? found
+          ? "Finished reading the code."
+          : "Finished reading the code with no bugs found."
+        : found
+          ? "Testing finished. Cleanup will be verified."
+          : "Testing finished with no bugs found.",
     );
     hooks.changed();
     return;
@@ -828,7 +1007,38 @@ export function startFixCheck(
     if (run.state === "queued") {
       run.state = "verifying";
       run.phase = "verify";
-      event(db, run, "Verifier started in a new browser session.");
+      event(
+        db,
+        run,
+        run.investigation
+          ? `Second agent started. It reads ${run.investigation.repository} at commit ${run.investigation.commit.slice(0, 7)}.`
+          : "Verifier started in a new browser session.",
+      );
+    } else if (run.investigation && index < steps) {
+      index += 1;
+      run.actions += 1;
+      if (index < steps)
+        event(
+          db,
+          run,
+          index === 1
+            ? "Read the code in the report."
+            : "Followed the steps through the code.",
+        );
+      else
+        addEvidence(db, run, {
+          kind: "agent_report",
+          phase: "verify",
+          action: { action: "Agent fix check" },
+          observation: {
+            url: finding.surface,
+            body:
+              outcome === "fixed"
+                ? "The code at this commit gives the expected result."
+                : "The code at this commit still gives the wrong result.",
+          },
+          createdAt: now,
+        });
     } else if (index < steps) {
       index += 1;
       run.actions += 1;
@@ -874,8 +1084,12 @@ export function startFixCheck(
       run.completedAt = now;
       run.stopReason =
         outcome === "fixed"
-          ? "The saved steps no longer reproduce the bug."
-          : "The saved steps still reproduce the bug.";
+          ? run.investigation
+            ? "The code no longer has the bug."
+            : "The saved steps no longer reproduce the bug."
+          : run.investigation
+            ? "The code still has the bug."
+            : "The saved steps still reproduce the bug.";
       event(db, run, run.stopReason);
       touch(db, run);
       hooks.completed(run);

@@ -1,7 +1,8 @@
 import { workspaceHistory } from "./workspace-history.ts";
 import { runFinished } from "./run-transitions.ts";
 import { agentSettingsRevision } from "./agent-settings.ts";
-import { evaluateRunCleanup } from "./run-cleanup.ts";
+import { cleanupFields, evaluateRunCleanup } from "./run-cleanup.ts";
+import type { CleanupRun } from "./run-cleanup.ts";
 import {
   accountLimitsSchema,
   customerTestSchema,
@@ -19,10 +20,11 @@ import {
   projectSchema,
 } from "./domain.ts";
 import { editProject } from "./project-edit.ts";
+import { requireAutomationAuthority } from "./automation-grants.ts";
 import { requireProjectAccessIdle } from "./project-access.ts";
 import { PostgresStore } from "./postgres.ts";
-import type { Run, Resource } from "./domain.ts";
-import { jsonBody } from "./hosted-api.ts";
+import type { Resource } from "./domain.ts";
+import { jsonBody } from "./request-body.ts";
 import { command, usageLedger } from "./hosted-runs.ts";
 import {
   evidenceRetention,
@@ -46,7 +48,7 @@ export async function runCleanup(store: PostgresStore, id: string) {
   return (await runsCleanup(store, [await store.get("run", id)]))[0]!;
 }
 
-export async function runsCleanup(store: PostgresStore, runs: Run[]) {
+export async function runsCleanup(store: PostgresStore, runs: CleanupRun[]) {
   if (!runs.length) return [];
   const ids = runs.map((run) => run.id);
   const workerRows = await store.query(
@@ -99,6 +101,28 @@ export async function runsCleanup(store: PostgresStore, runs: Run[]) {
   });
 }
 
+// Whether cleanup is confirmed for every run of an agent or project. A saved run
+// also holds its settings and report, so read only the fields the rule needs and
+// unpack each run once.
+export async function cleanupConfirmed(
+  store: PostgresStore,
+  { agentId, projectId }: { agentId?: string; projectId?: string },
+) {
+  const { rows } = await store.query(
+    `SELECT jsonb_build_object(${cleanupFields.map((field) => `'${field}',run->'${field}'`).join(",")},
+       'snapshot',jsonb_build_object('agent',jsonb_build_object('mode',run#>'{snapshot,agent,mode}'))) AS run
+     FROM (SELECT data||'{}'::jsonb AS run FROM lux_records
+       WHERE owner=$1 AND kind='run' AND ($2::text IS NULL OR data->>'agentId'=$2)
+       AND ($3::text IS NULL OR data#>>'{snapshot,project,id}'=$3) OFFSET 0) saved`,
+    [store.owner, agentId ?? null, projectId ?? null],
+  );
+  const reports = await runsCleanup(
+    store,
+    rows.map((row) => row.run as CleanupRun),
+  );
+  return reports.every((report) => report.cleanupComplete);
+}
+
 export async function testReport(store: PostgresStore, id: string) {
   const row = (
     await store.query("SELECT * FROM lux_tests WHERE owner=$1 AND id=$2", [
@@ -137,9 +161,7 @@ export async function cleanupTest(store: PostgresStore, id: string) {
       "UPDATE lux_tests SET cleanup_requested_at=COALESCE(cleanup_requested_at,now()) WHERE owner=$1 AND id=$2",
       [store.owner, id],
     );
-    for (const agent of (await store.list("agent")).filter(
-      (a) => a.projectId === report.project_id,
-    ))
+    for (const agent of await store.projectAgents(report.project_id))
       await store.update("agent", agent.id, {
         intervalMinutes: 0,
         cronExpression: undefined,
@@ -178,11 +200,15 @@ export async function customerLifecycle(
   const send = (value: unknown, status = 200) =>
     Response.json(value, { status, headers: { "Cache-Control": "no-store" } });
   if (path === "/api/account" && method === "GET") {
-    const usage = await usageLedger(store);
-    const limits = await accountLimits(store);
+    const saved = accountLimits(store);
+    const [usage, limits, retention] = await Promise.all([
+      usageLedger(store, saved),
+      saved,
+      evidenceRetention(store),
+    ]);
     return send({
       owner: store.owner,
-      evidenceRetention: await evidenceRetention(store),
+      evidenceRetention: retention,
       limits: {
         concurrent_runs: usage.concurrentRuns,
         monthly_cents: usage.monthlyCents,
@@ -322,13 +348,21 @@ export async function customerLifecycle(
         "This project changed. Review it again.",
         412,
       );
+      const agents = await store.projectAgents(id);
+      for (const agent of agents)
+        requireAutomationAuthority(store, agent.automationId);
       const { next, accessChanged } = editProject(
         current,
         patch,
         (await store.list("project")).filter((p) => p.id !== id),
-        (await store.list("agent")).filter((a) => a.projectId === id),
+        agents,
       );
       requirePublicProject(next);
+      ensure(
+        !current.privateRepository || current.origin === next.origin,
+        "This project reads a private repository. Start a new investigation for another one.",
+        409,
+      );
       if (accessChanged) await requireProjectAccessIdle(store, id);
       const saved = await store.update("project", id, next);
       return Response.json(saved, {
@@ -341,17 +375,17 @@ export async function customerLifecycle(
       kind = entity[1] === "projects" ? "project" : "agent";
     return store.transaction(async () => {
       await store.get(kind, id);
-      const runs = await store.listRuns(
-        kind === "project" ? { projectId: id } : { agentId: id },
-      );
       ensure(
-        (await runsCleanup(store, runs)).every((run) => run.cleanupComplete),
+        await cleanupConfirmed(
+          store,
+          kind === "project" ? { projectId: id } : { agentId: id },
+        ),
         "Finish and verify resource cleanup before deletion.",
         409,
       );
       if (kind === "project") {
         ensure(
-          !(await store.list("agent")).some((a) => a.projectId === id),
+          !(await store.projectAgents(id)).length,
           "Delete the project's agents first.",
           409,
         );
@@ -363,6 +397,11 @@ export async function customerLifecycle(
           "DELETE FROM lux_files WHERE owner=$1 AND project_id=$2",
           [store.owner, id],
         );
+        for (const table of ["lux_private_repositories", "lux_private_code"])
+          await store.query(
+            `DELETE FROM ${table} WHERE owner=$1 AND project_id=$2`,
+            [store.owner, id],
+          );
       }
       await store.query(
         "DELETE FROM lux_records WHERE owner=$1 AND kind=$2 AND id=$3",
@@ -390,9 +429,8 @@ export async function customerLifecycle(
     );
     return store.transaction(async () => {
       await store.get("project", credential[1]!);
-      const runs = await store.listRuns({ projectId: credential[1]! });
       ensure(
-        (await runsCleanup(store, runs)).every((run) => run.cleanupComplete),
+        await cleanupConfirmed(store, { projectId: credential[1]! }),
         "Finish resource cleanup before removing credentials.",
         409,
       );

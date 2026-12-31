@@ -9,7 +9,13 @@ import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { projectSchema, agentSchema } from "../src/domain.ts";
-import { requestAccountDeletion } from "../src/account-openai.ts";
+import {
+  ERASABLE_DELETED_ACCOUNT,
+  eraseDeletedAccountKey,
+  requestAccountDeletion,
+} from "../src/account-openai.ts";
+import { uploadProjectFile } from "../src/project-files.ts";
+import { postgresGoogleJournal } from "../src/google-journal.ts";
 import { seal } from "../src/secrets.ts";
 import { createCustomerTarget } from "./customer-target.ts";
 import { acknowledgeDeletedAccountCleanup } from "../src/deleted-account-recovery.ts";
@@ -17,7 +23,7 @@ import { acknowledgeDeletedAccountCleanup } from "../src/deleted-account-recover
 test(
   "operator recovery releases access only after independent target cleanup",
   { skip: !process.env.LUX_TEST_DATABASE_URL },
-  async () => {
+  async (t) => {
     const url = new URL(process.env.LUX_TEST_DATABASE_URL!);
     assert.match(url.pathname, /^\/lux_test_/);
     const admin = new Pool({ connectionString: url.toString() }),
@@ -38,6 +44,104 @@ test(
     const target = await createCustomerTarget();
     try {
       await migrate(pool);
+      for (const kind of ["file", "session"] as const)
+        await t.test(
+          `finish account cleanup after the last run (${kind})`,
+          async () => {
+            const userId = `user_${randomUUID()}`;
+            const deleted = new PostgresStore(`clerk:${userId}`, pool);
+            const active = new PostgresStore(
+              `clerk:user_${randomUUID()}`,
+              pool,
+            );
+            const busy = new PostgresStore(`clerk:user_${randomUUID()}`, pool);
+            const company = new PostgresStore(
+              `workspace:${randomUUID()}`,
+              pool,
+            );
+            await pool.query(
+              "INSERT INTO lux_workspaces(owner,name,owner_actor) VALUES($1,'Example',$2)",
+              [company.owner, active.owner],
+            );
+            await pool.query(
+              "INSERT INTO lux_workspace_members(id,owner,actor,role) VALUES($1,$2,$3,'viewer')",
+              [randomUUID(), company.owner, deleted.owner],
+            );
+            async function setup(store: PostgresStore) {
+              const project = await store.insert(
+                "project",
+                projectSchema.parse({ origin: "https://example.test" }),
+              );
+              const agent = await store.insert(
+                "agent",
+                agentSchema.parse({ projectId: project.id, mode: "vanilla" }),
+              );
+              if (kind === "file")
+                await uploadProjectFile(store, project.id, {
+                  fileId: randomUUID(),
+                  name: "example.txt",
+                  contentBase64: "YWJj",
+                });
+              else
+                await postgresGoogleJournal(store).save({
+                  kind: "session",
+                  id: "luxg_example",
+                  metadata: {},
+                  revision: 0,
+                });
+              return () =>
+                store.insert("run", {
+                  agentId: agent.id,
+                  snapshot: { project, agent },
+                  state: "running",
+                  phase: "explore",
+                  verifierSessionIds: [],
+                  actions: 0,
+                  deadline: Date.now() + 60000,
+                  cleanPasses: 0,
+                  discoveryVersion: 1,
+                });
+            }
+            const start = await setup(deleted);
+            const first = await start();
+            const last = await start();
+            const startBusy = await setup(busy);
+            await startBusy();
+            await requestAccountDeletion(busy);
+            await setup(active);
+            await setup(company);
+            const table = kind === "file" ? "lux_files" : "lux_google_journal";
+            const rows = async () =>
+              (await pool.query(`SELECT * FROM ${table} ORDER BY owner`)).rows;
+            const before = await rows();
+            assert.equal(before.length, 4);
+            await requestAccountDeletion(deleted);
+            await deleted.update("run", first.id, { state: "stopped" });
+            const recovery = await acknowledgeDeletedAccountCleanup(operator, {
+              userId,
+              runId: first.id,
+              resolveUncertainWrite: true,
+              confirmation: "The first run has no remaining target changes.",
+            });
+            assert.deepEqual(await rows(), before);
+            const eligible = async () =>
+              (
+                await pool.query(
+                  `SELECT owner FROM lux_openai_keys k WHERE ${ERASABLE_DELETED_ACCOUNT}`,
+                )
+              ).rows;
+            assert.deepEqual(await eligible(), []);
+            await deleted.update("run", last.id, { state: "stopped" });
+            for (const { owner } of await eligible())
+              await eraseDeletedAccountKey(new PostgresStore(owner, pool));
+            assert.deepEqual(
+              await rows(),
+              before.filter((row) => row.owner !== deleted.owner),
+            );
+            assert.equal(recovery.cleanupAccessRetained, true);
+            assert.deepEqual(await eligible(), []);
+          },
+        );
       const project = await owner.insert(
         "project",
         projectSchema.parse({ origin: target.origin }),

@@ -1,0 +1,551 @@
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
+import { Button } from "@cloudflare/kumo/components/button";
+import { Checkbox } from "@cloudflare/kumo/components/checkbox";
+import { Dialog } from "@cloudflare/kumo/components/dialog";
+import { Input } from "@cloudflare/kumo/components/input";
+import type { Agent, PaymentMethod } from "../src/domain.ts";
+import {
+  DEFAULT_MODEL,
+  modelProvider,
+  privateRepositoryModel,
+  PROVIDERS,
+  type ModelId,
+} from "../src/models.ts";
+import {
+  freeName,
+  projectRepository,
+  repositoryUrl,
+  runningApps,
+  targetName,
+} from "../src/repository-address.ts";
+import {
+  COST_LIMIT_SHORT_FIELD,
+  COST_LIMIT_NOTICE,
+  TIME_LIMIT_FIELD,
+} from "../src/run-cost-copy.ts";
+import { MAX_RUN_MINUTES } from "../src/run-limits.ts";
+import { DEFAULT_TEST } from "../src/test-defaults.ts";
+import type { RequestFn, State } from "./model.ts";
+import {
+  RepositoryPicker,
+  type PrivateRepository,
+  type RepositoryChoice,
+} from "./repository-picker.tsx";
+import { SimpleScheduleFields } from "./schedule-fields.tsx";
+import {
+  browserTimeZone,
+  cronFor,
+  DEFAULT_TIME,
+  EVERY_DAY,
+  monthlyRunLimit,
+  type SimpleSchedule,
+} from "./schedule/schedule-form.ts";
+import {
+  creditsOffered,
+  ModelNeedsKey,
+  SchedulePayment,
+  suggestedPayment,
+  unpayable,
+  type OpenProviderKeys,
+} from "./schedule/schedule-key.tsx";
+import { DialogFrame, FilterTabs, NativeSelect } from "./ui.tsx";
+
+type Branches = {
+  repository: string;
+  defaultBranch: string | null;
+  branches: string[];
+  more: boolean;
+  /** The branch that the link opened, or null when it opened none. */
+  linked?: string | null;
+};
+
+const WEEKDAYS = [1, 2, 3, 4, 5];
+const costPattern = /^\d{1,4}(?:\.\d{1,2})?$/;
+
+/** The one form for a new investigation: which code to read, for how long, and when. */
+export function InvestigationDialog({
+  connect,
+  initial,
+  state,
+  request,
+  refresh,
+  start,
+  close,
+  testApp,
+  openProviderKeys,
+  providerKeyDialog,
+  company,
+}: {
+  connect: () => void;
+  initial?: RepositoryChoice;
+  state: State;
+  request: RequestFn;
+  refresh: () => Promise<void>;
+  start: (agent: Agent) => void;
+  close: () => void;
+  /** Opens the app test form, for a workspace that has a running app. */
+  testApp?: () => void;
+  openProviderKeys: OpenProviderKeys;
+  providerKeyDialog: ReactNode;
+  /** Other people work in this workspace. */
+  company: boolean;
+}) {
+  const [address, setAddress] = useState(
+    initial ? repositoryUrl(initial.repository) : "",
+  );
+  const [chosen, setChosen] = useState<Branches>();
+  // The private repository to add when the form is saved.
+  const [adding, setAdding] = useState<PrivateRepository>();
+  const [checking, setChecking] = useState(Boolean(initial));
+  const [branch, setBranch] = useState("");
+  const [cost, setCost] = useState(
+    (DEFAULT_TEST.maxCostCents / 100).toFixed(2),
+  );
+  const [minutes, setMinutes] = useState(String(DEFAULT_TEST.maxMinutes));
+  const [when, setWhen] = useState<"now" | "schedule">("now");
+  const [schedule, setSchedule] = useState<SimpleSchedule>({
+    frequency: "weekly",
+    days: WEEKDAYS,
+    time: DEFAULT_TIME,
+  });
+  const [zone, setZone] = useState(browserTimeZone);
+  const defaultModel = (state.defaultModel as ModelId) || DEFAULT_MODEL;
+  const [pickedModel, setModel] = useState(defaultModel);
+  const [pickedPayment, setPayment] = useState<PaymentMethod>();
+  const [app, setApp] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  // What the link named when that is no branch of the repository.
+  const [missing, setMissing] = useState("");
+  // One key for the whole form: a save whose answer was lost is not repeated.
+  const key = useRef("");
+  const names = useRef<Record<string, string>>({});
+  const repositoryName = useRef<HTMLDivElement>(null);
+
+  const choose = useCallback(
+    async (choice: RepositoryChoice) => {
+      setChecking(true);
+      setError("");
+      setApp("");
+      try {
+        const found = await request<Branches>(
+          choice.add
+            ? `/api/repositories/private/branches?installationId=${choice.add.installationId}&repositoryId=${choice.add.repositoryId}`
+            : `/api/repositories/branches?${new URLSearchParams({
+                repository: choice.repository,
+                ...(choice.branch ? { link: choice.branch } : {}),
+              })}`,
+        );
+        setAdding(choice.add);
+        const { linked } = found;
+        setBranch(linked && linked !== found.defaultBranch ? linked : "");
+        setMissing(choice.branch && !linked ? choice.branch : "");
+        setChosen(found);
+      } catch (cause) {
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : `Lux could not read ${choice.repository}.`,
+        );
+      } finally {
+        setChecking(false);
+      }
+    },
+    [request],
+  );
+  useEffect(() => {
+    if (initial) void choose(initial);
+  }, [initial, choose]);
+  // The form replaces the field or row that had the focus.
+  useEffect(() => {
+    if (chosen) repositoryName.current?.focus();
+  }, [chosen]);
+
+  // GitHub ignores capitals, so a known repository keeps its saved name.
+  const known =
+    chosen &&
+    state.projects.find(
+      (project) =>
+        projectRepository(project)?.toLowerCase() ===
+        chosen.repository.toLowerCase(),
+    );
+  const isPrivate = !!adding || !!known?.privateRepository;
+  const model = isPrivate
+    ? privateRepositoryModel(
+        pickedModel,
+        state.billingKeys,
+        state.allowedModels,
+      )
+    : pickedModel;
+  const needsKey = unpayable(state, { model });
+  const payment = pickedPayment ?? suggestedPayment(state, model);
+  // Its code never leaves for the test of an app.
+  const apps =
+    chosen && !isPrivate ? runningApps(state.projects, chosen.repository) : [];
+  const scheduled = when === "schedule";
+  const runsPerMonth = monthlyRunLimit(schedule);
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (!chosen || saving) return;
+    if (!costPattern.test(cost.trim()) || Number(cost) <= 0)
+      return setError("Enter a cost limit above $0 with at most two decimals.");
+    setSaving(true);
+    setError("");
+    key.current ||= crypto.randomUUID();
+    // The first attempt may have saved this name, so a second one must not see
+    // it as taken.
+    if (app)
+      names.current[app] ??= freeName(
+        `${(known && projectRepository(known)) ?? chosen.repository} (${targetName(app)})`,
+        state.agents.map((agent) => agent.name),
+      );
+    const input = {
+      project: { origin: app || repositoryUrl(chosen.repository) },
+      reuseProject: true,
+      agent: {
+        // Lux names the agent of a repository after it, and decides where to look.
+        ...(app ? { name: names.current[app] } : {}),
+        ...(branch.trim() && !app ? { branch: branch.trim() } : {}),
+        ...(model !== defaultModel ? { model } : {}),
+        maxFindings: DEFAULT_TEST.maxFindings,
+        maxMinutes: Number(minutes),
+        maxCostCents: Math.round(Number(cost) * 100),
+        ...(scheduled
+          ? {
+              cronExpression: cronFor(schedule),
+              scheduleTimeZone: zone,
+              ...(creditsOffered(state, { model })
+                ? { model, schedulePaymentMethod: payment }
+                : {}),
+              scheduleWindow: {
+                days: [...EVERY_DAY],
+                start: "00:00",
+                end: "24:00",
+                maxRunsPerMonth: runsPerMonth,
+              },
+            }
+          : {}),
+      },
+    };
+    try {
+      if (adding) {
+        await request("/api/repositories/private", "POST", adding);
+        setAdding(undefined);
+        await refresh();
+      }
+      const { agent } = await request<{ agent: Agent }>(
+        "/api/setup",
+        "POST",
+        input,
+        { "Idempotency-Key": key.current },
+      );
+      await refresh();
+      close();
+      window.location.hash = `agent/${agent.id}`;
+      if (!scheduled) start(agent);
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : "";
+      // The browser's own words for a lost connection help nobody.
+      if (!message || cause instanceof TypeError)
+        setError("Lux did not answer. Try again.");
+      else if (/Idempotency-Key was already used/.test(message)) {
+        setError(
+          "Lux already saved this investigation when you tried before. Close this window to see it.",
+        );
+        void refresh();
+      } else setError(message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const working = saving || checking;
+  return (
+    <Dialog.Root
+      open
+      onOpenChange={(open) => {
+        if (!open && !saving) close();
+      }}
+      disablePointerDismissal={working}
+    >
+      <DialogFrame
+        id="new-investigation"
+        title="New investigation"
+        onClose={close}
+        closeDisabled={saving}
+        wide
+        footer={
+          chosen ? (
+            <>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={saving}
+                onClick={close}
+              >
+                Cancel
+              </Button>
+              <Button
+                id="save-investigation"
+                className="primary-action"
+                form="investigation-form"
+                type="submit"
+                disabled={saving || needsKey}
+              >
+                {saving
+                  ? "Saving…"
+                  : scheduled
+                    ? "Schedule investigation"
+                    : "Start investigation"}
+              </Button>
+            </>
+          ) : (
+            <>
+              {testApp ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="investigation-app"
+                  disabled={checking}
+                  onClick={testApp}
+                >
+                  Test an app
+                </Button>
+              ) : null}
+              <Button
+                type="submit"
+                form="repository-form"
+                className="primary-action"
+                disabled={checking}
+              >
+                {checking ? "Reading repository…" : "Continue"}
+              </Button>
+            </>
+          )
+        }
+      >
+        {chosen ? (
+          <form
+            id="investigation-form"
+            className="investigation-form"
+            onSubmit={save}
+          >
+            <div className="investigation-repository">
+              <div ref={repositoryName} tabIndex={-1}>
+                <span>Repository</span>
+                <strong>{chosen.repository}</strong>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={saving}
+                onClick={() => {
+                  setChosen(undefined);
+                  setMissing("");
+                  setError("");
+                }}
+              >
+                Change
+              </Button>
+            </div>
+            {app ? null : chosen.more || !chosen.branches.length ? (
+              <Input
+                id="investigation-branch"
+                label="Branch"
+                autoCapitalize="none"
+                spellCheck={false}
+                placeholder={chosen.defaultBranch ?? "Default branch"}
+                aria-describedby={missing ? "missing-branch" : undefined}
+                value={branch}
+                onValueChange={(value) => {
+                  setBranch(value);
+                  setMissing("");
+                }}
+              />
+            ) : (
+              <label className="model-choice">
+                Branch
+                <NativeSelect
+                  id="investigation-branch"
+                  aria-describedby={missing ? "missing-branch" : undefined}
+                  value={branch}
+                  onChange={(event) => {
+                    setBranch(event.target.value);
+                    setMissing("");
+                  }}
+                >
+                  <option value="">
+                    {chosen.defaultBranch
+                      ? `${chosen.defaultBranch} (default)`
+                      : "Default branch"}
+                  </option>
+                  {chosen.branches
+                    .filter((name) => name !== chosen.defaultBranch)
+                    .map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                </NativeSelect>
+              </label>
+            )}
+            {missing && !app ? (
+              <p id="missing-branch" className="form-error" role="alert">
+                {`${chosen.repository} has no branch named ${missing}. Lux will read ${chosen.defaultBranch ?? "the default branch"} unless you choose another.`}
+              </p>
+            ) : null}
+            {apps.length ? (
+              <Checkbox.Group
+                legend="Running app"
+                value={app ? [app] : []}
+                onValueChange={(values) =>
+                  setApp(values.find((value) => value !== app) ?? "")
+                }
+              >
+                {apps.map((project) => (
+                  <Checkbox.Item
+                    key={project.id}
+                    value={project.origin}
+                    label={`Check bugs in ${targetName(project.origin)}`}
+                  />
+                ))}
+              </Checkbox.Group>
+            ) : null}
+            <div className="field-row align-start">
+              <Input
+                id="investigation-cost"
+                label={COST_LIMIT_SHORT_FIELD}
+                type="number"
+                min={0.01}
+                max={1000}
+                step={0.01}
+                required
+                value={cost}
+                onValueChange={setCost}
+                description={COST_LIMIT_NOTICE}
+              />
+              <Input
+                id="investigation-minutes"
+                label={TIME_LIMIT_FIELD}
+                type="number"
+                min={1}
+                max={MAX_RUN_MINUTES}
+                required
+                value={minutes}
+                onValueChange={setMinutes}
+              />
+            </div>
+            <div className="schedule-frequency">
+              <span>When</span>
+              <FilterTabs
+                label="When"
+                variant="pills"
+                value={when}
+                onChange={setWhen}
+                options={[
+                  ["now", "Now"],
+                  ["schedule", "On a schedule"],
+                ]}
+              />
+            </div>
+            {scheduled ? (
+              <>
+                <div className="schedule-frequency">
+                  <span>How often</span>
+                  <FilterTabs
+                    label="How often"
+                    variant="pills"
+                    value={schedule.frequency}
+                    onChange={(frequency) =>
+                      setSchedule((current) => ({
+                        frequency,
+                        time: current.time,
+                        days: frequency === "weekly" ? WEEKDAYS : EVERY_DAY,
+                      }))
+                    }
+                    options={[
+                      ["hourly", "Hourly"],
+                      ["daily", "Daily"],
+                      ["weekly", "Weekly"],
+                    ]}
+                  />
+                </div>
+                <SimpleScheduleFields
+                  draft={{
+                    cronExpression: cronFor(schedule),
+                    scheduleTimeZone: zone,
+                    maxMinutes: minutes,
+                    maxCostDollars: cost,
+                    maxRunsPerMonth: String(runsPerMonth),
+                  }}
+                  schedule={schedule}
+                  choose={setSchedule}
+                  setTimeZone={setZone}
+                />
+                {needsKey ? null : (
+                  <SchedulePayment
+                    state={state}
+                    model={model}
+                    open={openProviderKeys}
+                    method={payment}
+                    choose={setPayment}
+                    maxCostDollars={cost}
+                  />
+                )}
+              </>
+            ) : null}
+            {needsKey ? (
+              <ModelNeedsKey
+                state={state}
+                agent={{ model }}
+                open={openProviderKeys}
+                choose={(next) => {
+                  setModel(next);
+                  setPayment(undefined);
+                }}
+              />
+            ) : null}
+            {isPrivate ? (
+              <p className="hint">
+                {`Lux sends this code to ${PROVIDERS[modelProvider(model)]}.${company ? " Everyone in this workspace can see the lines that Lux quotes." : ""}`}
+              </p>
+            ) : null}
+            {error ? (
+              <p className="form-error" role="alert">
+                {error}
+              </p>
+            ) : null}
+          </form>
+        ) : (
+          <RepositoryPicker
+            projects={state.projects}
+            request={request}
+            connect={
+              (state.permissions?.includes("credentials") ?? true)
+                ? connect
+                : undefined
+            }
+            busy={checking}
+            error={error}
+            address={address}
+            setAddress={(value) => {
+              setAddress(value);
+              setError("");
+            }}
+            choose={(choice) => void choose(choice)}
+          />
+        )}
+      </DialogFrame>
+      {providerKeyDialog}
+    </Dialog.Root>
+  );
+}

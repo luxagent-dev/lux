@@ -1,9 +1,10 @@
+import { modelInput } from "./model-input.ts";
 import * as z from "zod";
-import { MODEL_IDS, PROVIDERS, modelProvider } from "./models.ts";
+import { PROVIDERS, modelProvider } from "./models.ts";
 import type { ProviderId } from "./models.ts";
 
 export const discordModelSelectionSchema = z.discriminatedUnion("state", [
-  z.object({ state: z.literal("selected"), model: z.enum(MODEL_IDS) }).strict(),
+  z.object({ state: z.literal("selected"), model: modelInput }).strict(),
   z
     .object({
       state: z.literal("needs-model"),

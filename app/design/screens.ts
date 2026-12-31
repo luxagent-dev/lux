@@ -103,13 +103,13 @@ export const screens: readonly Screen[] = [
     ready: ".finding-queue-detail",
   },
   {
-    id: "create-agent",
-    title: "Create agent",
+    id: "new-investigation",
+    title: "New investigation",
     group: "Forms",
     route: "agents",
     states: ["populated"],
     steps: [{ selector: "#new-agent" }],
-    ready: "#quickstart-form",
+    ready: "#repository-form",
   },
   {
     id: "edit-agent",
@@ -142,7 +142,7 @@ export const screens: readonly Screen[] = [
   settings("api-tokens", "Lux API tokens", "#token-editor"),
   settings("provider-keys", "AI provider keys", "#openai-editor"),
   settings("credentials", "Credentials", "#editor-form"),
-  settings("create-project", "Add project", "#editor-form"),
+  settings("add-running-app", "Add a running app", "#editor-form"),
 ];
 export const findScreen = (id: string | null | undefined) =>
   screens.find((screen) => screen.id === id);

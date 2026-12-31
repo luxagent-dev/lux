@@ -26,6 +26,10 @@ export function useReducedMotion() {
   );
 }
 
+/** A busy browser can report "out" and "in" at once. The last is true. */
+export const inView = (entries: IntersectionObserverEntry[]) =>
+  entries.at(-1)!.isIntersecting;
+
 /**
  * "rest": the finished state (server render, reduced motion).
  * "armed": below the fold, waiting. "run": on screen, play once.
@@ -41,8 +45,8 @@ export function usePhase(
   useEffect(() => {
     if (reduced || !ref.current) return;
     const io = new IntersectionObserver(
-      ([e]) => {
-        if (e!.isIntersecting) {
+      (entries) => {
+        if (inView(entries)) {
           setPhase("run");
           io.disconnect();
         } else setPhase("armed");
@@ -59,7 +63,7 @@ export function useOnScreen(ref: RefObject<Element | null>, threshold = 0.25) {
   const [on, setOn] = useState(false);
   useEffect(() => {
     if (!ref.current) return;
-    const io = new IntersectionObserver(([e]) => setOn(e!.isIntersecting), {
+    const io = new IntersectionObserver((entries) => setOn(inView(entries)), {
       threshold,
     });
     io.observe(ref.current);
