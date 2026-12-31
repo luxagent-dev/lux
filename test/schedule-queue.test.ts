@@ -391,6 +391,19 @@ async function checkBlocked(t: TestContext, f: Fixture) {
   assert.equal(await company.runs(), 0);
   await company.clear();
 
+  // A record from an earlier dispatch says nothing about this one.
+  const stale = await workspace(f);
+  const unseen = await stale.agent(at);
+  await captureScheduleWaits(f.pool, at.now);
+  const start = (captured: number) =>
+    enqueueScheduled(stale.store, unseen, false, undefined, captured);
+  await start(at.now + MINUTE);
+  assert.equal(await stale.runs(), 0);
+  assert.equal((await stale.read(unseen)).nextRunAt, at.due);
+  await start(at.now);
+  assert.equal(await stale.runs(), 1);
+  await stale.clear();
+
   // These settings end while the time waits in the queue.
   const month = new Date(at.now).toISOString().slice(0, 7);
   const window = { ...agentSchema.shape.scheduleWindow.parse(undefined) };
