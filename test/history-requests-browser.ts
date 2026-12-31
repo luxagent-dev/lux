@@ -197,7 +197,7 @@ try {
     await refresh();
     assert((await recovered).ok());
     await runs
-      .locator(`.run-row[href*="${newest.id}"]`)
+      .locator(`.run-row .run-agent[href*="${newest.id}"]`)
       .waitFor({ timeout: 5000 });
     assert(await firstPage.isVisible());
     assert.equal(await error.count(), 0);

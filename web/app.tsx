@@ -108,7 +108,17 @@ import {
   findingEvidenceItem,
 } from "./finding-evidence.tsx";
 import { TYPES as searchOptions } from "./search-types.ts";
-import { FilterIcon } from "./icons.tsx";
+import {
+  historyStates,
+  historyTypes,
+  historyResults,
+  historyType,
+  historyResult,
+  matchesRunHistory,
+  type RunHistoryFilters,
+} from "../src/run-history.ts";
+import { elapsedRun, runBounds } from "./run-history.ts";
+import { RefreshIcon, FilterIcon } from "./icons.tsx";
 import {
   FindingListPlaceholder,
   FindingRowsPlaceholder,
@@ -748,6 +758,7 @@ export function Dashboard({
   // The finding last saved as read: its dot goes, and the count goes down.
   const [readFinding, setReadFinding] = useState<{ id: string }>();
   const findingRead = useCallback((id: string) => setReadFinding({ id }), []);
+  const [runFilters, setRunFilters] = useState<RunHistoryFilters>({});
   const [runPage, setRunPage] = useState(1);
   const [runActions, setRunActions] = useState<HTMLDivElement | null>(null);
   const [runTab, setRunTab] = useState("overview");
@@ -2120,6 +2131,7 @@ export function Dashboard({
     setProjectFilter,
     agentView,
     agentSort,
+    runFilters,
     runPage,
     setRunPage,
     runTab,
@@ -2711,7 +2723,10 @@ export function Dashboard({
             ) : null}
             {(route.name === "agents" && state.agents.length > 0) ||
             (route.name === "runs" && state.runs.length > 0) ? (
-              <div className="toolbar filter-toolbar">
+              <div
+                className="toolbar filter-toolbar"
+                data-runs={route.name === "runs" || undefined}
+              >
                 <div className="search-field">
                   <SearchIcon />
                   <Input
@@ -2773,7 +2788,27 @@ export function Dashboard({
                     }}
                   />
                 ) : null}
-                <span className="toolbar-refresh" ref={setRefreshSlot} />
+                {route.name === "runs" ? (
+                  <RunFilters
+                    value={runFilters}
+                    change={(next) => {
+                      setRunFilters(next);
+                      setRunPage(1);
+                    }}
+                  />
+                ) : null}
+                <span className="toolbar-refresh" ref={setRefreshSlot}>
+                  {route.name === "runs" && !state.bounded ? (
+                    <Button
+                      variant="secondary"
+                      shape="square"
+                      aria-label="Refresh runs"
+                      onClick={() => void refresh()}
+                    >
+                      <RefreshIcon />
+                    </Button>
+                  ) : null}
+                </span>
               </div>
             ) : null}
             <div id="content">
@@ -4031,6 +4066,7 @@ function WorkspaceView(props: {
   setProjectFilter: (value: string) => void;
   agentView: AgentStatus;
   agentSort: AgentListOrder;
+  runFilters: RunHistoryFilters;
   runPage: number;
   setRunPage: (page: number) => void;
   runTab: string;
@@ -5873,17 +5909,114 @@ function DeploymentRow({
   return <SettingsRow label="After deployment" value={value} onClick={open} />;
 }
 
-// Which results the Runs list keeps: see runOutcome.
-const runFilters = {
-  all: undefined,
-  findings: ["findings"],
-  unfinished: ["failed", "stopped"],
-} satisfies Record<string, RunOutcome[] | undefined>;
-type RunFilter = keyof typeof runFilters;
+const stateLabel = (state: string) =>
+  state.charAt(0).toUpperCase() + state.slice(1);
+
+function RunFilters({
+  value,
+  change,
+}: {
+  value: RunHistoryFilters;
+  change: (value: RunHistoryFilters) => void;
+}) {
+  const [draft, setDraft] = useState<RunHistoryFilters>();
+  const count = Object.values(value).filter(Boolean).length;
+  const close = () => setDraft(undefined);
+  const select = (
+    label: string,
+    key: "runType" | "runState" | "runResult",
+    items: readonly string[],
+  ) => (
+    <ArcSelect
+      label={label}
+      value={draft?.[key] || ""}
+      items={{
+        "": "Any",
+        ...Object.fromEntries(items.map((item) => [item, stateLabel(item)])),
+      }}
+      onValueChange={(v) => setDraft({ ...draft, [key]: v || undefined })}
+    />
+  );
+  return (
+    <>
+      <Button
+        variant="secondary"
+        className="run-filter"
+        icon={<FilterIcon />}
+        onClick={() => setDraft(value)}
+      >
+        Filter{count ? ` (${count})` : ""}
+      </Button>
+      {draft ? (
+        <Dialog.Root
+          open
+          onOpenChange={(open) => {
+            if (!open) close();
+          }}
+        >
+          <DialogFrame
+            id="run-filters"
+            title="Filter runs"
+            onClose={close}
+            footer={
+              <>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    change({});
+                    close();
+                  }}
+                >
+                  Clear filters
+                </Button>
+                <Button
+                  disabled={Boolean(
+                    draft.startedFrom &&
+                    draft.startedBefore &&
+                    draft.startedFrom > draft.startedBefore,
+                  )}
+                  onClick={() => {
+                    change(draft);
+                    close();
+                  }}
+                >
+                  Apply
+                </Button>
+              </>
+            }
+          >
+            <div className="finding-inbox-fields">
+              {select("Type", "runType", historyTypes)}
+              {select("Status", "runState", historyStates)}
+              {select("Outcome", "runResult", historyResults)}
+              <ArcInput
+                label="From"
+                type="date"
+                value={draft.startedFrom || ""}
+                max={draft.startedBefore}
+                onValueChange={(v) =>
+                  setDraft({ ...draft, startedFrom: v || undefined })
+                }
+              />
+              <ArcInput
+                label="Through"
+                type="date"
+                value={draft.startedBefore || ""}
+                min={draft.startedFrom}
+                onValueChange={(v) =>
+                  setDraft({ ...draft, startedBefore: v || undefined })
+                }
+              />
+            </div>
+          </DialogFrame>
+        </Dialog.Root>
+      ) : null}
+    </>
+  );
+}
 
 function RunsView(props: Parameters<typeof WorkspaceView>[0]) {
-  const [filter, setFilter] = useState<RunFilter>("all");
-  const outcomes: RunOutcome[] | undefined = runFilters[filter];
+  const filters = runBounds(props.runFilters);
   const counts = useMemo(
     () => newBugCounts(props.state.findings),
     [props.state.findings],
@@ -5892,23 +6025,7 @@ function RunsView(props: Parameters<typeof WorkspaceView>[0]) {
     () => repeatBugCounts(props.state.findings),
     [props.state.findings],
   );
-  const tabs = props.state.runs.length ? (
-    <FilterTabs
-      className="run-filter"
-      label="Filter runs by result"
-      value={filter}
-      options={[
-        ["all", "All"],
-        ["findings", "Found bugs"],
-        ["unfinished", "Didn't finish"],
-      ]}
-      onChange={(value) => {
-        setFilter(value);
-        props.setRunPage(1);
-      }}
-    />
-  ) : null;
-  const empty = outcomes ? (
+  const empty = Object.values(filters).some(Boolean) ? (
     <EmptyState title="No matching runs" />
   ) : (
     <RunsEmpty {...props} />
@@ -5916,7 +6033,6 @@ function RunsView(props: Parameters<typeof WorkspaceView>[0]) {
   if (props.state.bounded)
     return (
       <>
-        {tabs}
         <PagedHistory<RunSummary>
           kind="run"
           placeholder={<PlaceholderRows label="Loading runs" />}
@@ -5927,7 +6043,7 @@ function RunsView(props: Parameters<typeof WorkspaceView>[0]) {
           query={{
             search: props.search,
             projectId: props.projectFilter || undefined,
-            runOutcomes: outcomes,
+            ...filters,
           }}
           empty={empty}
         >
@@ -5938,21 +6054,20 @@ function RunsView(props: Parameters<typeof WorkspaceView>[0]) {
   const runs = props.state.runs.filter(
     (run) =>
       (!props.projectFilter || run.projectId === props.projectFilter) &&
-      (!outcomes ||
-        outcomes.includes(
-          listRunOutcome({
-            ...run,
-            newBugs: run.newBugs ?? counts.get(run.id) ?? 0,
-            repeatBugs: run.repeatBugs ?? repeats.get(run.id) ?? 0,
-          }),
-        )) &&
+      matchesRunHistory(
+        {
+          ...run,
+          newBugs: run.newBugs ?? counts.get(run.id) ?? 0,
+          repeatBugs: run.repeatBugs ?? repeats.get(run.id) ?? 0,
+        },
+        filters,
+      ) &&
       `${run.agentName} ${run.id} ${run.state} ${run.stopReason ?? ""}`
         .toLowerCase()
         .includes(props.search.toLowerCase()),
   );
   return (
     <>
-      {tabs}
       {runs.length ? (
         <RunList
           runs={runs}
@@ -5985,9 +6100,21 @@ function RunList({
     [state.findings],
   );
   const titles = useMemo(() => findingTitles(state.findings), [state.findings]);
+  const [now, setNow] = useState(() => Date.now());
   const current = Math.min(page, Math.max(1, Math.ceil(runs.length / 50)));
+  const shown = runs.slice((current - 1) * 50, current * 50);
+  const live = shown.some((run) => !run.completedAt && !terminalRun(run.state));
+  useEffect(() => {
+    if (!live) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [live]);
+  const projects = useMemo(
+    () => new Map(state.projects.map((project) => [project.id, project.name])),
+    [state.projects],
+  );
   const days: { label: string; runs: RunSummary[] }[] = [];
-  for (const run of runs.slice((current - 1) * 50, current * 50)) {
+  for (const run of shown) {
     const label = dayLabel(run.createdAt);
     if (days.at(-1)?.label === label) days.at(-1)!.runs.push(run);
     else days.push({ label, runs: [run] });
@@ -5995,6 +6122,17 @@ function RunList({
   return (
     <>
       <div className="run-days">
+        <div className="run-head">
+          <span>Run</span>
+          <span>Project</span>
+          <span>Type</span>
+          <span>Status</span>
+          <span>Outcome</span>
+          <span>Duration</span>
+          <span>
+            Started <MoveDownIcon size={12} />
+          </span>
+        </div>
         {days.map((day) => (
           <section key={day.label} aria-label={day.label}>
             <h3 className="run-day">{day.label}</h3>
@@ -6005,33 +6143,71 @@ function RunList({
                   newBugs: run.newBugs ?? counts.get(run.id) ?? 0,
                   repeatBugs: run.repeatBugs ?? repeats.get(run.id) ?? 0,
                 };
-                const outcome = listRunOutcome(facts);
+                const type = historyType(run);
+                const result = historyResult(facts);
+                const finding = run.repairFindingId ?? run.fixCheck?.findingId;
+                const name =
+                  (finding && titles.byId.get(finding)) || run.agentName;
+                const pull = run.repairResult;
+                const bugs = facts.newBugs + facts.repeatBugs;
+                const failed =
+                  run.state === "failed" || run.state === "blocked";
+                const Icon =
+                  run.state === "completed"
+                    ? CheckIcon
+                    : failed
+                      ? CloseIcon
+                      : HistoryIcon;
                 return (
-                  <Link
+                  <div
                     className="run-row"
-                    href={`#run/${run.id}`}
                     key={run.id}
-                    data-outcome={outcome}
+                    data-state={run.state}
+                    data-outcome={result}
                   >
-                    <i
-                      className="run-mark"
-                      data-outcome={outcome}
-                      aria-hidden="true"
-                    />
-                    <span className="run-agent">{run.agentName}</span>
+                    <Link
+                      className="run-agent"
+                      href={`#run/${run.id}`}
+                      title={name}
+                    >
+                      {name}
+                    </Link>
+                    <span
+                      className="run-project"
+                      title={projects.get(run.projectId) ?? run.projectName}
+                    >
+                      {projects.get(run.projectId) ?? run.projectName ?? "—"}
+                    </span>
+                    <span className="run-type">{type}</span>
+                    <span className="run-status">
+                      <Icon size={17} aria-hidden="true" />
+                      {stateLabel(run.state)}
+                    </span>
                     <span className="run-result">
-                      {runOutcome(facts, titles, outcome)}
+                      {result === "PR opened" && pull ? (
+                        <>
+                          {/^https:\/\//i.test(pull.url) ? (
+                            <Link href={pull.url}>PR #{pull.number}</Link>
+                          ) : (
+                            `PR #${pull.number}`
+                          )}{" "}
+                          opened
+                        </>
+                      ) : result === "Bugs found" ? (
+                        `${plural(bugs, "bug")} found`
+                      ) : (
+                        result ||
+                        (failed || run.state === "stopped"
+                          ? run.stopReason
+                          : null) ||
+                        "—"
+                      )}
                     </span>
-                    <span className="run-facts">
-                      <span>{runLength(run)}</span>
-                      <span>
-                        {run.actions ? plural(run.actions, "action") : ""}
-                      </span>
-                      <time dateTime={run.createdAt}>
-                        {timeOfDay(run.createdAt)}
-                      </time>
-                    </span>
-                  </Link>
+                    <span className="run-duration">{elapsedRun(run, now)}</span>
+                    <time dateTime={run.createdAt}>
+                      {timeOfDay(run.createdAt)}
+                    </time>
+                  </div>
                 );
               })}
             </div>

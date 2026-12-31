@@ -53,3 +53,37 @@ test("history intersects filters, binds cursors and excludes the upper bound", (
   }
   assert.throws(() => historySelection("a", { kind: "agent", ...filters }));
 });
+
+import { elapsedRun, runBounds } from "../web/run-history.ts";
+
+test("run duration keeps seconds and never invents a completion time", () => {
+  const now = Date.parse(run.createdAt) + 134000;
+  assert.equal(elapsedRun({ ...run, state: "running" }, now), "2m 14s");
+  assert.equal(elapsedRun(run, now), "—");
+  for (const [ms, label] of [
+    [400, "<1s"],
+    [51000, "51s"],
+    [120000, "2m 00s"],
+    [3602000, "1h 00m 02s"],
+    [-1, "—"],
+  ] as const)
+    assert.equal(
+      elapsedRun(
+        {
+          ...run,
+          completedAt: new Date(Date.parse(run.createdAt) + ms).toISOString(),
+        },
+        now,
+      ),
+      label,
+    );
+});
+
+test("Through includes the whole local day", () => {
+  const bounds = runBounds({
+    startedFrom: "2026-03-08",
+    startedBefore: "2026-03-08",
+  });
+  assert.equal(bounds.startedFrom, new Date(2026, 2, 8).toISOString());
+  assert.equal(bounds.startedBefore, new Date(2026, 2, 9).toISOString());
+});

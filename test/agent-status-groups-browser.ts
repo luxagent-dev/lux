@@ -13,6 +13,7 @@ import { checkPage } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
+import { historyResult, historyType } from "../src/run-history.ts";
 import { digest } from "../src/secrets.ts";
 import {
   agentListGroup,
@@ -333,6 +334,12 @@ async function seed(insert: Insert, update: Update) {
           : {}),
         ...(kind === "repair"
           ? {
+              repairResult: {
+                number: 247,
+                url: "https://github.com/acme/app/pull/247",
+                commit: "a".repeat(40),
+                state: "draft",
+              },
               repair: {
                 findingId: randomUUID(),
                 repository: "acme/app",
@@ -451,20 +458,28 @@ function marksLabel(marks?: string) {
   return `Last ${outcomes.length === 1 ? "run" : `${outcomes.length} runs`}, oldest first: ${outcomes.map((outcome) => spokenOutcomes[outcome]).join(", ")}`;
 }
 
-const runFilters: [string, RunOutcome[] | undefined][] = [
+const legacyFilters: [string, RunOutcome[] | undefined][] = [
   ["Found bugs", ["findings"]],
   ["Didn't finish", ["failed", "stopped"]],
   // Last, so the screenshots show the whole list.
   ["All", undefined],
 ];
+const runFilters = [
+  ["Bugs found", "Outcome"],
+  ["Failed", "Status"],
+  ["Bug still present", "Outcome"],
+  ["Fix", "Type"],
+  ["All", ""],
+] as const;
 async function renderedRuns(page: Page) {
   await page.locator(".run-days .run-row").first().waitFor();
   return page.locator(".run-days .run-row").evaluateAll((items) =>
     items.map((item) => ({
       agent: item.querySelector(".run-agent")!.textContent,
       result: item.querySelector(".run-result")!.textContent,
-      outcome: item.getAttribute("data-outcome")!,
-      mark: item.querySelector(".run-mark")!.getAttribute("data-outcome")!,
+      outcome: item.getAttribute("data-outcome") ?? "—",
+      state: item.getAttribute("data-state")!,
+      mark: item.querySelector(".run-status")!.textContent!.toLowerCase(),
       day: item.closest("section")!.querySelector("h3")!.textContent,
     })),
   );
@@ -477,31 +492,64 @@ async function assertRunFilters(
   tap = false,
 ) {
   const shown: Record<string, Awaited<ReturnType<typeof renderedRuns>>> = {};
-  for (const [name, outcomes] of runFilters) {
-    const tab = page
-      .getByRole("group", { name: "Filter runs by result" })
-      .getByRole("button", { name, exact: true });
-    await (tap ? tab.tap() : tab.click());
-    assert.equal(await tab.getAttribute("aria-pressed"), "true");
+  for (const [name, field] of runFilters) {
+    const button = page.getByRole("button", { name: /^Filter( \(\d+\))?$/ });
+    await (tap ? button.tap() : button.click());
+    const dialog = page.getByRole("dialog");
+    if (field) {
+      for (const label of ["Type", "Status", "Outcome"]) {
+        const control = dialog.getByRole("combobox", {
+          name: label,
+          exact: true,
+        });
+        if (label !== field && (await control.innerText()).trim() === "Any")
+          continue;
+        await control.click();
+        await page
+          .getByRole("option", {
+            name: label === field ? name : "Any",
+            exact: true,
+          })
+          .click();
+      }
+      await dialog.getByRole("button", { name: "Apply" }).click();
+    } else await dialog.getByRole("button", { name: "Clear filters" }).click();
     await page.waitForFunction(
-      ([count, allowed]) => {
+      ([count, field, name]) => {
         const rows = [...document.querySelectorAll(".run-days .run-row")];
         return (
           rows.length === count &&
           rows.every(
             (row) =>
-              !allowed || allowed.includes(row.getAttribute("data-outcome")!),
+              !field ||
+              (field === "Outcome"
+                ? row.getAttribute("data-outcome")
+                : row.querySelector(".run-" + field.toLowerCase())
+                    ?.textContent) === name,
           )
         );
       },
-      [
-        Math.min(expected.get(name)!, pageSize),
-        (outcomes as string[] | undefined) ?? null,
-      ] as const,
+      [Math.min(expected.get(name)!, pageSize), field, name] as const,
     );
+    if (name === "Fix") {
+      const row = page.locator(".run-row").first();
+      assert.equal(
+        await row.locator(".run-result a").getAttribute("href"),
+        "https://github.com/acme/app/pull/247",
+      );
+      // Check that the stretched row link does not intercept the PR.
+      await row.locator(".run-result a").click({ trial: true });
+      await row.locator(".run-agent").focus();
+      await page.keyboard.press("Tab");
+      assert.ok(
+        await row
+          .locator(".run-result a")
+          .evaluate((a) => a === document.activeElement),
+      );
+    }
     const rows = await renderedRuns(page);
     for (const row of rows) {
-      assert.equal(row.mark, row.outcome, row.agent);
+      assert.equal(row.mark, row.state, row.agent);
       assert.equal(row.day, "Today", row.agent);
       assert.notEqual(row.result, "", row.agent);
     }
@@ -636,7 +684,7 @@ try {
   };
   const allRuns = await everyRun();
   const runCounts = new Map<string, number>();
-  for (const [name, outcomes] of runFilters) {
+  for (const [name, outcomes] of legacyFilters) {
     const want = allRuns
       .filter((run) => !outcomes || outcomes.includes(runOutcome(run)))
       .map((run) => run.id);
@@ -646,6 +694,18 @@ try {
       want,
       `Postgres and TypeScript disagree for ${name}`,
     );
+  }
+  for (const [name, field] of runFilters) {
+    const want = allRuns.filter((run) =>
+      field === "Outcome"
+        ? historyResult(run) === name
+        : field === "Type"
+          ? historyType(run) === name
+          : field === "Status"
+            ? run.state === name.toLowerCase()
+            : true,
+    );
+    assert.ok(want.length > 0, name);
     runCounts.set(name, want.length);
   }
   await runSearch({ kind: "agent", runOutcomes: ["findings"] }, 400);
@@ -934,10 +994,7 @@ try {
         .getByRole("searchbox", { name: "Search", exact: true })
         .fill("no such run");
       await page.getByText("No matching runs", { exact: true }).waitFor();
-      await page
-        .getByRole("group", { name: "Filter runs by result" })
-        .getByRole("button", { name: "All", exact: true })
-        .waitFor();
+      await page.getByRole("button", { name: "Filter", exact: true }).waitFor();
     }
     assert.deepEqual(errors, []);
     (receipt.checks as unknown[]).push({

@@ -327,45 +327,32 @@ try {
     await scrollbars.close();
   }
   assert.deepEqual(errors, []);
-  // Filter tabs space their labels evenly, however short a label is, and
-  // each tab still takes a 44px tap.
+  // The run list keeps headings aligned and filters keyboard accessible.
   {
     const page = await browser.newPage({
       viewport: { width: 1440, height: 900 },
     });
     await page.goto(`${app.origin}/#runs`);
-    const tabs = page
-      .getByRole("group", { name: "Filter runs by result" })
-      .getByRole("button");
-    await tabs.first().waitFor();
-    assert.equal(await tabs.count(), 3);
-    const spacing = await tabs.evaluateAll((buttons) =>
-      buttons.map((button) => {
-        const range = document.createRange();
-        range.selectNodeContents(button.querySelector("span:last-child")!);
-        const text = range.getBoundingClientRect();
-        const box = button.getBoundingClientRect();
-        const middle = box.top + box.height / 2;
-        const reach = [
-          box.left + box.width / 2 - 21,
-          box.left + box.width / 2 + 21,
-        ].map((x) => button.contains(document.elementFromPoint(x, middle)));
-        return {
-          left: text.left,
-          right: text.right,
-          reach: reach.every(Boolean),
-        };
-      }),
-    );
-    const gaps = spacing
-      .slice(1)
-      .map((tab, index) => Math.round(tab.left - spacing[index]!.right));
-    assert.equal(new Set(gaps).size, 1, `Uneven tab gaps: ${gaps.join(", ")}`);
-    assert(
-      spacing.every((tab) => tab.reach),
-      "Each tab spans a 44px tap.",
-    );
-    receipts.push({ check: "filter-tab-spacing", gaps });
+    await page.locator(".run-row").first().waitFor();
+    const edges = await page.evaluate(() => {
+      const columns = (selector: string) =>
+        Array.from(document.querySelector(selector)!.children, (el, i) => {
+          const box = el.getBoundingClientRect();
+          return Math.round(i < 5 ? box.left : box.right);
+        });
+      return { head: columns(".run-head"), row: columns(".run-row") };
+    });
+    assert.equal(edges.head.length, 7);
+    assert.deepEqual(edges.head, edges.row);
+    const filter = page.getByRole("button", { name: "Filter", exact: true });
+    await filter.press("Enter");
+    await page
+      .getByRole("dialog")
+      .getByRole("combobox", { name: "Outcome" })
+      .waitFor();
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    receipts.push({ check: "run-columns", edges });
     await page.close();
   }
   await writeFile(

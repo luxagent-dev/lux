@@ -945,12 +945,14 @@ label[for="contract-file"] {
   align-items: center;
   gap: var(--space-2);
 }
-.run-list,
+.run-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
 .record-list,
 .evidence-list {
   display: grid;
 }
-.run-row,
 .record-row {
   display: flex;
   min-width: 0;
@@ -962,41 +964,137 @@ label[for="contract-file"] {
   color: inherit;
   text-decoration: none;
 }
-.run-row:last-child,
 .record-row:last-child {
   border-bottom: 0;
 }
-.list-card .run-row {
-  margin: 0 calc(var(--space-3) * -1);
-  padding: var(--space-3);
-  border-radius: var(--radius-md);
-}
-/* The Runs list: one line per run, under the day it started. */
-.run-filter {
-  margin-bottom: var(--space-2);
+.filter-toolbar[data-runs] > .run-filter {
+  flex: none;
 }
 .run-days {
+  container-type: inline-size;
+  min-width: 0;
+  color: var(--color-subtle);
+  font-size: var(--text-menu);
+}
+.run-head,
+.run-days .run-row {
+  position: relative;
   display: grid;
-  gap: var(--space-4);
-  max-width: 1080px;
+  grid-template-columns: minmax(0, 2.5fr) minmax(0, 1fr) 5em 9em minmax(
+      0,
+      1.5fr
+    ) 7em 6em;
+  gap: var(--space-3);
+  align-items: center;
+  min-height: var(--space-10);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-kumo-line);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 .run-day {
   margin: 0;
-  padding-bottom: var(--space-2);
+  padding: var(--space-3) 0 var(--space-2);
   border-bottom: 1px solid var(--color-kumo-line);
-  color: var(--color-subtle);
-  font-size: var(--text-md);
-  font-weight: var(--font-weight-normal);
-  line-height: 20px;
+  font-size: var(--text-console);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-strong);
 }
-.run-days .run-row {
-  justify-content: flex-start;
-  gap: var(--space-3);
-  min-height: 40px;
-  margin: 0 calc(var(--space-2) * -1);
-  padding: var(--space-2);
-  border-bottom: 0;
-  border-radius: var(--radius-md);
+.run-row .run-agent,
+.run-project {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+  min-width: 0;
+}
+.run-row .run-agent {
+  position: static;
+  color: var(--color-strong);
+  font-weight: var(--font-weight-medium);
+  font-size: var(--text-console);
+  text-decoration: none;
+}
+.run-agent::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.run-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.run-status svg {
+  flex: none;
+}
+.run-row[data-state="completed"] .run-status svg {
+  color: var(--color-kumo-success);
+}
+.run-row:is([data-state="blocked"], [data-state="failed"]) .run-status svg {
+  color: var(--color-kumo-danger);
+}
+.run-result {
+  color: var(--color-strong);
+}
+.run-result a {
+  position: relative;
+  text-decoration: underline;
+}
+.run-head :nth-last-child(-n + 2),
+.run-duration,
+.run-row time {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 900px) {
+  .toolbar.filter-toolbar[data-runs] {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+  .filter-toolbar[data-runs] .search-field {
+    grid-column: 1/-1;
+  }
+  .filter-toolbar[data-runs] .toolbar-refresh:not(:empty) {
+    display: flex;
+  }
+}
+@container (max-width: 52rem) {
+  .run-head {
+    display: none;
+  }
+  .run-days .run-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "name started" "project type" "status duration" "result result";
+    gap: var(--space-1) var(--space-2);
+    padding: var(--space-3) 0;
+  }
+  .run-agent {
+    grid-area: name;
+  }
+  .run-row time {
+    grid-area: started;
+  }
+  .run-project {
+    grid-area: project;
+  }
+  .run-type {
+    grid-area: type;
+    text-align: right;
+  }
+  .run-status {
+    grid-area: status;
+  }
+  .run-duration {
+    grid-area: duration;
+  }
+  .run-result {
+    grid-area: result;
+  }
+  .run-result a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--space-10);
+  }
 }
 .run-mark {
   width: 8px;
@@ -1017,72 +1115,6 @@ label[for="contract-file"] {
 .run-mark[data-outcome="active"] {
   background: var(--color-run-active-fill);
   box-shadow: inset 0 0 0 1px var(--color-run-active);
-}
-.run-agent,
-.run-result {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.run-agent {
-  flex: 0 1 224px;
-  color: var(--color-strong);
-  font-weight: var(--font-weight-medium);
-}
-.run-result {
-  flex: 1 1 200px;
-  color: var(--color-subtle);
-}
-.run-row[data-outcome="findings"] .run-result {
-  color: var(--color-strong);
-}
-.run-row[data-outcome="failed"] .run-result {
-  color: var(--color-kumo-danger);
-}
-.run-row[data-outcome="active"] .run-result {
-  color: var(--color-run-active);
-}
-.run-facts {
-  display: flex;
-  flex: none;
-  margin-left: auto;
-  color: var(--color-subtle);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  white-space: nowrap;
-}
-.run-facts > * {
-  width: 104px;
-}
-.run-facts > time {
-  width: 72px;
-}
-/* Narrow screens: the result and the facts move under the agent's name. */
-@media (max-width: 900px) {
-  .run-days .run-row {
-    flex-wrap: wrap;
-    gap: 0 var(--space-3);
-  }
-  .run-agent {
-    flex: 1 1 0;
-  }
-  .run-result,
-  .run-facts {
-    flex: 0 0 calc(100% - var(--space-5));
-    margin-left: var(--space-5);
-  }
-  .run-facts {
-    gap: var(--space-2);
-    text-align: left;
-  }
-  .run-facts > *,
-  .run-facts > time {
-    width: auto;
-  }
-  .run-facts > :empty {
-    display: none;
-  }
 }
 .run-row:hover {
   background: var(--color-kumo-tint);
