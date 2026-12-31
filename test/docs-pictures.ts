@@ -1,18 +1,93 @@
 // bun scripts/build-web.mjs && node test/docs-pictures.ts [--write [name ...]]
 // Checks the pictures in the docs against the real dashboard. --write retakes
-// them all, or only the ones named.
+// them all, or only the ones named, and saves the words each one shows.
 // The dashboard runs against the same in-memory workspace as the public demo.
 import assert from "node:assert/strict";
-import { mkdtemp, rm, mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "esbuild";
-import { chromium } from "playwright";
+import { chromium, type Page } from "playwright";
 import sharp from "sharp";
 import { createLux } from "./local-server.ts";
 import { openSetting } from "./settings-page.ts";
 
 type Crop = { x: number; y: number; width: number; height: number };
+
+// The words and field values a picture shows, one line for each block of text.
+// One changed digit is too few pixels to tell from another machine's letters.
+const words = (page: Page, crop: Crop) =>
+  page.evaluate((crop) => {
+    // elementsFromPoint leaves out whatever ignores the pointer.
+    const style = document.createElement("style");
+    style.textContent = "* { pointer-events: auto !important }";
+    document.head.append(style);
+    const shown = (element: Element, boxes: Iterable<DOMRect>) =>
+      element.checkVisibility({ opacityProperty: true }) &&
+      [...boxes].some((box) => {
+        const left = Math.max(box.left, crop.x);
+        const right = Math.min(box.right, crop.x + crop.width);
+        const top = Math.max(box.top, crop.y);
+        const bottom = Math.min(box.bottom, crop.y + crop.height);
+        if (left >= right || top >= bottom) return false;
+        return [0.1, 0.5, 0.9].some((part) => {
+          const stack = document.elementsFromPoint(
+            left + (right - left) * part,
+            (top + bottom) / 2,
+          );
+          const at = stack.indexOf(element);
+          // A menu or window with a solid background covers what is behind it.
+          return (
+            at >= 0 &&
+            stack
+              .slice(0, at)
+              .every((above) =>
+                /^rgba|\//.test(getComputedStyle(above).backgroundColor),
+              )
+          );
+        });
+      });
+    const lines: string[] = [];
+    let last: Element | null = null;
+    const nodes = document.createTreeWalker(
+      document.body,
+      NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
+    );
+    while (nodes.nextNode()) {
+      const node = nodes.currentNode;
+      if (
+        node instanceof HTMLInputElement ||
+        node instanceof HTMLTextAreaElement ||
+        node instanceof HTMLSelectElement
+      ) {
+        if (!shown(node, [node.getBoundingClientRect()])) continue;
+        lines.push(
+          node instanceof HTMLSelectElement
+            ? `[${node.selectedOptions[0]?.text ?? ""}]`
+            : /^(checkbox|radio)$/.test(node.type)
+              ? `[${(node as HTMLInputElement).checked ? "on" : "off"}]`
+              : `[${node.value || node.placeholder}]`,
+        );
+        last = null;
+      } else if (node instanceof Text) {
+        let block = node.parentElement!;
+        // An element with display: contents has no box of its own to find.
+        while (getComputedStyle(block).display === "contents")
+          block = block.parentElement!;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        if (!shown(block, range.getClientRects())) continue;
+        while (/^(inline|contents)$/.test(getComputedStyle(block).display))
+          block = block.parentElement!;
+        if (block === last) lines.push(lines.pop() + node.data);
+        else if (node.data.trim()) lines.push(node.data);
+        else continue;
+        last = block;
+      }
+    }
+    style.remove();
+    return lines.map((line) => line.replace(/\s+/g, " ").trim()).join("\n");
+  }, crop);
 
 // Machines draw the edges of letters a little differently, and WebP is lossy. So
 // each CSS pixel only has to match one next to it, in both directions. What is
@@ -134,11 +209,8 @@ try {
       await page.addInitScript({ content: outputFiles[0]!.text });
       await page.goto(app.origin + "/?empty");
       await page.locator("#connect-github:enabled").waitFor();
-      async function capture(
-        name: string,
-        { x, y, width, height }: Crop,
-        mutation = false,
-      ) {
+      async function capture(name: string, crop: Crop, mutation = false) {
+        const { x, y, width, height } = crop;
         await page.mouse.move(0, 0);
         await page.evaluate(async () => {
           await document.fonts.ready;
@@ -155,13 +227,23 @@ try {
           .png()
           .toBuffer();
         const file = name + "-" + colorScheme;
+        const saved = "docs/public/pictures/" + name + ".txt";
+        const text = (await words(page, crop)) + "\n";
         if (write) {
-          if (!names.length || names.includes(name))
-            await sharp(shot)
-              .webp({ quality: 92 })
-              .toFile("docs/public/pictures/" + file + ".webp");
-        } else if ((await compare(file, shot, !mutation)) === mutation)
+          if (names.length && !names.includes(name)) return;
+          await sharp(shot)
+            .webp({ quality: 92 })
+            .toFile("docs/public/pictures/" + file + ".webp");
+          await writeFile(saved, text);
+          return;
+        }
+        if ((await compare(file, shot, !mutation)) === mutation)
           failed.push(file + (mutation ? " missed a change" : " differs"));
+        if (mutation) return;
+        const before = await readFile(saved, "utf8");
+        if (text === before) return;
+        failed.push(file + " has other words");
+        console.log(`${file} showed:\n${before}\nIt now shows:\n${text}`);
       }
       const first = { x: 184, y: 56, width: 648, height: 319 };
       await capture("choose-repository", first);
@@ -184,12 +266,29 @@ try {
       await page.locator("#investigation-branch").waitFor();
       const dialog = await page.getByRole("dialog").boundingBox();
       assert(dialog);
-      await capture("new-investigation", {
+      const form = {
         x: dialog.x + 1,
         y: dialog.y + 1,
         width: dialog.width - 2,
         height: Math.floor(dialog.height - 2),
-      });
+      };
+      await capture("new-investigation", form);
+      if (!write)
+        for (const [label, changed] of [
+          ["cost", "5.00"],
+          ["cost", "2.00"],
+          ["minutes", "150"],
+          ["minutes", "220"],
+        ] as const) {
+          const field = page.locator("#investigation-" + label);
+          const value = await field.inputValue();
+          const before = await words(page, form);
+          await field.fill(changed);
+          const after = await words(page, form);
+          console.log(`${label} ${value} to ${changed}: ${after !== before}`);
+          if (after === before) failed.push(`${label} ${changed} missed`);
+          await field.fill(value);
+        }
       await page.goto(app.origin);
       await page
         .getByText("Editing an order applies its discount twice", {
