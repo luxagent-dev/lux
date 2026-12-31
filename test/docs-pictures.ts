@@ -205,9 +205,9 @@ try {
       await page.locator(".finding-menu").waitFor();
       await capture("finding-actions", {
         x: 529.5,
-        y: 465,
+        y: 475,
         width: 540,
-        height: 528,
+        height: 518,
       });
       await page.keyboard.press("Escape");
       await openSetting(page, "Connections");
