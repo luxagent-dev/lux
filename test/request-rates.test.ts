@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { Pool } from "pg";
+import { customerGuide } from "../src/customer-guide.ts";
 import {
   enforceRequestRate,
   RateLimitError,
@@ -61,17 +62,46 @@ test("request limits fail open when their storage is unavailable", async () => {
 });
 
 // The same workspace serves the dashboard and the versioned API.
+function apiPaths(path: string) {
+  return [`/api${path}`, `/api${path}/`, `/api/v1${path}`, `/api/v1${path}/`];
+}
+
+test("published operations count toward the read, search or change allowance", async () => {
+  const now = new Date("2026-11-29T04:00:30Z");
+  const counts = async (method: string, path: string) => {
+    const pool = fakePool();
+    await enforceRequestRate(pool, "team", method, now, { path, actor: "one" });
+    return pool.counts;
+  };
+  const read = await counts("GET", "/api/projects");
+  const search = await counts("POST", "/api/history/search");
+  const change = await counts("POST", "/api/projects");
+  const uuid = "abc123de-4567-4890-abcd-123456789abc";
+  const ids = [uuid, "made-up-id", uuid.toUpperCase()];
+  for (const [method, route, scope] of customerGuide.operations) {
+    // Invitation previews always count against the signed-in person's allowance.
+    const personal =
+      method === "POST" && route === "/workspace/invitations/preview";
+    const expected =
+      method === "GET" ? read : scope === "read" && !personal ? search : change;
+    const samples = route!.includes("{")
+      ? ids.map((id) => route!.replace(/\{\w+\}/g, id))
+      : [route!];
+    for (const path of samples.flatMap(apiPaths))
+      assert.deepEqual(
+        await counts(method!, path),
+        expected,
+        `${method} ${path}`,
+      );
+  }
+});
+
 const searches = [
   "/findings/search",
   "/findings/views/search",
   "/history/search",
   "/reviews/search",
-].flatMap((path) => [
-  `/api${path}`,
-  `/api${path}/`,
-  `/api/v1${path}`,
-  `/api/v1${path}/`,
-]);
+].flatMap(apiPaths);
 
 test("searches share a separate allowance for each person in each workspace", async () => {
   const pool = fakePool();
