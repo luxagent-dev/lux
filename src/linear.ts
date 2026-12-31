@@ -364,7 +364,9 @@ export async function pendingLinearTeam(
 }
 
 export async function linearLink(store: PostgresStore, findingId: string) {
-  findingId = (await originalFinding(store, findingId)).id;
+  return savedLink(store, (await originalFinding(store, findingId)).id);
+}
+async function savedLink(store: PostgresStore, findingId: string) {
   const row = (
     await store.query(
       "SELECT issue_id,issue_identifier,issue_url,issue_state_name,issue_state_type FROM lux_linear_links WHERE owner=$1 AND finding_id=$2",
@@ -568,7 +570,7 @@ export async function findingLinearContext(
   const finding = await originalFinding(store, findingId);
   const [connection, link, destination, attempt] = await Promise.all([
     linearStatus(store),
-    linearLink(store, finding.id),
+    savedLink(store, finding.id),
     projectLinearSettings(store, finding.projectId),
     store.query(
       "SELECT state FROM lux_linear_creations WHERE owner=$1 AND finding_id=$2",

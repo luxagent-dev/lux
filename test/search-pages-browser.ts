@@ -107,7 +107,12 @@ async function agentsAndSearch() {
   ]);
   assert.match(
     llms,
-    /^- \[Guides\]\(https?:\/\/[^/]+\/guides\.md\): how to test apps and MCP servers with Lux$/m,
+    /^- \[Guides\]\(https?:\/\/[^/]+\/guides\.md\): how to find bugs with Lux and keep them fixed$/m,
+  );
+  assert.ok(llms.includes("Lux decides where to look"));
+  assert.ok(llms.includes("https://docs.luxagent.dev/llms.txt"));
+  assert.ok(
+    llms.includes("Pay for scheduled runs with Lux credits or your own key."),
   );
   assert.equal(sitemap.match(/\/guides<\/loc>/g)?.length, 1);
 
@@ -850,6 +855,9 @@ async function pushes() {
 async function copying() {
   const path = "guides/claude-code-and-codex";
   const { context, page } = await open(path);
+  const signup = page.getByRole("link", { name: "Create one", exact: true });
+  assert.ok(await signup.isVisible());
+  assert.equal(await signup.getAttribute("href"), "/sign-up");
   // Only Chrome lets a test read the clipboard. Elsewhere, what the browser agreed to write counts.
   if (engine === "chrome")
     await context.grantPermissions(["clipboard-read", "clipboard-write"], {

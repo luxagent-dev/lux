@@ -8,7 +8,7 @@ export const metadata = pageMetadata("guides/claude-code-and-codex");
 
 export default function AgentGuidePage() {
   const page = readPage("guides/claude-code-and-codex");
-  const [, clients] = split(section(page, "Connect"), "### ");
+  const [setup, clients] = split(section(page, "Connect"), "### ");
   const [intro, turns] = split(section(page, "A real session"), "### ");
   return (
     <GuidePage
@@ -17,7 +17,7 @@ export default function AgentGuidePage() {
       demos={{
         Connect: (
           <>
-            <Prose>## Connect</Prose>
+            <Prose>{`## Connect\n\n${setup}`}</Prose>
             <Choice
               label="Your agent"
               options={clients.map(({ title, body }) => ({

@@ -17,6 +17,7 @@ import { appOrigin } from "./agent-oauth.ts";
 import {
   AutomationLookupError,
   requireAutomationAuthority,
+  runFollowUpBatch,
 } from "./automation-grants.ts";
 import {
   ensure,
@@ -82,6 +83,10 @@ function configured() {
     "GITHUB_APP_PRIVATE_KEY",
     "GITHUB_APP_WEBHOOK_SECRET",
   ].every((name) => Boolean(process.env[name]));
+}
+
+export function privateRepositoriesAvailable() {
+  return configured() && privateRepositoriesEnabled();
 }
 
 export function githubJwt() {
@@ -616,7 +621,7 @@ export async function deploymentSettings(store: PostgresStore) {
   ]);
   return {
     configured: configured(),
-    privateRepositories: configured() && privateRepositoriesEnabled(),
+    privateRepositories: privateRepositoriesAvailable(),
     installations: installations.rows.map((item) => ({
       ...item,
       installation_id: id.parse(item.installation_id),
@@ -1189,14 +1194,26 @@ export async function retryDeployments(deadline: number) {
      WHERE e.result='pending' AND e.next_attempt_at<=now()
      ORDER BY e.next_attempt_at,e.rule_id,e.deployment_id LIMIT 10`,
   );
-  for (const row of pending.rows) {
-    if (Date.now() >= deadline) break;
-    await startProductionDeployment(
-      new PostgresStore(row.owner, pool),
-      row.rule_id,
-      Number(row.deployment_id),
-    );
-  }
+  const failures: unknown[] = [];
+  // GitHub can be slow for one customer, so the others don't wait for it. One
+  // customer's deployments start in order, because they share its run limits.
+  await runFollowUpBatch(
+    pending.rows.map((row) => ({
+      owner: row.owner as string,
+      id: row.rule_id as string,
+      deployment: Number(row.deployment_id),
+    })),
+    deadline,
+    async ({ owner, id, deployment }) => {
+      if (Date.now() >= deadline) return;
+      await startProductionDeployment(
+        new PostgresStore(owner, pool),
+        id,
+        deployment,
+      ).catch((error) => failures.push(error));
+    },
+  );
+  if (failures.length) throw failures[0];
 }
 
 export function githubReturnDestination(

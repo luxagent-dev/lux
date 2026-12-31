@@ -30,7 +30,7 @@ import { workspaceBillingAPI } from "./workspace-billing.ts";
 import { jsonBody } from "./request-body.ts";
 export { jsonBody };
 import { workspaceConnectorAPI } from "./connector-api.ts";
-import type { Agent, AgentInput, Finding, Project } from "./domain.ts";
+import type { Agent, AgentInput, Finding, Project, Run } from "./domain.ts";
 import { listConnectors, requireAgentExecution } from "./connectors.ts";
 import { runDataExport } from "./run-data-export.ts";
 import { workspaceDataAPI } from "./workspace-data-api.ts";
@@ -211,11 +211,7 @@ import {
 import { repairStatus } from "./repair.ts";
 import { settleRepairForRetry } from "./repair-settle.ts";
 import { repairRequestSchema, repairSettingsSchema } from "./repair-plan.ts";
-import {
-  PRIVATE_FIX_MESSAGE,
-  repairGithub,
-  validateRepairRepository,
-} from "./repair-github.ts";
+import { PRIVATE_FIX_MESSAGE, repairRepository } from "./repair-github.ts";
 import { runStartSchema, evidenceDetail } from "./domain.ts";
 import { runDetailSince } from "./run-detail-updates.ts";
 import { runRecordsSince } from "./run-records-since.ts";
@@ -272,6 +268,7 @@ import { billingStatus, createCheckout } from "./billing.ts";
 import {
   changeDeploymentRule,
   deploymentSettings,
+  privateRepositoriesAvailable,
   disconnectInstallation,
   installationRepositories,
   saveDeploymentRule,
@@ -325,7 +322,7 @@ import {
 } from "./customer-access.ts";
 import type { CustomerAccess } from "./customer-access.ts";
 import { customerLifecycle, hostedProject } from "./customer-lifecycle.ts";
-import { customerGuide } from "./customer-guide.ts";
+import { publishedGuide } from "./customer-guide.ts";
 import {
   OpenAIKeyError,
   openaiKeyStatus,
@@ -501,6 +498,20 @@ export function csrf(owner: string) {
     .update(owner)
     .digest("hex");
 }
+
+// Only a signed-in writer gets the key for their drafts in this workspace.
+// Keep it separate from the workspace-wide CSRF token and stable across sign-in.
+export function investigationDraftKey(owner: string) {
+  return createHmac("sha256", process.env.LUX_CSRF_SECRET!)
+    .update(
+      JSON.stringify([
+        "investigation",
+        currentWorkspaceRequest()!.actor,
+        owner,
+      ]),
+    )
+    .digest("base64");
+}
 function webhookKind(request: Request) {
   return z
     .enum(["automation", "github", "slack", "discord", "email"])
@@ -601,6 +612,9 @@ const groupingFields = [
   "duplicateReason",
 ] as const;
 type GroupingFinding = Pick<Finding, (typeof groupingFields)[number]>;
+// The instructions Lux gives its agent are most of a run's size. Only the full
+// run and its export include them.
+const withoutPrompts = (run: Run) => ({ ...run, prompts: undefined });
 const groupingFinding = (finding: Finding) =>
   Object.fromEntries(
     groupingFields.map((field) => [field, finding[field]]),
@@ -1910,6 +1924,7 @@ async function handleHostedAPI(
       owner,
       userId,
       githubIssueId,
+      { readsFinding: true },
     );
     const finding = await workspace.get("finding", githubIssueId);
     ensure(
@@ -1963,6 +1978,7 @@ async function handleHostedAPI(
       owner,
       userId,
       jiraFinding,
+      { readsFinding: method === "GET" },
     );
     if (method === "GET")
       return send(await findingJira(workspace, jiraFinding));
@@ -2003,7 +2019,11 @@ async function handleHostedAPI(
   );
   if (linearFinding) {
     const id = linearFinding[1]!;
-    const workspace = await storeForFindingMember(store, owner, userId, id);
+    const workspace = await storeForFindingMember(store, owner, userId, id, {
+      readsFinding:
+        method === "GET" &&
+        (!linearFinding[2] || linearFinding[2] === "context"),
+    });
     let allowedTeamId: string | undefined;
     if (workspace.owner !== owner) {
       const finding = await workspace.get("finding", id);
@@ -2195,10 +2215,7 @@ async function handleHostedAPI(
       409,
     );
     if (settings.enabled)
-      await validateRepairRepository(
-        await repairGithub(store, settings),
-        settings.repository,
-      );
+      await repairRepository(store, settings, settings.repository);
     await store.update("project", project.id, {
       repairSettings: settings,
       repairEnabledAt: settings.enabled
@@ -2226,14 +2243,16 @@ async function handleHostedAPI(
     const finding = await store.get("finding", createRepair);
     const source = await store.get("run", finding.runId);
     return send(
-      await enqueue(
-        store,
-        source.agentId,
-        false,
-        undefined,
-        runSource,
-        undefined,
-        { findingId: finding.id, ...input },
+      withoutPrompts(
+        await enqueue(
+          store,
+          source.agentId,
+          false,
+          undefined,
+          runSource,
+          undefined,
+          { findingId: finding.id, ...input },
+        ),
       ),
       201,
     );
@@ -2267,22 +2286,25 @@ async function handleHostedAPI(
     const finding = await store.get("finding", fixFinding);
     const source = await store.get("run", finding.runId);
     return send(
-      await enqueue(
-        store,
-        source.agentId,
-        false,
-        finding.id,
-        runSource,
-        undefined,
-        undefined,
-        input.revision,
-        undefined,
-        input.maxMinutes,
+      withoutPrompts(
+        await enqueue(
+          store,
+          source.agentId,
+          false,
+          finding.id,
+          runSource,
+          undefined,
+          undefined,
+          input.revision,
+          undefined,
+          input.maxMinutes,
+        ),
       ),
       201,
     );
   }
-  if (path === "/api" && method === "GET") return send(customerGuide);
+  if (path === "/api" && method === "GET")
+    return send(publishedGuide(privateRepositoriesAvailable()));
   if (path === "/api/summary" && method === "GET")
     return send(await workspaceSummary(store, operationQuery(request)));
   if (path === "/api/history/search" && method === "POST") {
@@ -2328,6 +2350,10 @@ async function handleHostedAPI(
         [owner],
       )
     ).rows[0]!;
+    const draftKey =
+      !access && currentWorkspaceRequest()?.scopes.includes("write")
+        ? investigationDraftKey(owner)
+        : undefined;
     const revision = JSON.stringify([
       version.value,
       version.month,
@@ -2340,6 +2366,7 @@ async function handleHostedAPI(
       localRuntime(),
       missingServices(),
       access ? null : digest(csrf(owner)),
+      draftKey && digest(draftKey),
     ]);
     if (new URL(request.url).searchParams.get("revision") === revision)
       return send({ revision, unchanged: true });
@@ -2394,6 +2421,7 @@ async function handleHostedAPI(
       (savedCredentials[row.project_id] ||= []).push(row.name);
     const payload = {
       revision,
+      investigationDraftKey: draftKey,
       allowedModels: allowedWorkspaceModels(policy),
       permissions: currentWorkspaceRequest()?.company
         ? [...currentWorkspaceRequest()!.scopes]
@@ -2691,7 +2719,9 @@ async function handleHostedAPI(
         {
           project,
           agent,
-          ...(started?.kind === "started" ? { run: started.run } : {}),
+          ...(started?.kind === "started"
+            ? { run: withoutPrompts(started.run) }
+            : {}),
           ...(started?.kind === "queued"
             ? { queuedStart: queuedStartView(agent.id, started.queuedStart) }
             : {}),
@@ -2940,7 +2970,7 @@ async function handleHostedAPI(
         {
           agent,
           ...(started.kind === "started"
-            ? { run: started.run }
+            ? { run: withoutPrompts(started.run) }
             : { queuedStart: queuedStartView(agent.id, started.queuedStart) }),
           ...(advice ? { settingsAdvice: advice } : {}),
         },
@@ -2982,7 +3012,7 @@ async function handleHostedAPI(
       );
       const advice = await adviceFor(await store.get("agent", id));
       return started.kind === "started"
-        ? send({ ...started.run, ...advice }, 201)
+        ? send({ ...withoutPrompts(started.run), ...advice }, 201)
         : send({ ...queuedStartView(id, started.queuedStart), ...advice }, 202);
     }
     if (
@@ -3470,12 +3500,21 @@ async function handleHostedAPI(
       });
     }
     if (runMatch[2] === "continue" && method === "POST")
-      return send(await continueRun(store, id, await jsonBody(request)), 201);
+      return send(
+        withoutPrompts(await continueRun(store, id, await jsonBody(request))),
+        201,
+      );
     if (runMatch[2] === "budget" && method === "POST")
-      return send(await changeRunBudget(store, id, await jsonBody(request)));
+      return send(
+        withoutPrompts(
+          await changeRunBudget(store, id, await jsonBody(request)),
+        ),
+      );
     if (runMatch[2] === "control" && method === "POST") {
       const data = runControlSchema.parse(await jsonBody(request));
-      return send(await command(store, id, data.command, data.message));
+      return send(
+        withoutPrompts(await command(store, id, data.command, data.message)),
+      );
     }
     if (runMatch[2] === "cost" && method === "GET")
       return send(await runCost(store, run));
@@ -3497,7 +3536,7 @@ async function handleHostedAPI(
         evidenceExpired(store, id),
       ]);
       return send({
-        run,
+        run: withoutPrompts(run),
         findings,
         evidence: evidence.map(evidenceSummary),
         evidenceExpired: expired,

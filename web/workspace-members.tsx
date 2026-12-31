@@ -501,14 +501,12 @@ export function WorkspaceMembers({
       serviceTokens(),
       privateConnectors(),
     ]);
-    const warnOnRemoval =
-      action === "remove" &&
-      results.some((result) => result.status === "rejected");
+    const incomplete = results.some((result) => result.status === "rejected");
     const items = results.flatMap((result) =>
       result.status === "fulfilled" ? result.value : [],
     );
     if (
-      !warnOnRemoval &&
+      !incomplete &&
       (!items.length ||
         (action === "change-role" && !items.some((item) => item.stops)))
     )
@@ -536,7 +534,7 @@ export function WorkspaceMembers({
     });
     return (
       <>
-        {warnOnRemoval ? (
+        {incomplete ? (
           <p role="alert">Lux couldn’t check all tokens and connectors.</p>
         ) : null}
         {groups}

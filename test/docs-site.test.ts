@@ -17,6 +17,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import sharp from "sharp";
 import { listed, navigation } from "../docs/lib/navigation.ts";
 import { MOST, find, marks, type IndexedPage } from "../docs/lib/search.ts";
 import { colored } from "../docs/lib/code.ts";
@@ -287,16 +288,21 @@ test("coloring code keeps every character", () => {
       );
 });
 
-test("each picture exists in both themes and says what it shows", () => {
+test("each picture has its size, both themes and a description", async () => {
   for (const { file, text } of pages)
     for (const [picture] of text.matchAll(/<Picture[^>]*\/>/g)) {
       const name = /name="([\w-]+)"/.exec(picture)?.[1];
       assert.match(picture, /alt="[^"]{20,}"/, file);
-      for (const theme of ["dark", "light"])
+      for (const theme of ["dark", "light"]) {
+        const path = join(root, `docs/public/pictures/${name}-${theme}.webp`);
+        assert.ok(existsSync(path), `${file} has no ${theme} picture ${name}`);
+        const { width, height } = await sharp(path).metadata();
         assert.ok(
-          existsSync(join(root, `docs/public/pictures/${name}-${theme}.webp`)),
-          `${file} has no ${theme} picture ${name}`,
+          picture.includes(`width={${width / 2}}`) &&
+            picture.includes(`height={${height / 2}}`),
+          `${file} gives ${name} another size than ${width / 2} by ${height / 2}`,
         );
+      }
     }
 });
 

@@ -4,6 +4,7 @@ import type { Pool } from "pg";
 import { database, PostgresStore } from "./postgres.ts";
 import { queueCostAlert } from "./outgoing-webhook.ts";
 import { runSourceCosts } from "./costs.ts";
+import { eachOwnerTogether } from "./settled.ts";
 
 const thresholdSchema = z
   .object({ thresholdCents: z.number().int().min(1).max(100000000).nullable() })
@@ -64,8 +65,7 @@ export async function checkCostAlerts(
      ORDER BY checked_at NULLS FIRST LIMIT $1`,
     [limit],
   );
-  for (const { owner } of due.rows) {
-    if (Date.now() >= deadline) break;
+  const check = async ({ owner }: { owner: string }) => {
     const store = new PostgresStore(owner, pool);
     try {
       await store.transaction(async () => {
@@ -112,5 +112,7 @@ export async function checkCostAlerts(
     } catch (error) {
       log.error("Cost alert check needs another attempt.", error);
     }
-  }
+  };
+  // Adding up a large account is slow.
+  await eachOwnerTogether<{ owner: string }>(due.rows, deadline, check);
 }

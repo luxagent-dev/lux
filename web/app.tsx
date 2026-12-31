@@ -987,9 +987,10 @@ export function Dashboard({
               ?.slice("#run/".length)
           : undefined;
       if (!id || !/^[\w-]+$/.test(id)) return;
-      const current = routeRef.current;
-      if (current.name === "run" && current.id === id) return;
       timer = window.setTimeout(() => {
+        // A click can focus the link and consume its preload before this fires.
+        const current = routeRef.current;
+        if (current.name === "run" && current.id === id) return;
         const saved = runPreloads.current;
         const existing = saved.get(id);
         if (existing && Date.now() - existing.at < RUN_PRELOAD_MS) return;
@@ -1669,7 +1670,8 @@ export function Dashboard({
     setEditor(next);
   };
   // An agent that was just saved is not in this render's workspace yet.
-  const startSaved = (agent: Agent) => start(agent.id, false, agent);
+  const startSaved = (agent: Agent, review = false) =>
+    start(agent.id, review, agent);
   const start = (agentId: string, review = false, saved?: Agent) => {
     const agent = saved ?? state?.agents.find((a) => a.id === agentId);
     const provider = modelProvider(agent?.model);
@@ -2590,6 +2592,7 @@ export function Dashboard({
           close={() => setInvestigation(undefined)}
         >
           <InvestigationDialog
+            key={state.investigationDraftKey}
             connect={() => leaveFor(connectionStart("investigation"))}
             initial={investigation.initial}
             state={state}

@@ -353,15 +353,19 @@ try {
     await preloadPage.mouse.move(box.x + 5, box.y - 200);
     await preloadPage.clock.runFor(300);
     const passedOver = runReads.length;
-    await preloadPage.clock.resume();
-    const preloaded = preloadPage.waitForRequest(
-      (request) => new URL(request.url()).pathname === `/api/runs/${run.id}`,
-    );
-    await row.hover();
-    await preloaded;
+    const preload = async () => {
+      const preloaded = preloadPage.waitForRequest(
+        (request) => new URL(request.url()).pathname === `/api/runs/${run.id}`,
+      );
+      await row.hover();
+      await preloadPage.clock.runFor(100);
+      await preloaded;
+    };
+    await preload();
     const rested = runReads.length;
     await row.click();
     await preloadPage.locator(".run-layout").waitFor();
+    await preloadPage.clock.runFor(100);
     await preloadPage.waitForLoadState("networkidle");
     receipts.push({
       case: "run preload",
@@ -376,6 +380,20 @@ try {
     assert.equal(passedOver, 0);
     assert.equal(rested, 1);
     assert.equal(runReads.length, 1);
+
+    // Keep the pointer off the row so a new pointerover after navigation
+    // cannot cancel the focus timer before it fires.
+    await preloadPage.mouse.move(1, 1);
+    await preloadPage.goBack();
+    await row.waitFor();
+    await preload();
+    assert.equal(runReads.length, 2);
+    await preloadPage.mouse.move(1, 1);
+    await row.press("Enter");
+    await preloadPage.locator(".run-layout").waitFor();
+    await preloadPage.clock.runFor(100);
+    await preloadPage.waitForLoadState("networkidle");
+    assert.equal(runReads.length, 2);
   } finally {
     await preloadPage.close();
   }

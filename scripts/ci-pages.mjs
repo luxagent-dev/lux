@@ -36,6 +36,7 @@ export async function pageSelector() {
     inputs(
       [
         "test/repository-finding-browser.ts",
+        "test/docs-pictures.ts",
         "test/connect-repository-browser.ts",
         "test/credits-first-browser.ts",
         "test/repository-investigation.test.ts",
@@ -74,6 +75,7 @@ export async function pageSelector() {
       changed.some(
         (path) =>
           repository.has(path) ||
+          /^(app\/demo|docs\/public\/pictures)\//.test(path) ||
           /^(test\/offline-openai\.ts|scripts\/(ci-repository|build-native-browser)\.mjs)$/.test(
             path,
           ),

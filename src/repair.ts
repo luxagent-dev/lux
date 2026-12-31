@@ -8,7 +8,7 @@ import type { WorkspaceRequest } from "./workspace-request.ts";
 import {
   creditLookup,
   PRIVATE_FIX_MESSAGE,
-  repairGithub,
+  repairRepository,
   validateRepairRepository,
 } from "./repair-github.ts";
 import { gh } from "./github-deployments.ts";
@@ -132,7 +132,6 @@ export async function prepareRepair(
       409,
     );
   }
-  const api = injected || (await repairGithub(store, settings));
   // A new version of an open fix keeps the repository and base branch of its
   // PR. So does a retry of a version that ended before it changed that PR.
   const open = previous?.repairResult
@@ -141,7 +140,12 @@ export async function prepareRepair(
       ? { number: previous.repair.pullNumber, commit: previous.repair.startSha }
       : undefined;
   const repository = open ? previous!.repair!.repository : settings.repository!;
-  const repo = await validateRepairRepository(api, repository);
+  const { api, repo } = injected
+    ? {
+        api: injected,
+        repo: await validateRepairRepository(injected, repository),
+      }
+    : await repairRepository(store, settings, repository);
   const baseBranch =
     (open && previous!.repair!.baseBranch) || repo.default_branch;
   const base = gh.ref.parse(

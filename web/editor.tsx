@@ -589,6 +589,7 @@ export function EditorDialog({
   const tokens = useApiTokens({
     projectId: forApp ? draft.projectId : "",
     selected: draft.apiCredentials,
+    savedCredentials: state.savedCredentials?.[draft.projectId],
     request,
   });
   const projectFiles = useProjectFiles({
