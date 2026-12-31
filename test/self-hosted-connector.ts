@@ -266,6 +266,9 @@ try {
   await page.waitForLoadState("networkidle");
   // Switch to the company workspace the way a person does; the page reloads.
   await page.getByRole("button", { name: "Personal" }).first().click();
+  await page
+    .getByRole("menuitem", { name: "Switch workspace", exact: true })
+    .click();
   await page.getByRole("menuitemradio", { name: /Shop team/ }).click();
   await page.getByRole("button", { name: "Shop team" }).first().waitFor();
   await page.goto(`${server.origin}/#workspace/connectors`);

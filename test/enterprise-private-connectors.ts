@@ -338,10 +338,12 @@ try {
       PATH: `${directory}:${process.env.PATH}`,
       LUX_CONNECTOR_TOKEN: identity.token,
     };
+    // Follow the checkout instructions. The self-hosted test uses the built CLI.
+    const checkout = ["run", "lux", "connector"];
     const initialized = await exec(
-      process.execPath,
+      "bun",
       [
-        "scripts/connector.ts",
+        ...checkout,
         "init",
         "--config",
         config,
@@ -363,9 +365,12 @@ try {
     assert.equal((await stat(config)).mode & 0o077, 0);
     const before = JSON.parse(await readFile(config, "utf8"));
     const ran = await exec(
-      process.execPath,
-      ["scripts/connector.ts", "run", "--config", config, "--once"],
-      { env: environment, timeout: 15000 },
+      "bun",
+      [...checkout, "run", "--config", config, "--once"],
+      {
+        env: { ...environment, LUX_CONNECTOR_TOKEN: undefined },
+        timeout: 15000,
+      },
     );
     assert.equal(JSON.parse(ran.stdout.trim()).healthy, true);
     // Simulate losing the first claim response before a local receipt exists.
@@ -447,14 +452,10 @@ try {
     const rotated = (
       await call(`/workspace/connectors/${identity.id}/rotate`, "POST", {})
     ).data;
-    await exec(
-      process.execPath,
-      ["scripts/connector.ts", "rotate", "--config", config],
-      {
-        env: { ...environment, LUX_CONNECTOR_TOKEN: rotated.token },
-        timeout: 15000,
-      },
-    );
+    await exec("bun", [...checkout, "rotate", "--config", config], {
+      env: { ...environment, LUX_CONNECTOR_TOKEN: rotated.token },
+      timeout: 15000,
+    });
     assert.equal(
       JSON.parse(await readFile(config, "utf8")).installationId,
       before.installationId,
