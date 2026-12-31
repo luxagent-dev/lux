@@ -117,7 +117,11 @@ timeout -k 1 5 bash -o pipefail -c '
   git merge-base --is-ancestor "$0" HEAD
   [ "$?" = 1 ] || exit 1
   patch=$(git --literal-pathspecs show --format= --no-renames "$0" -- "$@" | head -c 16385) || exit 1
-  [ "\${#patch}" -le 16384 ] && printf "%s\\n" "$patch"
+  [ "\${#patch}" -le 16384 ] || exit 1
+  git diff --cached --quiet HEAD || exit 1
+  printf "%s\\n" "$patch" | git apply -R --check --cached --quiet
+  [ "$?" = 1 ] || exit 1
+  printf "%s\\n" "$patch"
 ' SHA FILES
 
 Leave a bug out and look for another only if the complete patch clearly fixes this exact bug and the fix is absent from the code you read. If any command fails, output is missing or cut short, or you are unsure, report the bug.`;

@@ -5,11 +5,11 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { UNMERGED_FIXES } from "../src/agent-instructions.ts";
 
-test("only a fix outside the investigated commit's history can rule out a bug", (t) => {
+function repository(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "lux-branches-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const copy = join(root, "copy");
@@ -26,33 +26,18 @@ test("only a fix outside the investigated commit's history can rule out a bug", 
     git("commit", "-qm", subject);
     return git("rev-parse", "HEAD");
   };
-  writeFileSync(join(root, "untouched"), "unchanged");
-  git("add", "untouched");
-  commit("original", "start");
-  git("switch", "-qc", "merged");
-  const merged = commit("partial", "partial fix");
-  git("switch", "-q", "main");
-  git("merge", "-q", "--no-ff", "merged", "-m", "merge partial fix");
-  // A depth of 20 cuts both main and the branch behind it at empty commits.
-  for (let i = 0; i < 48; i++) {
-    if (i === 24) git("branch", "behind");
-    git("commit", "-qm", "move ahead", "--allow-empty");
-  }
-  git("switch", "-qc", "open", "behind");
-  const fix = commit("correct", "fix total");
-  git("switch", "-qc", "large", "behind");
-  const large = commit("x".repeat(100_000), "large change");
-  git("switch", "-q", "main");
-  git(
-    "clone",
-    "-q",
-    "--depth=1",
-    "--filter=blob:none",
-    "--no-checkout",
-    pathToFileURL(root).href,
-    copy,
-  );
-
+  const clone = () => {
+    git(
+      "clone",
+      "-q",
+      "--depth=1",
+      "--filter=blob:none",
+      "--no-checkout",
+      pathToFileURL(root).href,
+      copy,
+    );
+    git("-C", copy, "checkout", "-q", "--detach", "HEAD");
+  };
   const [, fetch, , log, , show] = UNMERGED_FIXES.split("\n\n");
   assert(fetch && log && show);
   // macOS ships without timeout. Keep the same Git commands under Node's deadline.
@@ -77,6 +62,31 @@ test("only a fix outside the investigated commit's history can rule out a bug", 
     return result.stdout.trim();
   };
 
+  return { root, copy, git, commit, clone, fetch, log, show, run, success };
+}
+
+test("only a fix outside the investigated commit's history can rule out a bug", (t) => {
+  const { root, copy, git, commit, clone, fetch, log, show, run, success } =
+    repository(t);
+  writeFileSync(join(root, "untouched"), "unchanged");
+  git("add", "untouched");
+  commit("original", "start");
+  git("switch", "-qc", "merged");
+  const merged = commit("partial", "partial fix");
+  git("switch", "-q", "main");
+  git("merge", "-q", "--no-ff", "merged", "-m", "merge partial fix");
+  // A depth of 20 cuts both main and the branch behind it at empty commits.
+  for (let i = 0; i < 48; i++) {
+    if (i === 24) git("branch", "behind");
+    git("commit", "-qm", "move ahead", "--allow-empty");
+  }
+  git("switch", "-qc", "open", "behind");
+  const fix = commit("correct", "fix total");
+  git("switch", "-qc", "large", "behind");
+  const large = commit("x".repeat(100_000), "large change");
+  git("switch", "-q", "main");
+  clone();
+
   // A failed fetch must stop the check even when branch discovery worked.
   const fetchHead = join(copy, ".git", "FETCH_HEAD");
   mkdirSync(fetchHead);
@@ -99,4 +109,25 @@ test("only a fix outside the investigated commit's history can rule out a bug", 
     assert.notEqual(result.status, 0);
     assert.equal(result.stdout, "");
   }
+});
+
+test("a squash-merged change is refused while an open fix is shown", (t) => {
+  const { git, commit, clone, fetch, log, show, run, success } = repository(t);
+  commit("original", "start");
+  git("switch", "-qc", "partial");
+  const partial = commit("partial", "first attempt");
+  git("switch", "-q", "main");
+  git("merge", "--squash", "-q", "partial");
+  git("commit", "-qm", "squash first attempt");
+  git("switch", "-qc", "open");
+  const open = commit("correct", "complete the fix");
+  git("switch", "-q", "main");
+  clone();
+  success(fetch);
+  const candidates = success(log);
+  assert(candidates.includes(partial) && candidates.includes(open));
+  const result = run(show.replace("SHA", partial));
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, "");
+  assert.match(success(show.replace("SHA", open)), /\+correct/);
 });
