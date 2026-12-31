@@ -9,6 +9,7 @@ import { agentSchema, projectSchema } from "../src/domain.ts";
 import { repairSettingsSchema } from "../src/repair-plan.ts";
 import { verificationSettingsSchema } from "../src/verification-settings.ts";
 import { seal } from "../src/secrets.ts";
+import { asDispatcher } from "../src/dispatch-pacing.ts";
 
 const user = "user_directory_batch";
 process.env.CLERK_SECRET_KEY = "sk_test_offline_fixture";
@@ -17,6 +18,7 @@ const directory = globalThis.fetch;
 const requests: number[] = [];
 const repository = "example/site";
 let healthy = 3;
+let stalled = false;
 // Install the offline directory before loading Clerk, which retains fetch.
 globalThis.fetch = async (input, init) => {
   const { hostname, pathname } = new URL(new Request(input, init).url);
@@ -26,6 +28,7 @@ globalThis.fetch = async (input, init) => {
   if (membership) {
     const index = Number(membership[1]);
     requests.push(index);
+    if (stalled) return new Promise<Response>(() => {});
     if (index !== healthy)
       return clerkReply({ errors: [{ code: "unavailable" }] }, 503);
   }
@@ -67,7 +70,6 @@ const companies: {
 }[] = [];
 before(async () => {
   f = await pageFixture();
-  for (const name of missingServices()) process.env[name] = "local-test";
   for (let i = 0; i < 4; i++) {
     const owner = `workspace:${randomUUID()}`;
     const store = new PostgresStore(owner);
@@ -80,9 +82,11 @@ before(async () => {
   }
 });
 afterEach(async () => {
+  delete process.env.CRON_SECRET;
+  stalled = false;
   requests.length = 0;
   await f.pool.query(
-    "DELETE FROM lux_deployment_events; DELETE FROM lux_jobs; DELETE FROM lux_reservations; DELETE FROM lux_records",
+    "DELETE FROM lux_deployment_events; DELETE FROM lux_deployment_rules; DELETE FROM lux_jobs; DELETE FROM lux_reservations; DELETE FROM lux_records",
   );
 });
 after(async () => {
@@ -169,9 +173,10 @@ for (const stage of ["deployment", "verification", "repair"] as const) {
     for (const method of ["log", "info", "warn", "error"] as const)
       t.mock.method(console, method, () => {});
     for (const index of companies.keys()) await seed(index, stage);
+    for (const name of missingServices()) process.env[name] = "local-test";
     if (stage === "deployment") {
       healthy = 3;
-      await retryDeployments(Date.now() + 5000);
+      await asDispatcher(() => retryDeployments(Date.now() + 5000));
       const { rows } = await f.pool.query(
         "SELECT result FROM lux_deployment_events ORDER BY deployment_id",
       );
@@ -188,7 +193,7 @@ for (const stage of ["deployment", "verification", "repair"] as const) {
       healthy = companies.findIndex(
         ({ store }) => store.owner === owners.at(-1),
       );
-      await dispatch(noHostedWorkers);
+      await asDispatcher(() => dispatch(noHostedWorkers));
     }
     assert.deepEqual(
       new Set(requests.slice(0, 3)),
@@ -196,8 +201,8 @@ for (const stage of ["deployment", "verification", "repair"] as const) {
     );
     assert.equal(requests[3], healthy);
     for (const [index, { store, automationId }] of companies.entries()) {
-      const runs = (await store.list("run")).filter(
-        (run) => run.deployment || run.nativeCheck || run.repair,
+      const runs = (await store.list("run")).filter((run) =>
+        stage === "verification" ? run.nativeCheck : run[stage],
       );
       assert.deepEqual(
         runs.map((run) => run.startedBy),
@@ -206,3 +211,26 @@ for (const stage of ["deployment", "verification", "repair"] as const) {
     }
   });
 }
+
+test("unanswered directories leave deployments pending at the batch deadline", async (t) => {
+  t.mock.method(console, "error", () => {});
+  for (const index of companies.keys()) await seed(index, "deployment");
+  for (const name of missingServices()) process.env[name] = "local-test";
+  stalled = true;
+  const started = performance.now();
+  await asDispatcher(() => retryDeployments(Date.now() + 400));
+  const elapsed = performance.now() - started;
+  assert.deepEqual(new Set(requests), new Set([0, 1, 2]));
+  assert.ok(elapsed < 1000, `waited ${elapsed} ms for a 400 ms budget`);
+  const { rows } = await f.pool.query(
+    "SELECT result, next_attempt_at > now() AS deferred FROM lux_deployment_events ORDER BY deployment_id",
+  );
+  assert.deepEqual(
+    rows.map((row) => row.result),
+    Array(4).fill("pending"),
+  );
+  assert.deepEqual(
+    rows.map((row) => row.deferred),
+    [true, true, true, false],
+  );
+});
