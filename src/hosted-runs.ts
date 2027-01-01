@@ -49,6 +49,8 @@ import { prepareRepair, repairRequesterId } from "./repair.ts";
 import type { RepairRequest } from "./repair.ts";
 import {
   MAX_RUN_WAIT_MS,
+  SCHEDULE_LATE_MS,
+  SCHEDULE_WAIT_MS,
   runCostLimit,
   hasCompleteRunCost,
   hasFixedRunBudget,
@@ -159,7 +161,6 @@ export async function usageLedger(
 // | waiting | a slot is free                         | started | one run         |
 // | waiting | an hour passed, or the next scheduled  | skipped | next time saved |
 // |         | time or the end of allowed hours came  |         |                 |
-const SCHEDULE_WAIT_MS = 60 * 60000;
 // Sooner than the dispatcher's next minute, so every tick tries once.
 const SCHEDULE_RETRY_MS = 30000;
 function waitDeadline(agent: Agent, since: number, limit: number) {
@@ -322,7 +323,7 @@ export async function enqueueScheduled(
       since <= agent.nextRunAt;
     const late =
       (agent.cronExpression || agent.maxScheduledRuns || agent.scheduleEndAt) &&
-      Date.now() - agent.nextRunAt > 120000;
+      Date.now() - agent.nextRunAt > SCHEDULE_LATE_MS;
     if (
       !own &&
       overlap &&

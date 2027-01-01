@@ -231,6 +231,19 @@ async function advance(store: PostgresStore, job: Deletion, deadline: number) {
     );
     if (removed.rowCount) return;
     if (table === "lux_records") {
+      // A dispatch can have recorded this occurrence just before the start.
+      // Never remove the agent's next wait or a manual run's pending schedule.
+      if (run.scheduled) {
+        const agent = run.snapshot.agent;
+        await store.query(
+          "DELETE FROM lux_schedule_waits WHERE owner=$1 AND agent_id=$2 AND due_at=$3",
+          [
+            store.owner,
+            run.agentId,
+            agent.scheduleWaitingSince ?? agent.nextRunAt,
+          ],
+        );
+      }
       const erased = await store.query(
         "DELETE FROM lux_records WHERE owner=$1 AND kind='run' AND id=$2",
         [store.owner, run.id],

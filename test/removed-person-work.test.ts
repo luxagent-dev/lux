@@ -22,6 +22,7 @@ import {
   stopRemovedPersonWork,
 } from "../src/removed-person-work.ts";
 import { startManualRun } from "../src/run-admission.ts";
+import { captureScheduleWaits } from "../src/schedule-waits.ts";
 import { seal } from "../src/secrets.ts";
 
 const HOUR = 3600000;
@@ -262,7 +263,16 @@ test(
     const bob = await person("bob");
     const bobs = await workspace(`local:${bob}`);
     assert.deepEqual(await remains(bobs), everything);
+    await captureScheduleWaits(f.pool, Date.now());
+    const waits = async () =>
+      (
+        await f.pool.query("SELECT FROM lux_schedule_waits WHERE owner=$1", [
+          bobs.store.owner,
+        ])
+      ).rowCount;
+    assert.equal(await waits(), 1);
     await removePerson(bob);
+    assert.equal(await waits(), 0);
     assert.deepEqual(await remains(bobs), nothing);
     assert.deepEqual(await history(bobs), kept);
     assert.equal(
