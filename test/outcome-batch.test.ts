@@ -217,14 +217,26 @@ test("the next minute includes open benchmarks, respecting retries and the share
     SELECT '__public_catalog__','org/new',i,'unknown','unknown','unknown','open',now()-interval '1 minute',now()+interval '1 day',i-1
     FROM generate_series(1,2) i RETURNING id
   ) INSERT INTO lux_benchmark_results(pull_id,result,title,author) SELECT id,'unchecked','Leap day','casey' FROM pulls`);
+  // Capture the transaction timestamp of the claim, even if the clock
+  // crosses a minute boundary before the request or its response.
+  await pool.query(`ALTER TABLE lux_outcome_budget ADD COLUMN claimed_at timestamptz;
+    CREATE FUNCTION record_claim() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN NEW.claimed_at := now(); RETURN NEW; END $$;
+    CREATE TRIGGER record_claim BEFORE UPDATE OF requests ON lux_outcome_budget
+    FOR EACH ROW EXECUTE FUNCTION record_claim()`);
   const start = (
     await pool.query("SELECT date_trunc('minute',now()) AS minute")
   ).rows[0].minute;
   await tick();
-  const budget = (await pool.query("SELECT resume_at FROM lux_outcome_budget"))
-    .rows[0];
+  const budget = (
+    await pool.query("SELECT resume_at,claimed_at FROM lux_outcome_budget")
+  ).rows[0];
   assert.ok(budget.resume_at.getTime() >= start.getTime() + 60_000);
   assert.equal(budget.resume_at.getTime() % 60_000, 0);
+  assert.equal(
+    budget.resume_at.getTime(),
+    (Math.floor(budget.claimed_at.getTime() / 60_000) + 1) * 60_000,
+  );
   // Make the pull due again while keeping the shared budget closed, even
   // if the real clock crosses a minute boundary between ticks.
   await pool.query(`UPDATE lux_outcome_budget SET resume_at=now()+interval '1 hour';
