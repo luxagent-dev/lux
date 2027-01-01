@@ -193,7 +193,7 @@ export function ConnectGithub({
         )
       }
       plain={place === "settings"}
-      aside={<Access />}
+      aside={lostAccess ? undefined : <Access />}
     >
       {children}
     </ConnectFrame>

@@ -122,9 +122,7 @@
 
 .connect-settings {
   display: grid;
-  gap: calc(var(--u) * 2.5);
   max-width: calc(var(--u) * 38);
-  padding-top: calc(var(--u) * 1.5);
 }
 .connect-settings :is(.connect-access, .connect-repositories) h3 {
   padding-bottom: calc(var(--u) * 0.625);
@@ -188,6 +186,12 @@
 .connect-settings {
   gap: calc(var(--u) * 1.5);
   padding: calc(var(--u) * 0.25) 0 calc(var(--u) * 1.5);
+}
+.deployment-settings .connect-settings {
+  padding-top: var(--space-3);
+}
+.connect-action > .arc-button {
+  border-radius: var(--radius-button);
 }
 .connect-settings .connect-action:first-child {
   margin: 0;

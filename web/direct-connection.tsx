@@ -40,7 +40,7 @@ export function Handoff({
       <Action
         icon={github ? <ServiceLogo service="github" /> : undefined}
         type="button"
-        size="sm"
+        size={github ? "md" : "sm"}
         variant={github ? "primary" : "secondary"}
         aria-label={github ? label : label + " " + service}
         disabled={disabled}
