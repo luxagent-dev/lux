@@ -17,6 +17,7 @@ import { PROVIDERS, type ProviderId } from "./models.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
 import { ensure, UserError } from "./domain.ts";
 import { unseal } from "./secrets.ts";
+import { allSettled } from "./settled.ts";
 import type { PostgresStore } from "./postgres.ts";
 export const providerKeySchema = z
   .object({ apiKey: z.string().trim().min(1).max(512) })
@@ -60,6 +61,8 @@ export async function validateProviderKey(
       422,
     );
   }
+  // The model and the agent access don't depend on each other. What is wrong with
+  // the model is reported first.
   try {
     if (provider === "openai") {
       await new AgentsAPI(key, 10000).client.models.list();
@@ -67,16 +70,21 @@ export async function validateProviderKey(
     }
     if (provider === "google") {
       const api = new GoogleAgentsAPI(key, memoryGoogleJournal(), 10000);
-      await api.request(
-        model ? "/models/" + encodeURIComponent(model) : "/models?pageSize=1",
-      );
-      await api.request("/environments?page_size=1");
+      await allSettled([
+        api.request(
+          model ? "/models/" + encodeURIComponent(model) : "/models?pageSize=1",
+        ),
+        api.request("/environments?page_size=1"),
+      ]);
       return;
     }
     const api = new AnthropicAgentsAPI(key, 10000);
-    if (model) await api.anthropic.models.retrieve(model);
-    else await api.anthropic.models.list({ limit: 1 });
-    await api.anthropic.beta.sessions.list({ limit: 1 });
+    await allSettled([
+      model
+        ? api.anthropic.models.retrieve(model)
+        : api.anthropic.models.list({ limit: 1 }),
+      api.anthropic.beta.sessions.list({ limit: 1 }),
+    ]);
   } catch (error) {
     if (provider === "openai") {
       if (error instanceof APIError && [401, 403].includes(error.status || 0))
