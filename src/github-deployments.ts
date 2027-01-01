@@ -7,11 +7,10 @@ import { verifyMergedPull, checkFixesAfterDeploy } from "./fix-request.ts";
 import { notifyPull } from "./outcome-github.ts";
 import {
   ConnectionRestart,
-  fixSettingsProject,
   connectionState,
   githubRestartPage,
 } from "./integration-workspace.ts";
-import type { githubFixesPage } from "./github-fixes.ts";
+import { githubPage, type githubFixesPage } from "./github-fixes.ts";
 import { githubLimit } from "./github-limit.ts";
 import { requireAccountNotDeleted } from "./account-status.ts";
 import {
@@ -1613,9 +1612,9 @@ export function githubReturnDestination(
     destination.hash = "agents/create";
     return destination;
   }
-  const project = fixSettingsProject(returnTo);
-  if (!agentId && project) {
-    destination.hash = "workspace/automatic-fixes?detail=" + project;
+  const page = githubPage(returnTo);
+  if (!agentId && page) {
+    destination.hash = page;
     return destination;
   }
   if (!agentId && (returnTo === "reviews" || returnTo === "checks")) {

@@ -1,6 +1,7 @@
 import { matchesRunHistory } from "../../src/run-history.ts";
 import { regressionOutcome } from "../../src/regression-result.ts";
 import {
+  githubPage,
   fixesDestination,
   fixesPageFromQuery,
 } from "../../src/github-fixes.ts";
@@ -2798,6 +2799,8 @@ export function createServer(db: Db, onChange: () => void) {
     if (path === "/api/integrations/github/start") {
       connectGithub();
       const returnTo = target.searchParams.get("returnTo");
+      const back = githubPage(returnTo);
+      if (!agentId && back) return { search: "", hash: back };
       if (!agentId && returnTo === "create-agent")
         return { search: "", hash: "agents/create" };
       const page = fixesPageFromQuery(target.searchParams);

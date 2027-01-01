@@ -1,5 +1,7 @@
-import { fixSettingsProject } from "../../../../../src/integration-workspace";
-import { fixesPageFromQuery } from "../../../../../src/github-fixes";
+import {
+  githubPage,
+  fixesPageFromQuery,
+} from "../../../../../src/github-fixes";
 import { withIntegrationWorkspace } from "../../workspace-request";
 import { withWorkspaceRequest } from "../../../../../src/workspace-request";
 import { currentIdentity } from "../../../../identity";
@@ -23,7 +25,7 @@ async function execute(request: NextRequest) {
     );
     const page = request.nextUrl.searchParams.get("returnTo");
     const returnTo =
-      page && fixSettingsProject(page)
+      page && githubPage(page)
         ? page
         : [
             "reviews",

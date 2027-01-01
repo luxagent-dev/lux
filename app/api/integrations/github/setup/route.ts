@@ -11,6 +11,7 @@ import { ensure } from "../../../../../src/domain";
 import {
   githubReturnDestination,
   installationAuthorization,
+  installationState,
 } from "../../../../../src/github-deployments";
 import { failure } from "../../../../../src/hosted-api";
 
@@ -30,6 +31,20 @@ async function execute(request: NextRequest) {
       undefined,
       async (context) => context.owner,
     );
+    if (
+      request.nextUrl.searchParams.get("setup_action") === "request" &&
+      !request.nextUrl.searchParams.has("installation_id")
+    ) {
+      installationState(
+        request.cookies.get("lux_github_install")?.value,
+        workspace,
+        request.nextUrl.searchParams.get("state"),
+        identity.owner,
+      );
+      const pending = githubReturnDestination(undefined, returnTo);
+      pending.searchParams.set("github", "requested");
+      return NextResponse.redirect(pending);
+    }
     const { url, cookie } = installationAuthorization(
       request.cookies.get("lux_github_install")?.value,
       workspace,

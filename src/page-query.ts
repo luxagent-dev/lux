@@ -41,7 +41,9 @@ export function clearConnectionResult(query: URLSearchParams) {
     query.delete("findingId");
   }
   if (
-    ["repositories", "cancelled", "failed"].includes(query.get("github") ?? "")
+    ["repositories", "cancelled", "failed", "requested"].includes(
+      query.get("github") ?? "",
+    )
   )
     query.delete("github");
 }

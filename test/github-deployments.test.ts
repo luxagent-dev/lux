@@ -843,3 +843,29 @@ test("each GitHub tab keeps its own return page", async () => {
     }
   }
 });
+
+test("connecting from a dashboard page returns to that page", () => {
+  const id = randomUUID();
+  for (const [start, page] of [
+    ["first-findings", "findings"],
+    ["first-agents", "agents"],
+    ["connections", "workspace/connections?detail=deployments"],
+    ["issues-" + id, "workspace/issue-tracking?detail=" + id],
+    ["access-" + id, "agent/" + id],
+    ["fixes-" + id, "workspace/automatic-fixes?detail=" + id],
+  ] as const) {
+    for (const result of [
+      "connected",
+      "failed",
+      "cancelled",
+      "restart",
+    ] as const) {
+      const url = githubReturnDestination(undefined, start, result);
+      assert.equal(url.hash, "#" + page);
+      assert.equal(
+        url.searchParams.get("github"),
+        result === "connected" ? null : result,
+      );
+    }
+  }
+});
