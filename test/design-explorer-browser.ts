@@ -323,14 +323,17 @@ try {
       .frameLocator("iframe")
       .locator('[data-design-ready="true"]')
       .waitFor();
-    const originalName = await page
-      .frameLocator("iframe")
-      .locator("#f-name")
-      .inputValue();
-    await page
-      .frameLocator("iframe")
-      .locator("#f-name")
-      .fill("Renamed sample agent");
+    // The name is one of the settings that open from their row.
+    const openName = async () => {
+      const preview = page.frameLocator("iframe");
+      await preview.getByRole("button", { name: /^Agent name: / }).click();
+      return preview.locator("#f-name");
+    };
+    const name = await openName();
+    const originalName = await name.inputValue();
+    await name.fill("Renamed sample agent");
+    await name.press("Escape");
+    await name.waitFor({ state: "detached" });
     await page.frameLocator("iframe").locator("#save-editor").click();
     await page
       .frameLocator("iframe")
@@ -341,10 +344,7 @@ try {
       .frameLocator("iframe")
       .locator('[data-design-ready="true"]')
       .waitFor();
-    assert.equal(
-      await page.frameLocator("iframe").locator("#f-name").inputValue(),
-      originalName,
-    );
+    assert.equal(await (await openName()).inputValue(), originalName);
     receipts.push({ flow: "save a sample edit, reset, restore original data" });
     // A failed frame must be recoverable, and settled attempts ignore late data.
     await page.route("**/design/preview?**", (route) =>
