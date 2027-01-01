@@ -2,13 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { connectGithub } from "./connect-github.ts";
 import { ServiceLogo } from "./icons.tsx";
-import { useKept } from "./kept-reads.ts";
 import type { RequestFn } from "./model.ts";
-import {
-  CONNECTION,
-  readConnection,
-  type Connection,
-} from "./review-source.ts";
 import {
   REPOSITORY_EXAMPLE,
   repositoryAddressError,
@@ -35,12 +29,10 @@ export function FirstInvestigation({
 }) {
   const [address, setAddress] = useState("");
   const [invalid, setInvalid] = useState(false);
-  const [github, setGithub] = useState<GithubConnection | undefined>(
-    useKept<Connection>(request, CONNECTION),
-  );
+  const [github, setGithub] = useState<GithubConnection>();
   useEffect(() => {
     let live = true;
-    void readConnection(request)
+    void request<GithubConnection>("/api/deployments/github")
       .catch(() => ({ configured: false, installations: [] }))
       .then((value) => {
         if (live) setGithub(value);

@@ -164,8 +164,8 @@ const watched = (page: Page) =>
   >;
 
 async function switches(width: number) {
-  const { page, server, errors } = await open(width, "#agents");
-  await page.getByRole("heading", { name: "Agents" }).first().waitFor();
+  const { page, server, errors } = await open(width, "#runs");
+  await page.getByRole("heading", { name: "Runs" }).first().waitFor();
   await watch(page);
   await page.evaluate(() => (location.hash = "checks"));
   await show(page, "12", "3");
