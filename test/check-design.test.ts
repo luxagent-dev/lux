@@ -405,3 +405,36 @@ test("the list of components in the guide follows their folders", () => {
   );
   assert.ok(check().passed);
 });
+
+test("a new class of the dialog is its own as soon as it exists", () => {
+  const styles = join(root, "web/dialog/dialog.css");
+  const code = join(root, "web/dialog/dialog.tsx");
+  const page = join(root, "web/workspace.css");
+  // One has the dialog's name, and dialog.tsx draws the other.
+  appendFileSync(
+    styles,
+    ".dialog-note { opacity: 1; }\n.dialog-body .aside-note { opacity: 1; }\n.dialog-body .guest { opacity: 1; }\n",
+  );
+  writeFileSync(
+    code,
+    readFileSync(code, "utf8").replace(
+      'className="dialog-footer"',
+      'className="dialog-footer aside-note"',
+    ),
+  );
+  // A window can show something that has a class of its own.
+  appendFileSync(page, ".guest { opacity: 1; }\n");
+  writeFileSync(
+    join(root, "web/sample.tsx"),
+    component("guest", "div").replace("Text", "An aside-note here"),
+  );
+  const own = check();
+  assert.ok(own.passed, own.text);
+
+  appendFileSync(page, ".dialog-note { top: 0; }\n.aside-note { top: 0; }\n");
+  writeFileSync(join(root, "web/sample.tsx"), component("aside-note", "div"));
+  const { text } = check();
+  assert.match(text, /"\.dialog-note top" is not an approved dialog style/);
+  assert.match(text, /"\.aside-note top" is not an approved dialog style/);
+  assert.match(text, /sample\.tsx:1 aside-note: use DialogFrame/);
+});

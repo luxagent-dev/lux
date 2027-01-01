@@ -11,13 +11,7 @@ const GUIDE = "DESIGN.md";
 const START = "<!-- components: written by scripts/check-design.mjs -->";
 const END = "<!-- /components -->";
 
-/** The classes that only the dialog's own folder may use. */
-export const DIALOG_CLASS =
-  "(?:lux-dialog|dialog-(?:frame|heading|title-with-icon|close|body|footer))(?![\\w-])";
-const DIALOG_PART = new RegExp(
-  `\\.${DIALOG_CLASS}|\\[role\\s*=\\s*["']?dialog\\b|\\[class[^\\]]*dialog`,
-);
-
+const ATTRIBUTE = /\[(?:"[^"]*"|'[^']*'|[^\]"'])*\]/g;
 const NOT = /:not\((?:[^()]|\([^()]*\))*\)/g;
 // What a selector can call a part of the dialog without its own class: any
 // element, a tag, such as h2 or :is(h2, p), or a class of the shared controls
@@ -40,7 +34,7 @@ export function files(root, directory, pattern) {
 }
 
 /** The windows of the dashboard, by the id they give DialogFrame. */
-export function windowIds(root) {
+function windowIds(root) {
   return ["web", "app"].flatMap((directory) =>
     files(root, directory, /\.tsx$/).flatMap((file) =>
       [
@@ -108,9 +102,9 @@ function* rules(source) {
 // window is on its frame, so the id alone, what is directly inside it, and an
 // element with no class of its own between it and the id reach its parts too.
 // A settings page shows the same content without a window, under other classes.
-function stylesDialog(selector, windows) {
+function stylesDialog(selector, { windows, part }) {
   const reached = selector.replace(NOT, "");
-  if (DIALOG_PART.test(reached)) return true;
+  if (part.test(reached)) return true;
   const steps = reached.split(/\s*([\s>+~])\s*(?![^([]*[)\]])/);
   const isWindow = (step) =>
     !/\.(?:connected-panel|settings-surface)\b/.test(step) &&
@@ -132,11 +126,43 @@ function stylesDialog(selector, windows) {
   return !!holder && isWindow(holder);
 }
 
+/**
+ * What only the dialog's own folder may style: its windows, by id, and its
+ * classes. A class in dialog.css is the dialog's when its name says so or when
+ * dialog.tsx draws it. The others there belong to what a window shows.
+ */
+export function dialogParts(root) {
+  const read = (file) => readFileSync(join(root, DIALOG, file), "utf8");
+  const drawn = new Set(
+    [...read("dialog.tsx").matchAll(/"([^"\n]*)"|`([^`]*)`/g)].flatMap(
+      ([, text, template]) => (text ?? template).split(/[^\w-]+/),
+    ),
+  );
+  const styled = [...rules(read("dialog.css"))].flatMap(({ list }) =>
+    list.flatMap((selector) =>
+      [...selector.replace(ATTRIBUTE, "").matchAll(/\.([a-z_][\w-]*)/gi)].map(
+        ([, name]) => name,
+      ),
+    ),
+  );
+  const names = [...new Set(styled)].filter(
+    (name) => /(?:^|-)dialog(?:-|$)/.test(name) || drawn.has(name),
+  );
+  const className = `(?:${names.join("|")})(?![\\w-])`;
+  return {
+    windows: windowIds(root),
+    className,
+    part: new RegExp(
+      `\\.${className}|\\[role\\s*=\\s*["']?dialog\\b|\\[class[^\\]]*dialog`,
+    ),
+  };
+}
+
 /** Every property that a stylesheet outside the folder sets on the dialog. */
-export function* dialogStyles(source, windows) {
+export function* dialogStyles(source, parts) {
   for (const { list, body, index } of rules(source))
     for (const selector of list)
-      if (stylesDialog(selector, windows))
+      if (stylesDialog(selector, parts))
         for (const [, property] of body.matchAll(/(?:^|;)\s*([\w-]+)\s*:/g))
           yield {
             kind: "dialog style",
