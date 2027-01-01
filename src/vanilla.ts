@@ -895,6 +895,33 @@ const providerRefused = (error: unknown) =>
     error.status < 500 &&
     ![408, 429].includes(error.status));
 
+// Overlapping checks of a run take turns here, so the agent is asked once. The
+// account doesn't wait for the provider.
+const askAgent = <T>(store: PostgresStore, run: Run, ask: () => Promise<T>) =>
+  store.withLock(`ask-agent:${run.id}`, ask);
+
+// Saves what the provider answered. Someone may have paused or stopped the run
+// while it did. The message would then wake the agent, so interrupt it again.
+async function saveAnswer(
+  store: PostgresStore,
+  asked: Run,
+  api: AgentsAPI,
+  save: (latest: Run) => Promise<void>,
+) {
+  const working = await store.transaction(async () => {
+    const latest = await store.get("run", asked.id);
+    if (latest.sessionId === asked.sessionId && !runFinished(latest))
+      await save(latest);
+    return latest.state === "running";
+  });
+  if (!working)
+    await api
+      .cancel(asked.sessionId!)
+      .catch((error) =>
+        log.warn("The agent could not be interrupted.", asked.id, error),
+      );
+}
+
 async function requestReport(
   store: PostgresStore,
   run: Run,
@@ -918,7 +945,7 @@ async function requestReport(
         },
       });
     });
-  await store.transaction(async () => {
+  await askAgent(store, run, async () => {
     const current = await store.get("run", run.id);
     const request = current.reportRequest;
     if (
@@ -927,6 +954,18 @@ async function requestReport(
       request?.state !== "requested"
     )
       return;
+    const save = (state: "sent" | "failed") =>
+      saveAnswer(store, current, api, async (latest) => {
+        if (latest.reportRequest?.state !== "requested") return;
+        await store.update("run", run.id, {
+          reportRequest: { ...request, state },
+        });
+        if (state === "sent")
+          await store.event(
+            run.id,
+            `Almost at the ${request.limit} limit. Asked the agent for its final report.`,
+          );
+      });
     try {
       // A session at its budget rejects messages, so raise the budget first.
       const limitCents = providerLimitCents(current);
@@ -942,19 +981,11 @@ async function requestReport(
       );
     } catch (error) {
       if (!providerRefused(error)) throw error;
-      await store.update("run", run.id, {
-        reportRequest: { ...request, state: "failed" },
-      });
+      await save("failed");
       log.warn("The agent could not be asked for its report.", run.id, error);
       return;
     }
-    await store.update("run", run.id, {
-      reportRequest: { ...request, state: "sent" },
-    });
-    await store.event(
-      run.id,
-      `Almost at the ${request.limit} limit. Asked the agent for its final report.`,
-    );
+    await save("sent");
   });
 }
 
@@ -1073,12 +1104,28 @@ async function keepTesting(
         },
       });
     });
-  return store.transaction(async () => {
+  return askAgent(store, run, async () => {
     const current = await store.get("run", run.id);
     const request = current.keepTesting;
     if (!same(current)) return true; // A person paused or stopped the run.
     if (request?.turnId !== turnId || request.state !== "requested")
       return request?.state !== "refused";
+    const save = (state: "sent" | "refused") =>
+      saveAnswer(store, current, api, async (latest) => {
+        if (latest.keepTesting?.turnId !== turnId) return;
+        await store.update("run", run.id, {
+          keepTesting: {
+            ...request,
+            state,
+            ...(state === "sent" ? { at: new Date().toISOString() } : {}),
+          },
+        });
+        if (state === "sent")
+          await store.event(
+            run.id,
+            "No new bug yet. Asked the agent to test what it had not reached.",
+          );
+      });
     try {
       await api.message(
         current.sessionId!,
@@ -1086,23 +1133,11 @@ async function keepTesting(
       );
     } catch (error) {
       if (!providerRefused(error)) throw error;
-      await store.update("run", run.id, {
-        keepTesting: { ...request, state: "refused" },
-      });
+      await save("refused");
       log.warn("The agent could not be asked to keep testing.", run.id, error);
       return false;
     }
-    await store.update("run", run.id, {
-      keepTesting: {
-        ...request,
-        state: "sent",
-        at: new Date().toISOString(),
-      },
-    });
-    await store.event(
-      run.id,
-      "No new bug yet. Asked the agent to test what it had not reached.",
-    );
+    await save("sent");
     return true;
   });
 }
