@@ -1,3 +1,4 @@
+import { removePublisherSettings } from "../src/publisher-environment.ts";
 import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
@@ -19,7 +20,10 @@ export async function deploy(environment = process.env.VERCEL_ENV) {
     process.env.LUX_CI_PREBUILD === "true",
   )) {
     const code = await new Promise<number>((resolve, reject) => {
-      const child = spawn(command, args, { stdio: "inherit" });
+      const child = spawn(command, args, {
+        stdio: "inherit",
+        env: removePublisherSettings({ ...process.env }),
+      });
       child.once("error", reject);
       child.once("exit", (value) => resolve(value ?? 1));
     });

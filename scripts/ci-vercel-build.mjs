@@ -28,6 +28,7 @@ import {
 import { get as getArtifact } from "./ci-store.mjs";
 import { countSourceLines } from "./source-lines.mjs";
 import { repository } from "../src/repository.ts";
+import { removePublisherSettings } from "../src/publisher-environment.ts";
 
 const run = (command, args, options = {}) =>
   execFileSync(command, args, {
@@ -61,7 +62,7 @@ export function productionBuildEnvironment(environment, configuration) {
       "local",
       "luxagent.dev must not be built with LUX_IDENTITY=local.",
     );
-  const build = { ...environment };
+  const build = removePublisherSettings({ ...environment });
   // Building needs no token, so the build and its packages never get it.
   for (const key of Object.keys(build))
     if (key.startsWith("NEXT_PUBLIC_") || key === "VERCEL_TOKEN")
@@ -448,17 +449,26 @@ async function createDeployable() {
   await writeFile("vercel-build.json", JSON.stringify(receipt, null, 2) + "\n");
   console.log(`Deployable production build saved for ${identity.sha}.`);
 }
-// The build can read the downloaded settings, so they must not hold the token.
+// Strip the Vercel token and publisher settings before the build job receives the file.
 export async function removeToken(directory, token) {
   assert(token, "The Vercel token is required.");
   const settings = join(directory, ".env.production.local");
+  const source = await readFile(settings, "utf8");
+  for (const [name, value] of Object.entries(parseEnv(source)))
+    if (/^LUX_QA_/i.test(name))
+      assert(!/[\r\n]/.test(value), "Unexpected multiline publisher settings.");
   await writeFile(
     settings,
-    (await readFile(settings, "utf8")).replace(/^VERCEL_TOKEN=.*(\n|$)/gm, ""),
+    source.replace(/^(?:VERCEL_TOKEN|LUX_QA_[A-Z0-9_]+)=.*(\r?\n|$)/gim, ""),
+  );
+  const remaining = parseEnv(await readFile(settings, "utf8"));
+  assert(
+    !Object.hasOwn(remaining, "VERCEL_TOKEN"),
+    "The downloaded settings still define VERCEL_TOKEN.",
   );
   assert(
-    !Object.hasOwn(parseEnv(await readFile(settings, "utf8")), "VERCEL_TOKEN"),
-    "The downloaded settings still define VERCEL_TOKEN.",
+    !Object.keys(remaining).some((name) => /^LUX_QA_/i.test(name)),
+    "The downloaded file still contains publisher settings.",
   );
   for (const entry of await readdir(directory, {
     recursive: true,
@@ -490,6 +500,7 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
+  removePublisherSettings(process.env);
   if (process.argv[2] === "create") {
     await configure();
     await createApplication();
