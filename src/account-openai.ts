@@ -333,14 +333,19 @@ export async function saveOpenAIKey(store: PostgresStore, input: unknown) {
       "Use a valid OpenAI project key, not an administrator key.",
       422,
     );
-  return store.transaction(async () => {
+  const replaceable = async () => {
     await requireAccountNotDeleted(store);
-    const current = await requireOpenAIKeyFree(store, apiKey);
-    try {
-      await new AgentsAPI(apiKey, 10000).client.models.list();
-    } catch (error) {
-      throw providerError(error, true);
-    }
+    return requireOpenAIKeyFree(store, apiKey);
+  };
+  // OpenAI can be slow, so ask before holding the account.
+  await replaceable();
+  try {
+    await new AgentsAPI(apiKey, 10000).client.models.list();
+  } catch (error) {
+    throw providerError(error, true);
+  }
+  return store.transaction(async () => {
+    const current = await replaceable();
     await writeProviderKey(store, "openai", current.id, apiKey, current.name);
     return openaiKeyStatus(store);
   });
