@@ -82,15 +82,42 @@ export type Benchmarks = {
   results: {
     id: string;
     runId: string | null;
+    /** The saved review stays separate from GitHub evidence. */
     result: BenchmarkResult;
+    decision: BenchmarkDecision;
     pull: BenchmarkPull | null;
   }[];
 };
 
+export const decisionLabels = {
+  merge: "Confirmed by merge",
+  human: "Reviewed manually",
+  pending: "Pending",
+  needs_review: "Needs review",
+  unchecked: "Unchecked",
+};
+export type BenchmarkDecision = keyof typeof decisionLabels;
+
+export function benchmarkDecision(
+  result: BenchmarkResult,
+  state: BenchmarkPull["state"],
+  merged: boolean,
+): BenchmarkDecision {
+  if (result !== "unchecked") return "human";
+  if (state === "merged" && merged) return "merge";
+  if (!merged && state === "open") return "pending";
+  if (!merged && state === "closed") return "needs_review";
+  return "unchecked";
+}
+
+export function confirmedBug(row: Benchmarks["results"][number]) {
+  return row.result === "confirmed" || row.decision === "merge";
+}
+
 /** Counts only confirmed bugs and marked runs. Each run's cost counts once. */
 export function benchmarkTotals({ runs, results }: Benchmarks) {
   const checked = results.filter((r) => r.result !== "unchecked");
-  const confirmed = checked.filter((r) => r.result === "confirmed");
+  const confirmed = results.filter(confirmedBug);
   const pulls = confirmed.flatMap((r) => r.pull ?? []);
   const merged = pulls.filter((p) => p.state === "merged");
   const times = merged
