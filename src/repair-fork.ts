@@ -4,6 +4,7 @@ import { gh, github, type GithubRequest } from "./github-deployments.ts";
 import { HOSTED_SERVER } from "./hosted-service.ts";
 import { githubRepositoryPattern } from "./github-issue-draft.ts";
 import { identityDirectory, identityKind, personId } from "./identity.ts";
+import { sharedPublishingReleased } from "./publisher-environment.ts";
 import { projectRepository } from "./repository-address.ts";
 import { currentWorkspaceRequest } from "./workspace-request.ts";
 import { requireWorkspacePolicy, workspacePolicy } from "./workspace-policy.ts";
@@ -31,6 +32,7 @@ function configuration() {
   // A standalone server, preview or worker must never become a publisher
   // just because a developer supplied the same settings.
   if (
+    !sharedPublishingReleased ||
     process.env.VERCEL !== "1" ||
     process.env.VERCEL_ENV !== "production" ||
     (process.env.VERCEL_TARGET_ENV !== undefined &&
@@ -113,6 +115,7 @@ const upstream = repository.extend({
   disabled: z.literal(false),
 });
 export function forkSource(project: Project, source: Run) {
+  ensure(sharedPublishingReleased, unavailable, 403);
   const name = projectRepository(project);
   ensure(
     name &&

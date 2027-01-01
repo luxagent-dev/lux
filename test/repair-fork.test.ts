@@ -1,25 +1,45 @@
-// Only the transports are synthetic. Exercise admission, the native importer,
-// browser session checks, publication, recovery and the public outcome queue.
+// Exercise admission, the native importer, browser sessions, publication,
+// recovery and the public outcome queue with offline transports.
 import "./offline-openai.ts";
 import "./clerk-accounts.ts";
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
 import { test } from "node:test";
 import { randomUUID, randomBytes } from "node:crypto";
-import { migrate } from "../scripts/migrate.ts";
-import { performanceDatabase } from "./performance-database.ts";
-import { localStorage } from "./enterprise-storage.ts";
-import { clerkDirectory } from "../src/clerk-identity.ts";
-import { database, PostgresStore } from "../src/postgres.ts";
-import { hostedAPI, csrf, failure } from "../src/hosted-api.ts";
-import { sessionRequest } from "../src/customer-requests.ts";
-import { projectSchema, agentSchema } from "../src/domain.ts";
-import { retainNativeArtifacts } from "../src/native-artifacts.ts";
-import { AgentsAPI } from "../src/provider.ts";
-import { seal } from "../src/secrets.ts";
-import { receiveGithubWebhook } from "../src/github-deployments.ts";
-import { refreshOutcomes } from "../src/outcome-refresh.ts";
-import { reviewEvidence } from "../src/reviews.ts";
-import { reviewPublications } from "../src/review-publications.ts";
+import { simulateRelease } from "./repair-release.ts";
+
+// Install the test gate before loading the handlers or their transitive imports.
+// Only the shared publisher sees the substitute. All other modules stay intact.
+const hooks = registerHooks({
+  resolve(specifier, context, next) {
+    if (
+      specifier === "./publisher-environment.ts" &&
+      context.parentURL ===
+        new URL("../src/repair-fork.ts", import.meta.url).href
+    )
+      return {
+        url: new URL("./repair-release.ts", import.meta.url).href,
+        shortCircuit: true,
+      };
+    return next(specifier, context);
+  },
+});
+const { migrate } = await import("../scripts/migrate.ts");
+const { performanceDatabase } = await import("./performance-database.ts");
+const { localStorage } = await import("./enterprise-storage.ts");
+const { clerkDirectory } = await import("../src/clerk-identity.ts");
+const { database, PostgresStore } = await import("../src/postgres.ts");
+const { sessionRequest } = await import("../src/customer-requests.ts");
+const { projectSchema, agentSchema } = await import("../src/domain.ts");
+const { AgentsAPI } = await import("../src/provider.ts");
+const { seal } = await import("../src/secrets.ts");
+const { receiveGithubWebhook } = await import("../src/github-deployments.ts");
+const { refreshOutcomes } = await import("../src/outcome-refresh.ts");
+const { reviewEvidence } = await import("../src/reviews.ts");
+const { reviewPublications } = await import("../src/review-publications.ts");
+const { hostedAPI, csrf, failure } = await import("../src/hosted-api.ts");
+const { retainNativeArtifacts } = await import("../src/native-artifacts.ts");
+hooks.deregister();
 
 const people = ["clerk:user_first", "clerk:user_second"];
 // Only an in-process Request uses this origin. The transport rejects external traffic.
@@ -305,6 +325,18 @@ test("only the two signed-in people can approve the exact public fix once", asyn
       },
     );
     const prepare = { publisher, action: "prepare" };
+    // Both fixture sessions have fully configured synthetic production settings.
+    // The shipped gate must refuse even an otherwise valid approval.
+    const checkDisabled = async (...requests: unknown[]) => {
+      simulateRelease(false);
+      const before = githubRequests;
+      for (const request of requests)
+        assert.equal((await call(request)).status, 403);
+      assert.equal(githubRequests, before);
+      simulateRelease(true);
+    };
+    await checkDisabled(prepare);
+    assert.equal(githubRequests, 0);
     assert.equal((await call(prepare, actor, "")).status, 403);
     assert.equal(
       (await call(prepare, "clerk:user_other")).status,
@@ -412,6 +444,7 @@ test("only the two signed-in people can approve the exact public fix once", asyn
     const { approval, files } = JSON.parse(preview.text);
     assert.equal(files[0].content, payload.files[0]!.content);
     const publish = { ...review, action: "publish", approval };
+    await checkDisabled(review, publish);
     await nonProduction(review, publish);
     if (index) {
       await store.query(

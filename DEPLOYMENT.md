@@ -41,7 +41,11 @@ Configure credential variable names on each project or MCP connection. Use **Cre
 
 ## Shared publisher for public fixes
 
-Leave the four `LUX_QA_` settings empty by default. Only the Vercel production server at `https://luxagent.dev` can use this option. Lux requires `VERCEL=1`, `VERCEL_ENV=production` and that exact `APP_ORIGIN`. If Vercel sets `VERCEL_TARGET_ENV`, it must also be `production`. It lets two people use their own Clerk sessions to approve individual public fixes from `@lux-qa`. The regular GitHub App connection and private repository restrictions still apply to ordinary fixes.
+**This release disables shared publishing, even with `LUX_QA_PUBLISHING=1`.** Leave all four `LUX_QA_` settings empty. Activation requires a separate reviewed code change to `sharedPublishingReleased` in `src/publisher-environment.ts`. Ordinary fixes still use the regular GitHub App connection and private repository restrictions.
+
+### Setup after activation approval
+
+Only the Vercel production server at `https://luxagent.dev` can use this option. Lux requires `VERCEL=1`, `VERCEL_ENV=production` and that exact `APP_ORIGIN`. If Vercel sets `VERCEL_TARGET_ENV`, it must also be `production`. Two people can use their own Clerk sessions to approve individual public fixes from `@lux-qa`.
 
 Use a production secret store accessible only to the trusted control server. Check the destination and any sync targets first. Keep these settings out of local files, previews, CI, worker environments, project credentials and provider sandboxes.
 
