@@ -118,6 +118,23 @@ export async function requireManualMembership(store: PostgresStore) {
     409,
   );
 }
+// A sync keeps a database connection while it waits for the directory. Requests
+// share these places, so other work always finds a free connection.
+const SYNCS_AT_ONCE = 3;
+let syncing = 0;
+const waiting: (() => void)[] = [];
+async function withSyncPlace<T>(work: () => Promise<T>) {
+  if (syncing < SYNCS_AT_ONCE) syncing++;
+  else await new Promise<void>((go) => waiting.push(go));
+  try {
+    return await work();
+  } finally {
+    // The next one takes over this place.
+    const next = waiting.shift();
+    if (next) next();
+    else syncing--;
+  }
+}
 async function syncMember(
   store: PostgresStore,
   actor: string,
@@ -127,30 +144,32 @@ async function syncMember(
   await forgetIdentityChecks(store.owner, actor);
   // One sync of this person at a time, so a later event can't save its newer
   // answer first. The rest of the workspace doesn't wait for the directory.
-  return store.withLock(`directory:${store.owner}:${actor}`, async () => {
-    const asked = await directoryPolicy(store);
-    if (!asked?.enabled) return;
-    if (eventId) {
-      const seen = await store.query(
-        "SELECT FROM lux_workspace_directory_events WHERE owner=$1 AND event_id=$2",
-        [store.owner, eventId],
+  return withSyncPlace(() =>
+    store.withLock(`directory:${store.owner}:${actor}`, async () => {
+      const asked = await directoryPolicy(store);
+      if (!asked?.enabled) return;
+      if (eventId) {
+        const seen = await store.query(
+          "SELECT FROM lux_workspace_directory_events WHERE owner=$1 AND event_id=$2",
+          [store.owner, eventId],
+        );
+        if (seen.rowCount) return;
+      }
+      // Wait for both, also after a failure, so no question outlives this turn.
+      const answers = await allSettled([
+        clerkClient()
+          .users.getUser(requirePersonId(actor))
+          .catch((error) => {
+            if (error.status === 404) return null;
+            throw error;
+          }),
+        nativeMember(asked.organization_id, actor),
+      ]);
+      await store.transaction(() =>
+        saveMember(store, actor, asked.organization_id, answers, eventId),
       );
-      if (seen.rowCount) return;
-    }
-    // Wait for both, also after a failure, so no question outlives this turn.
-    const answers = await allSettled([
-      clerkClient()
-        .users.getUser(requirePersonId(actor))
-        .catch((error) => {
-          if (error.status === 404) return null;
-          throw error;
-        }),
-      nativeMember(asked.organization_id, actor),
-    ]);
-    await store.transaction(() =>
-      saveMember(store, actor, asked.organization_id, answers, eventId),
-    );
-  });
+    }),
+  );
 }
 async function saveMember(
   store: PostgresStore,
@@ -239,13 +258,13 @@ async function saveMember(
     resourceId: actor,
   });
 }
-// Each sync waits for the directory and keeps a database connection meanwhile.
+// After a failure no other sync starts.
 async function syncTogether(syncs: (() => Promise<void>)[]) {
   await claimTogether(
     syncs.length,
     async () => syncs.shift(),
     (sync) => sync(),
-    { atOnce: 3 },
+    { atOnce: SYNCS_AT_ONCE },
   );
 }
 export async function directoryNotification(

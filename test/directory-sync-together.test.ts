@@ -1,6 +1,6 @@
 // Failures: a company waits while the directory answers about one member; the
 // companies or members of one event or sync wait for each other; more than three
-// keep a database connection; an older answer replaces a newer one; an event
+// keep a database connection, in one request or in several; an older answer replaces a newer one; an event
 // counts twice; a directory that was turned off or changed meanwhile still saves;
 // one unanswered question saves something.
 import test from "node:test";
@@ -215,6 +215,17 @@ test("directory members are synced together without holding a company", async (t
     assert.equal(answers.most, 6);
     for (const user of roles.keys())
       assert.equal((await access(first, user)).role, "viewer");
+
+    // Several requests together still leave database connections for others.
+    quiet();
+    answers.expect(6);
+    const people = ["ana", "ben", "cleo", "dan"];
+    await Promise.all([
+      ...people.map((name) => event("org_0", `user_${name}`)),
+      directoryNotification("user.updated", { id: "user_maya" }, randomUUID()),
+    ]);
+    assert.equal(answers.most, 6);
+    assert.equal(asked.length, 16);
 
     // Two changes of one person, close together. The later one counts.
     quiet();
