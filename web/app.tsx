@@ -6970,7 +6970,7 @@ function FindingView({
     findingChanged?.();
   };
   // The server refuses changes from roles that may only read, so none is offered.
-  const readOnly = !!state.permissions && !state.permissions.includes("write");
+  const readOnly = !allowed(state, "write");
   useEffect(() => {
     if (readOnly) return;
     void request(`/api/findings/${id}/read`, "PUT", {}).then(
@@ -8488,6 +8488,7 @@ function RunView(
             ) : null}
             {runTab === "overview" ? (
               <RunOverview
+                readOnly={!allowed(state, "write")}
                 notify={notify}
                 detail={detail}
                 request={request}
@@ -8854,6 +8855,7 @@ function RunDetails({ detail }: { detail: Detail }) {
 }
 
 function RunOverview({
+  readOnly,
   notify,
   detail,
   request,
@@ -8862,6 +8864,7 @@ function RunOverview({
   disclosures,
   setDisclosure,
 }: {
+  readOnly: boolean;
   detail: Detail;
   request: RequestFn;
   notify: (message: string) => void;
@@ -8985,6 +8988,7 @@ function RunOverview({
               request={request}
               notify={notify}
               multiple={reports.length > 1}
+              readOnly={readOnly}
             />
           )}
         </RunFindings>
@@ -9246,13 +9250,20 @@ function FindingReport({
   request,
   notify,
   multiple,
+  readOnly,
 }: {
   finding: Finding;
   detail: Detail;
   request: RequestFn;
   notify: (message: string) => void;
   multiple: boolean;
+  readOnly: boolean;
 }) {
+  const report = (
+    <Link className="finding-review-link" href={findingHref(finding.id)}>
+      {multiple ? "Open full report" : "Review report"}
+    </Link>
+  );
   return (
     <article className="finding-report" data-finding-id={finding.id}>
       <header className="finding-report-heading">
@@ -9293,6 +9304,8 @@ function FindingReport({
         evidenceExpired={detail.evidenceExpired}
       />
       <div className="finding-report-actions">
+        {/* A viewer may have no issue here, so their link comes first and stays put. */}
+        {readOnly ? report : null}
         {finding.status === "suspected" ? (
           <DeferredContent
             placeholder={
@@ -9304,13 +9317,12 @@ function FindingReport({
             <LinearFindingAction
               finding={finding}
               request={request}
+              readOnly={readOnly}
               onResumeHandled={() => {}}
             />
           </DeferredContent>
         ) : null}
-        <Link className="finding-review-link" href={findingHref(finding.id)}>
-          {multiple ? "Open full report" : "Review report"}
-        </Link>
+        {readOnly ? null : report}
       </div>
     </article>
   );
