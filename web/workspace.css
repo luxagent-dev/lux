@@ -2,6 +2,7 @@
    which every page loads; this file loads only on signed-in app screens. */
 
 @import "./finding-marks.css";
+@import "./benchmarks.css";
 @import "./fix-review.css";
 @import "./dialog/dialog.css";
 

@@ -1,4 +1,7 @@
 "use client";
+import { MarkBenchmark } from "./mark-benchmark.tsx";
+import { adminRequest } from "./admin-form.tsx";
+import type { BenchmarkMark } from "../src/benchmarks.ts";
 import { navigationItems } from "./navigation-items.ts";
 import { Readout } from "./uiarc/animated-counter/animated-counter";
 import { FindingActivity } from "./finding-activity";
@@ -8079,6 +8082,8 @@ function RunView(
     startProgress,
   } = props;
   const { run } = detail;
+  const [benchmark, setBenchmark] = useState<BenchmarkMark>();
+  const admin = state.benchmarkAdmin;
   const canRun = allowed(state, "run");
   const canEdit = allowed(state, "write");
   const [showContinue, setShowContinue] = useState(false);
@@ -8193,6 +8198,14 @@ function RunView(
   };
   return (
     <>
+      {admin && benchmark && (
+        <MarkBenchmark
+          initial={benchmark}
+          detail={detail}
+          admin={admin}
+          close={() => setBenchmark(undefined)}
+        />
+      )}
       <div className="run-metadata">
         <span>
           {projectRepository(run.snapshot.project) ??
@@ -8337,6 +8350,32 @@ function RunView(
                   Export
                 </DropdownMenu.Item>
 
+                {admin &&
+                  terminal &&
+                  run.investigation &&
+                  !run.investigation.private &&
+                  !run.snapshot.project.privateRepository &&
+                  !run.pullRequest &&
+                  !run.nativeCheck &&
+                  !run.fixCheck &&
+                  !run.repair && (
+                    <DropdownMenu.Item
+                      onClick={() =>
+                        void act(async () => {
+                          setBenchmark(
+                            await adminRequest(
+                              admin.owner,
+                              admin.csrf,
+                            )<BenchmarkMark>(
+                              `/api/operator/benchmarks/${run.id}`,
+                            ),
+                          );
+                        })
+                      }
+                    >
+                      Mark as benchmark
+                    </DropdownMenu.Item>
+                  )}
                 {canRun &&
                 detail.worker?.state === "retired" &&
                 run.state === "blocked" ? (

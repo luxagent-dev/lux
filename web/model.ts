@@ -100,6 +100,8 @@ export interface State {
   usage?: UsageLedger;
   hosted?: boolean;
   operator?: boolean;
+  // The signed-in person, when they may mark runs as benchmarks.
+  benchmarkAdmin?: { owner: string; csrf: string };
   // False on a password server, which has one owner and no invitations,
   // single sign-on or directory sync.
   // Who signs people in. Clerk-only workspace features hide on "local".

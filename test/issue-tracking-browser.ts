@@ -490,17 +490,20 @@ try {
           await page.getByRole("option", { name: option, exact: true }).click();
         };
         if (!personal) {
-          await main
-            .getByRole("button", { name: /International billing/ })
-            .click();
+          const project = main.getByRole("button", {
+            name: /International billing/,
+          });
+          await project.click();
           await main
             .getByText("Billing and subscriptions engineering", { exact: true })
             .waitFor();
           await shot("long-destination");
           await main.getByRole("button", { name: "All projects" }).click();
+          await project.and(page.locator(":focus")).waitFor();
         }
         if (personal && width === 1440) {
-          await main.getByRole("button", { name: /Website/ }).click();
+          const project = main.getByRole("button", { name: /Website/ });
+          await project.click();
           const keepTeam = main.getByRole("button", { name: "Use this team" });
           await keepTeam.waitFor();
           await radio("Linear").click();
@@ -510,6 +513,7 @@ try {
           await main.getByRole("button", { name: "Save changes" }).click();
           await main.getByText("Changes saved.").waitFor();
           await main.getByRole("button", { name: "All projects" }).click();
+          await project.and(page.locator(":focus")).waitFor();
           assert.equal(linear.created.length, 0);
         }
         await row.focus();
