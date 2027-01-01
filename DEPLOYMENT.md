@@ -156,3 +156,15 @@ Use a disposable database whose name starts with `lux_test_`. Hosted tests use r
 8. Confirm cron operation and inspect actual costs before raising limits.
 
 Do not call the hosted system live-verified until these checks pass. Repository tests cannot prove real cloud permissions, quotas, OAuth configuration, or billing behavior.
+
+## Internal benchmark records
+
+Database administrators can mark individual repository runs for internal review. This optional setup has no dashboard or customer API. Install `scripts/internal-benchmarks.sql` once as the database owner after migrations. Keep the schema private. If the database uses a dedicated backup login, grant that trusted login `USAGE` on schema `lux_benchmarks` and `SELECT` on all its tables before the next backup. Verify a restore. Never grant the application role access.
+
+Keep the JSON manifest and its reference index outside Git. Use one workspace per file. Each entry needs `internal: true`, the run and project UUIDs, full commit SHA, a source UUID, `versions` and `observations`. List second check run UUIDs in `checks`. Use an empty object for unknown versions and an empty array for missing observations. Supply the Lux commit and prompt digest only when known at run time. The digest of saved prompts identifies the rendered input separately.
+
+Use the fields in `scripts/internal-benchmarks.ts` for manual observations. Give each event a stable UUID, actor and source reference. Use a finding code or an independently documented miss UUID. Record the event time in UTC when known. Keep the reviewer, original input, suggestion and corrected output references in the private index. A submitted commit can also identify a change. Record correctness with its reason, usefulness and fix acceptance independently. A merge alone establishes none of them. Add corrections as new events. These records carry no training permission.
+
+Run `node scripts/internal-benchmarks.ts FILE --validate` offline. For database checks, set `LUX_BENCHMARK_DATABASE_URL` to the private schema owner's connection and `LUX_BENCHMARK_OWNER` to the exact workspace owner in a separate shell. Run with `--dry-run` to check identities without writing. Use `--apply` after approval. Repeat with the same manifest to refresh run facts and costs. Finding and evidence references resolve live. Sum estimates once per run and once per listed check, before joining observations. Missing amounts remain unknown.
+
+Deleting a source run removes its benchmark records. Deleting a finding removes its observations. To withdraw a marker, remove the entry from the private manifest and delete the matching owner and run ID from `lux_benchmarks.runs`. Remove related private references under the same retention policy. Backups follow the database retention period.
