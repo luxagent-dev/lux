@@ -50265,11 +50265,19 @@
       "number": 2205,
       "head": "1cf444cfcf5db0c53a50186d0c4b205ecd208d89",
       "devSha": "1cf444cfcf5db0c53a50186d0c4b205ecd208d89",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2027-01-01T22:28:30.405Z",
       "requestedAt": "2027-01-01T22:28:15.000Z",
       "separateRelease": true,
-      "checkId": 164774627989
+      "checkId": 164774627989,
+      "base": "9cccbc985c4af22f7124ad15ec3e082ce764b63b",
+      "candidate": {
+        "sha": "246315adc101de6f263247e87468f4962bb06040",
+        "tree": "4c7c16d33197a8a8a334a34e794ddd70d1063e8f",
+        "base": "9cccbc985c4af22f7124ad15ec3e082ce764b63b",
+        "head": "1cf444cfcf5db0c53a50186d0c4b205ecd208d89",
+        "branch": "lux-queue/candidate/2205-1cf444cfcf5d-9cccbc985c4a"
+      }
     }
   ],
   "release": null,
