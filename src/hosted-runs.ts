@@ -187,6 +187,15 @@ const scheduleMissed = "The scheduled time was missed.";
 const scheduleConflict = "A matching run was still active.";
 const scheduleFull = "No run slot opened in time.";
 // Keep internal errors out of the schedule history.
+// PostgreSQL gave up on a statement because of a timeout, a deadlock, a
+// conflict or missing resources. The same start can work a minute later.
+function databaseBusy(error: unknown) {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    /^(57014|55P03|40001|40P01|53...)$/.test(String(error.code))
+  );
+}
 function scheduleFailure(error: unknown) {
   if (error instanceof AdmissionCapacityError) return scheduleFull;
   if (error instanceof ProviderKeyRequiredError)
@@ -464,6 +473,8 @@ export async function enqueueScheduled(
       // Admission rechecks the identity after the schedule checks above.
       if (error instanceof AutomationLookupError) throw error;
       if (error instanceof AutomationDenied) return disable(error);
+      // Nothing was saved, so a wait in the queue can try again until it ends.
+      if (wait && databaseBusy(error)) throw error;
       const full = error instanceof AdmissionCapacityError;
       // The queue may check a long branch wait rarely. Its hour for a slot
       // starts when the branch is found free, not at the last check.
