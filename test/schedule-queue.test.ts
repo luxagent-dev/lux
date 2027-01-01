@@ -255,7 +255,7 @@ async function checkBlocked(t: TestContext, f: Fixture) {
   const earlier = await moved.agent(at);
   await captureScheduleWaits(f.pool, at.now);
   await moved.store.update("agent", earlier, { nextRunAt: at.due + 1000 });
-  await enqueueScheduled(moved.store, earlier, false, undefined, at.now);
+  await enqueueScheduled(moved.store, earlier, at.now);
   assert.equal(await moved.runs(), 0);
   assert.equal((await moved.read(earlier)).nextRunAt, at.due + 1000);
   await moved.clear();
