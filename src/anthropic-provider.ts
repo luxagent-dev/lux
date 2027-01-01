@@ -952,7 +952,7 @@ export class AnthropicAgentsAPI extends AgentsAPI {
         createVault(),
         uploadFiles(),
       ] as const;
-      await allSettled<unknown>([...work]);
+      await allSettled([...work]);
       const [environment, agent, , resources] = await Promise.all(work);
       const session = await this.call(() =>
         this.anthropic.beta.sessions.create({
