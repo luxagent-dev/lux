@@ -96,7 +96,9 @@ Reopening the pull ends that rejection. Without explicit evidence, leave the rea
 
 With one successful batch of 25 pulls each minute and up to 50 selected timeline events per pull, 10,000 pulls take 400 batches or 6 hours 40 minutes. Extra pages, retries, rate limits and busy dispatchers extend that time. Up to 12 slots favor notifications. The rest take the oldest due work. Anonymous reads alternate priority with oldest due work.
 
-Open pulls come due after 12 hours, daily after a week without updates and every three days after a month. Closed pulls come due weekly and merged pulls every 30 days. Failed checks retry after five minutes with exponential backoff up to one day.
+The minute cron checks open PRs linked to **Admin → Benchmarks** even when nobody has the page open. With GraphQL, they come due at the next minute boundary. With anonymous REST, allow two minutes per eligible open benchmark PR for a full pass. Both modes share the queue and limits above. Open benchmarks can keep the database awake. A catalog entry alone does not add a PR to Benchmarks.
+
+Other open pulls come due after 12 hours, daily after a week without updates and every three days after a month. Closed pulls come due weekly and merged pulls every 30 days. Failed checks retry after five minutes with exponential backoff up to one day.
 
 Routine future checks leave an idle database asleep until the next scheduled wake, up to six hours later. A due backlog, webhook, retry or expired lease can wake it sooner. Sustained work can keep the database running. At a constant 0.25 compute units, a 400-minute sweep on an otherwise idle server adds about 1.67 compute unit hours before the idle timeout. See [Neon pricing](https://neon.com/pricing) and [scale to zero](https://neon.com/docs/introduction/scale-to-zero).
 
