@@ -192,12 +192,17 @@ try {
     );
   }
   await page.goto(`${app.origin}/#checks`);
-  await page.getByText("Temporarily unavailable.").waitFor();
+  await page.getByRole("heading", { name: "Could not load GitHub" }).waitFor();
   const retrySetup = page.getByRole("button", { name: "Try again" });
   await retrySetup.focus();
+  const failedList = page.waitForResponse(
+    (response) =>
+      response.url().includes("/github/repositories?") &&
+      response.status() === 503,
+  );
   await page.keyboard.press("Enter");
-  await page.getByRole("heading", { name: "Test pull requests" }).waitFor();
-  await page.getByText("Repositories unavailable.").waitFor();
+  await failedList;
+  await page.getByRole("heading", { name: "Could not load GitHub" }).waitFor();
   assert(
     await retrySetup.evaluate((button) => button === document.activeElement),
   );

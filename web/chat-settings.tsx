@@ -72,7 +72,7 @@ const serviceNames: Record<ServiceId, string> = {
 const serviceGroups: { label: string; ids: ServiceId[] }[] = [
   { label: "Bug alerts", ids: ["slack", "discord", "email", "webhook"] },
   { label: "Issue trackers", ids: ["linear", "jira"] },
-  { label: "Deployment runs", ids: ["deployments"] },
+  { label: "Repositories", ids: ["deployments"] },
 ];
 const statusLabels: Partial<Record<ConnectionSummary["state"], string>> = {
   connected: "Connected",

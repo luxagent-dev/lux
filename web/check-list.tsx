@@ -1,4 +1,4 @@
-import { ReadError, useRead } from "./read-error.tsx";
+import { useRead } from "./read-error.tsx";
 import { workspaceApi } from "./workspace-api.ts";
 import {
   useCallback,
@@ -12,7 +12,7 @@ import { Select } from "@cloudflare/kumo/components/select";
 import type { Agent } from "../src/domain.ts";
 import type { PreviewCheckView } from "../src/preview-checks.ts";
 import { checkSummary, unfinished, usePolled } from "./check-page.tsx";
-import { ServiceLogo } from "./icons.tsx";
+import { ConnectGithub, failedState } from "./github-connect.tsx";
 import { leaveFor } from "./leave.ts";
 import { navigate, relativeDate, type RequestFn } from "./model.ts";
 import { PlaceholderRows, Waiting } from "./loading.tsx";
@@ -111,11 +111,13 @@ export function CheckList({
   restartNotice,
   agents,
   request,
+  canConnect,
   canEdit,
 }: {
   restartNotice?: ReactNode;
   agents: Agent[];
   request: RequestFn;
+  canConnect: boolean;
   canEdit: boolean;
 }) {
   const load = useCallback(
@@ -136,8 +138,13 @@ export function CheckList({
       <header className="checks-heading">
         <ReviewHeading current="tests" tests={pulls?.length} />
       </header>
-      {restartNotice}
-      <CheckSetup agents={agents} request={request} canEdit={canEdit} />
+      <CheckSetup
+        restartNotice={restartNotice}
+        canConnect={canConnect}
+        agents={agents}
+        request={request}
+        canEdit={canEdit}
+      />
       {pulls ? (
         pulls.length ? (
           <section className="checks-pulls">
@@ -207,13 +214,17 @@ function PullRow({ check }: { check: PreviewCheckView }) {
 }
 
 function CheckSetup({
+  restartNotice,
   agents,
   request,
+  canConnect,
   canEdit,
 }: {
   agents: Agent[];
   request: RequestFn;
+  canConnect: boolean;
   canEdit: boolean;
+  restartNotice?: ReactNode;
 }) {
   const [settings, setSettings] = useState<Settings>();
   const [repositories, setRepositories] = useState<Repository[]>([]);
@@ -262,6 +273,7 @@ function CheckSetup({
     },
     [request],
   );
+  const [loaded, setLoaded] = useState(false);
   const start = useCallback(async () => {
     const { installations } = await read();
     await readRepositories(
@@ -269,48 +281,41 @@ function CheckSetup({
         installations.map((item) => [item.installation_id, 1]),
       ),
     );
+    setLoaded(true);
   }, [read, readRepositories]);
   const loadError = useRead(start);
-  const retry = loadError && <ReadError key="retry" {...loadError} />;
-  if (!settings)
-    return retry ? (
-      <section className="checks-setup">{retry}</section>
-    ) : (
-      <PlaceholderRows
-        label="Loading repositories"
-        widths={[
-          ["32%", "0"],
-          ["40%", "0"],
-          ["28%", "0"],
-        ]}
-      />
-    );
-  if (!settings.configured) return null;
-  if (!settings.installations.length)
+  if (settings && !settings.configured) return null;
+  if (
+    loadError ||
+    !settings ||
+    !loaded ||
+    !settings.installations.length ||
+    (!repositories.length &&
+      !Object.keys(pages).length &&
+      !settings.rules.some((rule) => rule.environment === "preview"))
+  )
     return (
-      <EmptyState
-        title="Test pull requests before they merge"
-        action={
-          canEdit ? (
-            <Button
-              variant="primary"
-              icon={<ServiceLogo service="github" />}
-              onClick={() =>
-                leaveFor(
-                  workspaceApi(
-                    "/api/integrations/github/start?returnTo=checks",
-                  ),
-                )
-              }
-            >
-              Connect GitHub
-            </Button>
-          ) : undefined
+      <ConnectGithub
+        place="tests"
+        failed={!!restartNotice}
+        state={
+          loadError
+            ? failedState(loadError.message)
+            : !settings || !loaded
+              ? "loading"
+              : settings.installations.length
+                ? "empty"
+                : "off"
         }
-      >
-        Lux tests each preview and comments on the pull request with the bugs it
-        finds.
-      </EmptyState>
+        account={settings?.installations.map((i) => i.account_login).join(", ")}
+        retry={loadError?.retry}
+        canConnect={canConnect}
+        connect={() =>
+          leaveFor(
+            workspaceApi("/api/integrations/github/start?returnTo=checks"),
+          )
+        }
+      />
     );
   // Only an agent with a cost limit may start on its own.
   const eligible = agents.filter((agent) => agent.maxCostCents);
@@ -351,8 +356,9 @@ function CheckSetup({
     );
   return (
     <section className="checks-setup">
+      {restartNotice}
       <h2>Test pull requests</h2>
-      {retry}
+
       {error ? (
         <p className="error-text" role="alert">
           {error}

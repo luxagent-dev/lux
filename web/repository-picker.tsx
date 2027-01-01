@@ -1,3 +1,11 @@
+import {
+  ConnectFrame,
+  ConnectGithub,
+  failedState,
+  purpose,
+} from "./github-connect.tsx";
+import { Button as ArcButton } from "./arc/button.tsx";
+import { NextIcon } from "./icons.tsx";
 import { useCallback, useRef, useState, type FormEvent } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
@@ -6,7 +14,7 @@ import {
   repositoryPage,
   treePath,
 } from "../src/repository-address.ts";
-import { ServiceLogo } from "./icons.tsx";
+
 import { PlaceholderRows } from "./loading.tsx";
 import type { RequestFn, State } from "./model.ts";
 import { ReadError, readFailure, useRead } from "./read-error.tsx";
@@ -55,6 +63,7 @@ export const addPrivateMessage = (repository: string) =>
 
 /** Chooses a repository: by its public address, or from connected GitHub. */
 export function RepositoryPicker({
+  first,
   projects,
   request,
   connect,
@@ -64,6 +73,7 @@ export function RepositoryPicker({
   setAddress,
   choose,
 }: {
+  first?: boolean;
   projects: State["projects"];
   request: RequestFn;
   /** Only some roles may connect GitHub. */
@@ -206,6 +216,144 @@ export function RepositoryPicker({
     setLoading(true);
     void readPages(wanted).finally(() => setLoading(false));
   };
+  if (first) {
+    const accounts = connection?.installations ?? [];
+    const addressForm = (
+      <form className="connect-address" onSubmit={submit} noValidate>
+        <label htmlFor="first-repository">
+          {connected
+            ? "Another public repository"
+            : connect && connection?.configured
+              ? "Or enter a public repository"
+              : "Public repository"}
+        </label>
+        <div>
+          {/* design-system: native input: the address and its button share one line. */}
+          <input
+            ref={field}
+            id="first-repository"
+            className="arc-input"
+            inputMode="url"
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            aria-invalid={!!message || undefined}
+            aria-describedby={message ? "first-repository-error" : undefined}
+            placeholder="owner/repository"
+            value={address}
+            onChange={(e) => {
+              setAddress(e.target.value);
+              setRefused("");
+            }}
+          />
+          <ArcButton id="first-repository-continue" type="submit">
+            Continue
+          </ArcButton>
+        </div>
+        {message && (
+          <p id="first-repository-error" role="alert" className="form-error">
+            {message}
+          </p>
+        )}
+      </form>
+    );
+    if (connection && !connection.configured)
+      return (
+        <ConnectFrame title="Choose a repository" text={purpose.first}>
+          {addressForm}
+        </ConnectFrame>
+      );
+    const failure = Object.entries(failures)[0];
+    if (
+      readError ||
+      !connection ||
+      !connected ||
+      !repositories ||
+      (!repositories.length && !more)
+    )
+      return (
+        <ConnectGithub
+          place="first"
+          state={
+            readError
+              ? "error"
+              : !connection
+                ? "loading"
+                : !connected
+                  ? "off"
+                  : !repositories
+                    ? "loading"
+                    : failure
+                      ? failedState(failure[1].message)
+                      : "empty"
+          }
+          account={
+            accounts.find((i) => i.installation_id === Number(failure?.[0]))
+              ?.account_login ?? accounts[0]?.account_login
+          }
+          canConnect={!!connect}
+          connect={() => connect?.()}
+          retry={
+            readError?.retry ??
+            (() => failure && load({ [failure[0]]: failure[1].page }))
+          }
+        >
+          {addressForm}
+        </ConnectGithub>
+      );
+    return (
+      <ConnectFrame
+        title="Choose a repository"
+        text={purpose.first}
+        aside={
+          <section className="connect-repositories" aria-label="On GitHub">
+            {accounts.map(({ installation_id: id, account_login: name }) => (
+              <div key={id}>
+                <header>
+                  <h3>{name}</h3>
+                  {connect && (
+                    <ArcButton variant="ghost" size="sm" onClick={connect}>
+                      Change access
+                    </ArcButton>
+                  )}
+                </header>
+                <ul>
+                  {repositories
+                    .filter((item) => item.installationId === id)
+                    .map((item) => (
+                      <li key={item.id}>
+                        <ArcButton
+                          variant="ghost"
+                          onClick={() => chooseListed(item)}
+                        >
+                          <span>{item.full_name.split("/")[1]}</span>
+                          {item.private && <small>Private</small>}
+                          <NextIcon aria-hidden="true" />
+                        </ArcButton>
+                      </li>
+                    ))}
+                </ul>
+                {failures[id] && (
+                  <ReadError
+                    {...failures[id]}
+                    pending={loading}
+                    retry={() => load({ [id]: failures[id]!.page })}
+                  />
+                )}
+              </div>
+            ))}
+            {more && (
+              <ArcButton disabled={loading} onClick={() => load(pages)}>
+                More repositories
+              </ArcButton>
+            )}
+          </section>
+        }
+      >
+        {addressForm}
+      </ConnectFrame>
+    );
+  }
   return (
     <div className="repository-picker">
       <form id="repository-form" onSubmit={submit} noValidate>
@@ -254,19 +402,22 @@ export function RepositoryPicker({
       ) : null}
       {readError ? <ReadError {...readError} /> : null}
       {connection?.configured && !connected && connect ? (
-        <section aria-labelledby="github-repositories">
-          <h3 id="github-repositories">On GitHub</h3>
-          <Button
-            type="button"
-            variant="secondary"
-            icon={<ServiceLogo service="github" />}
-            onClick={connect}
-          >
-            Connect GitHub
-          </Button>
-        </section>
+        <ConnectGithub place="first" state="off" canConnect connect={connect} />
       ) : null}
-      {connected ? (
+      {connected &&
+      repositories?.length === 0 &&
+      !more &&
+      !Object.keys(failures).length ? (
+        <ConnectGithub
+          place="first"
+          state="empty"
+          account={connection.installations
+            .map((i) => i.account_login)
+            .join(", ")}
+          canConnect={!!connect}
+          connect={connect}
+        />
+      ) : connected ? (
         <section aria-labelledby="github-repositories">
           <div className="repository-picker-heading">
             <h3 id="github-repositories">On GitHub</h3>

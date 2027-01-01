@@ -381,7 +381,9 @@ try {
       { times: 1 },
     );
     await viewer.goto(app.origin + "/reviews/" + headingRepository + "/pull/1");
-    await viewer.getByText("Temporarily unavailable.").waitFor();
+    await viewer
+      .getByRole("heading", { name: "Could not load GitHub" })
+      .waitFor();
     await viewer.getByRole("button", { name: /^Choose repository/ }).click();
     await viewer.getByLabel("Search repositories", { exact: true }).waitFor();
     assert.equal(

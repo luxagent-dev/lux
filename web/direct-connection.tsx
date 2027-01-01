@@ -1,3 +1,5 @@
+import { Button as ArcButton } from "./arc/button.tsx";
+import { ServiceLogo } from "./icons.tsx";
 import { ConfirmAction } from "./confirmation.tsx";
 import { useState, useEffect } from "react";
 import Button from "./uiarc/button/button";
@@ -17,6 +19,8 @@ export function Handoff({
   refresh: () => void;
   disabled?: boolean;
 }) {
+  const github = service === "GitHub";
+  const Action = github ? ArcButton : Button;
   const [waiting, set] = useState(false);
   const [error, show] = useState(false);
   useEffect(() => {
@@ -33,11 +37,12 @@ export function Handoff({
   }, [waiting, refresh]);
   return (
     <>
-      <Button
+      <Action
+        icon={github ? <ServiceLogo service="github" /> : undefined}
         type="button"
         size="sm"
-        variant="secondary"
-        aria-label={label + " " + service}
+        variant={github ? "primary" : "secondary"}
+        aria-label={github ? label : label + " " + service}
         disabled={disabled}
         onClick={(e) => {
           e.currentTarget.focus({ preventScroll: true });
@@ -47,7 +52,7 @@ export function Handoff({
         }}
       >
         {label}
-      </Button>
+      </Action>
       {error && (
         <p role="alert">
           Couldn’t refresh {service}. Reload to check the connection.

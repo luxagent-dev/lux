@@ -190,13 +190,14 @@ try {
     for (const [kind, id, action, hash] of [
       ["agent", agent.id, /^Automatic fixes/, "#agent/" + agent.id],
       ["finding", finding.id, /^Set up draft fixes$/, "#finding/" + finding.id],
-      ["project", project.id, /^Fix settings$/, "#workspace/general"],
     ] as const) {
       connected = false;
       await page.goto(app.origin + "/" + hash);
       const button = page.getByRole("button", { name: action });
       await button.click();
-      const link = dialog.getByRole("link", { name: "Connect GitHub" });
+      const link = dialog.getByRole("link", {
+        name: "Choose repositories on GitHub",
+      });
       const start = new URL((await link.getAttribute("href"))!, app.origin);
       assert.deepEqual(fixesPageFromQuery(start.searchParams), { kind, id });
       await dialog.getByRole("switch", { name: "Draft fixes" }).click();
@@ -239,7 +240,9 @@ try {
     connected = false;
     await page.goto(app.origin + "/#agent/" + removed.id);
     await page.getByRole("button", { name: /^Automatic fixes/ }).click();
-    const connect = dialog.getByRole("link", { name: "Connect GitHub" });
+    const connect = dialog.getByRole("link", {
+      name: "Choose repositories on GitHub",
+    });
     await connect.waitFor();
     app.store.remove("agent", removed.id);
     await connect.click();
@@ -254,13 +257,23 @@ try {
         json: {
           configured: true,
           installations: connected
-            ? [{ installation_id: 42, account: "acme" }]
+            ? [{ installation_id: 42, account_login: "acme" }]
             : [],
         },
       }),
     );
+    await page.route("**/api/reviews/repositories", (route) =>
+      route.fulfill({
+        json: {
+          repositories: [{ id: 1, full_name: "acme/shop" }],
+          hasMore: false,
+        },
+      }),
+    );
     await page.goto(app.origin + "/#reviews");
-    await page.getByRole("link", { name: "Connect GitHub" }).click();
+    await page
+      .getByRole("button", { name: "Choose repositories on GitHub" })
+      .click();
     await page.waitForURL(app.origin + "/#reviews");
     await page.getByRole("button", { name: /Choose repository/ }).waitFor();
     assert.equal(await page.getByRole("dialog").count(), 0);
@@ -306,11 +319,28 @@ try {
       }),
     );
     for (const [hash, line] of [
-      ["reviews", restart.locator(".review-empty h2")],
-      ["checks", restart.getByText("Test pull requests before they merge")],
+      ["reviews", restart.locator(".connect-room")],
+      ["checks", restart.locator(".connect-room")],
       ["agent/" + agent.id, restart.locator(".agent-target")],
     ] as const) {
       await restart.goto(app.origin + "/?github=restart#" + hash);
+      if (hash === "reviews" || hash === "checks") {
+        const panel = restart.locator(".connect-main");
+        const failure = panel.getByRole("alert");
+        await failure.getByText("GitHub didn’t connect. Try again.").waitFor();
+        const retry = panel.getByRole("button", {
+          name: "Choose repositories on GitHub",
+        });
+        await retry.waitFor();
+        const heading = panel.getByRole("heading");
+        const before = await heading.boundingBox();
+        assert.equal((await retry.boundingBox())!.x, before!.x);
+        await restart.goto(app.origin + "/?github=cancelled#" + hash);
+        await retry.waitFor();
+        assert.equal(await failure.count(), 0);
+        assert.equal((await heading.boundingBox())!.x, before!.x);
+        continue;
+      }
       const notice = restart.locator("[data-connection-restart]");
       const retry = notice.getByRole("button", { name: "Try again" });
       const title = restart.locator(".page-shell h1");
@@ -892,7 +922,7 @@ try {
     await page.getByRole("button", { name: action }).click();
     const link = page
       .getByRole("dialog")
-      .getByRole("link", { name: "Connect GitHub" });
+      .getByRole("link", { name: "Choose repositories on GitHub" });
     const start = new URL((await link.getAttribute("href"))!, app.origin);
     assert.equal(start.pathname, "/api/integrations/github/start");
     assert.equal(start.searchParams.has("agentId"), false);

@@ -97,13 +97,13 @@ export const integrations: {
   id: string;
   name: string;
   does: string;
-  group: "Bug alerts" | "Issue trackers" | "Deployment runs";
+  group: "Bug alerts" | "Issue trackers" | "Repositories";
   on: boolean;
   where: string;
   places?: string[];
 }[] = [
   {
-    group: "Deployment runs",
+    group: "Repositories",
     id: "github",
     name: "GitHub",
     does: "Tests pull requests and opens draft fixes",

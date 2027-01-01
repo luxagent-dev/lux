@@ -30,6 +30,14 @@ const settings = (id: string, title: string, ready: string): Screen => ({
 });
 export const screens: readonly Screen[] = [
   {
+    id: "connect-github",
+    title: "Connect GitHub",
+    group: "Reviews",
+    route: "reviews",
+    states: ["populated"],
+    ready: ".connect-access",
+  },
+  {
     id: "agents",
     title: "Agents",
     group: "Workspace",

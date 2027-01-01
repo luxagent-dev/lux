@@ -88,7 +88,9 @@ try {
             if (user !== owner)
               assert.equal(
                 await main
-                  .getByRole("button", { name: "Connect GitHub" })
+                  .getByRole("button", {
+                    name: "Choose repositories on GitHub",
+                  })
                   .count(),
                 0,
               );

@@ -110,7 +110,7 @@ try {
     await page.reload();
     await page
       .getByRole("heading", {
-        name: "Lux finds bugs in your code while you sleep",
+        name: "Connect GitHub",
         exact: true,
       })
       .waitFor();

@@ -383,7 +383,7 @@ function Connections({ prefs, set, ask, done }: Page) {
         onClose={done}
       />,
     );
-  return (["Bug alerts", "Issue trackers", "Deployment runs"] as const).map(
+  return (["Bug alerts", "Issue trackers", "Repositories"] as const).map(
     (group) => (
       <Block key={group} title={group}>
         <List>

@@ -1,3 +1,4 @@
+import { ConnectGithub } from "./github-connect.tsx";
 import { useUnsavedChanges } from "./use-unsaved-changes";
 import { Handoff } from "./direct-connection";
 import { JiraConnection } from "./jira";
@@ -390,7 +391,24 @@ function ProjectForm({
             <>
               {edit && options && !options.length ? (
                 <div className="inline-setup">
-                  {tracker === "jira" ? (
+                  {tracker === "github" ? (
+                    <ConnectGithub
+                      place="issues"
+                      state="off"
+                      canConnect
+                      action={
+                        <Handoff
+                          label="Choose repositories on GitHub"
+                          service="GitHub"
+                          path={
+                            "/api/integrations/github/start?returnTo=issues-" +
+                            project.id
+                          }
+                          refresh={resume}
+                        />
+                      }
+                    />
+                  ) : tracker === "jira" ? (
                     <JiraConnection
                       compact
                       direct
@@ -401,18 +419,12 @@ function ProjectForm({
                   ) : (
                     <>
                       <span className="hint">
-                        {tracker === "github"
-                          ? "Choose a private repository on GitHub."
-                          : "Connect a workspace with a private Linear team."}
+                        Connect a workspace with a private Linear team.{" "}
                       </span>
                       <Handoff
                         label="Connect"
                         service={trackers[tracker]}
-                        path={
-                          tracker === "linear"
-                            ? "/api/integrations/linear/start"
-                            : "/api/integrations/github/start"
-                        }
+                        path="/api/integrations/linear/start"
                         refresh={resume}
                       />
                     </>

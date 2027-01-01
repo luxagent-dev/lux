@@ -104,7 +104,7 @@ try {
         location.hash = "checks";
       });
       const connect = page.getByRole("button", {
-        name: "Connect GitHub",
+        name: "Choose repositories on GitHub",
         exact: true,
       });
       await connect.waitFor();
