@@ -1,0 +1,27 @@
+name: Branch server check
+on:
+  push:
+    branches: [ci/tests-connector-b2158]
+permissions:
+  contents: read
+jobs:
+  connector:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
+      LUX_RELEASE_TESTS: "true"
+      CANDIDATE: c0d3c5f518aae41d6882f7eb1fd1aeb813780dee
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c0d3c5f518aae41d6882f7eb1fd1aeb813780dee
+          persist-credentials: false
+          fetch-depth: 2
+      - run: test "$(git rev-parse HEAD)" = c0d3c5f518aae41d6882f7eb1fd1aeb813780dee
+      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+        with:
+          mode: browser
+      - run: systemctl --user start podman.socket
+      - run: bun run test:self-hosted:connector
