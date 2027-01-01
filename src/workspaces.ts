@@ -6,6 +6,7 @@ import {
 import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
 import { createWorkspaceAutomation } from "./service-accounts.ts";
 import { randomBytes, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import * as z from "zod";
 import { PostgresStore } from "./postgres.ts";
 import { ensure } from "./domain.ts";
@@ -485,38 +486,50 @@ export async function workspaceAPI(
   }
   if (path === "/api/workspace/transfer" && method === "POST") {
     const { memberId } = workspaceTransferInput.parse(await jsonBody(request));
+    const people = async () => {
+      const { rows } = await store.query(
+        `SELECT w.owner_actor AS owner,m.actor AS target,
+           EXISTS(SELECT FROM lux_workspace_members o WHERE o.owner=w.owner AND o.actor=w.owner_actor
+             AND o.role='admin' AND o.revoked_at IS NULL) AS listed,
+           (SELECT to_jsonb(d) FROM lux_workspace_directory d WHERE d.owner=w.owner) AS directory
+         FROM lux_workspaces w
+         LEFT JOIN lux_workspace_members m ON m.owner=w.owner AND m.id=$2 AND m.revoked_at IS NULL AND m.role='admin'
+         WHERE w.owner=$1`,
+        [store.owner, memberId],
+      );
+      return rows[0] as {
+        owner: string;
+        target: string | null;
+        listed: boolean;
+        directory: object | null;
+      };
+    };
+    // The company directory can be slow, so ask before holding the workspace.
+    const asked = await people();
+    const { owner: current, target } = asked;
+    const ready = target
+      ? workspaceOwnerActive(store, target, true)
+      : Promise.resolve(false);
+    // Its failure counts only for someone who may transfer the workspace.
+    ready.catch(() => {});
+    ensure(
+      current === actor || !(await workspaceOwnerActive(store, current, true)),
+      "Only the workspace owner can transfer ownership.",
+      403,
+    );
+    ensure(target && (await ready), "Choose an active administrator.", 409);
     return store.transaction(async () => {
-      const workspace = (
-        await store.query(
-          "SELECT owner_actor FROM lux_workspaces WHERE owner=$1",
-          [store.owner],
-        )
-      ).rows[0];
-      const currentOwner = await workspaceOwnerActive(
-        store,
-        workspace.owner_actor,
-      );
+      // The answers hold only for the same people and directory settings.
       ensure(
-        workspace.owner_actor === actor || !currentOwner,
-        "Only the workspace owner can transfer ownership.",
-        403,
-      );
-      const target = (
-        await store.query(
-          "SELECT actor FROM lux_workspace_members WHERE owner=$1 AND id=$2 AND revoked_at IS NULL AND role='admin'",
-          [store.owner, memberId],
-        )
-      ).rows[0];
-      ensure(
-        target && (await workspaceOwnerActive(store, target.actor)),
-        "Choose an active administrator.",
+        isDeepStrictEqual(await people(), asked),
+        "The workspace changed. Try again.",
         409,
       );
       await store.query(
         "UPDATE lux_workspaces SET owner_actor=$2 WHERE owner=$1",
-        [store.owner, target.actor],
+        [store.owner, target],
       );
-      return respond({ ownerActor: target.actor });
+      return respond({ ownerActor: target });
     });
   }
   return respond({ error: "Workspace operation not found." }, 404);
