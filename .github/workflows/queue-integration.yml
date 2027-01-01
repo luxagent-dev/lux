@@ -197,9 +197,22 @@ jobs:
             cp -a "$cache/design-thumbnails" public/design-thumbnails
           fi
       - name: Build the exact production application before test fanout
+        if: hashFiles('scripts/ci-sealed-build.mjs') != ''
         run: node scripts/ci-vercel-build.mjs create-application
         env:
           CANDIDATE: ${{ inputs.candidate }}
+          LUX_EXPECTED_PUBLIC_CONFIGURATION: ${{ steps.public.outputs.public-sha }}
+      # This workflow comes from main and the scripts from the candidate. A release
+      # that undoes the encrypted handover brings back scripts that need the token
+      # here. Every other candidate has this file, so its build never gets it.
+      - name: Build the application with the scripts from before the handover
+        if: runner.environment == 'self-hosted' && hashFiles('scripts/ci-sealed-build.mjs') == ''
+        run: node scripts/ci-vercel-build.mjs create-application
+        env:
+          CANDIDATE: ${{ inputs.candidate }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
           LUX_EXPECTED_PUBLIC_CONFIGURATION: ${{ steps.public.outputs.public-sha }}
       - uses: ./.github/actions/store
         if: runner.environment == 'self-hosted'
@@ -241,6 +254,9 @@ jobs:
         run: node scripts/ci-vercel-build.mjs create-deployable
         env:
           CANDIDATE: ${{ inputs.candidate }}
+          # Only the scripts from before the handover read these two.
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
       - name: Retain at most 3 GiB of local compiler cache
         if: runner.environment == 'self-hosted'
         env:

@@ -3,7 +3,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
@@ -468,16 +475,17 @@ test("the build never gets the Vercel token, and private files cross only encryp
   const { settings, prepare, deployable, gate } = jobs;
   const onMini = "runner.environment == 'self-hosted'";
   const holdsToken = (value: unknown) =>
-    JSON.stringify(value).includes("secrets.VERCEL");
-  // The build reads production secrets only on the Mac mini, and only to
-  // download the settings, before the build runs.
+    JSON.stringify(value).includes("secrets.VERCEL_TOKEN");
+  // The build job has the token only on the Mac mini, and only to download the
+  // settings before the build runs. The one exception is a release that undoes
+  // the handover.
   assert.equal(
     prepare.environment,
     "${{ vars.LUX_APP_BUILD_RUNNER != 'ubuntu-24.04-arm' && 'Production' || '' }}",
   );
   assert(!holdsToken({ ...prepare, steps: [] }));
   const withToken = prepare.steps.filter(holdsToken);
-  assert.equal(withToken.length, 1);
+  assert.equal(withToken.length, 2);
   assert.equal(withToken[0].if, onMini);
   assert.equal(withToken[0].run, "node scripts/ci-vercel-build.mjs configure");
   assert(
@@ -486,6 +494,27 @@ test("the build never gets the Vercel token, and private files cross only encryp
         step.run?.includes("create-application"),
       ),
   );
+  const builds = prepare.steps.filter((step: any) =>
+    step.run?.endsWith("create-application"),
+  );
+  const marker = "hashFiles('scripts/ci-sealed-build.mjs')";
+  await access("scripts/ci-sealed-build.mjs");
+  assert.deepEqual(
+    builds.map((step: any) => step.if),
+    [`${marker} != ''`, `${onMini} && ${marker} == ''`],
+  );
+  assert.equal(builds[1], withToken[1]);
+  // The scripts from before the handover stop without these.
+  const ids = ["VERCEL_ORG_ID", "VERCEL_PROJECT_ID"];
+  const deployableStep = prepare.steps.find((step: any) =>
+    step.run?.endsWith("create-deployable"),
+  );
+  for (const [step, names] of [
+    [builds[1], ["VERCEL_TOKEN", ...ids]],
+    [deployableStep, ids],
+  ])
+    for (const name of names)
+      assert.equal(step.env[name], `\${{ secrets.${name} }}`);
   // The job with the token installs none of the app's packages.
   assert.equal(settings.if, "vars.LUX_APP_BUILD_RUNNER == 'ubuntu-24.04-arm'");
   assert.deepEqual(
