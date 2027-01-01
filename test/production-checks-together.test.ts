@@ -1,6 +1,7 @@
 // Failures: a slow answer from GitHub for one customer holds up every other
 // customer's fix check; one customer's checks start together or twice; a
-// customer without access stops the others; a check starts after the deadline.
+// customer without access stops the others; a check starts for a repository that
+// moved, or after the deadline.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -29,7 +30,8 @@ test("fix checks of several customers start together after a deployment", async 
   const busy = new Map<string, number>();
   const asked: string[] = [];
   let mostEach = 0,
-    refused = "";
+    refused = "",
+    moved = "";
   t.mock.method(
     globalThis,
     "fetch",
@@ -53,7 +55,7 @@ test("fix checks of several customers start together after a deployment", async 
       busy.set(token, busy.get(token)! - 1);
       return token === refused
         ? new Response("{}", { status: 404 })
-        : Response.json({ id, full_name });
+        : Response.json({ id: token === moved ? 99 : id, full_name });
     },
   );
 
@@ -214,21 +216,27 @@ test("fix checks of several customers start together after a deployment", async 
       all.push(await customer(index, 20 + index, index ? 1 : 2));
     const findings = [];
     for (const one of all) findings.push(await deployFix(one));
+    // The customer with two checks comes first.
+    await f.pool.query(
+      `UPDATE lux_deployment_events SET fix_attempt_at=now()-interval '1 hour'
+       WHERE rule_id IN (SELECT id FROM lux_deployment_rules WHERE owner<>$1)`,
+      [all[0]!.owner],
+    );
     assert.deepEqual(await checks(), []);
     asked.length = mostEach = 0;
     await retryDeployments(Date.now() - 1);
     assert.deepEqual(asked, []);
 
     refused = all[3]!.token;
+    moved = all[4]!.token;
     answers.expect(3);
     await retryDeployments(Date.now() + 20000);
     assert.equal(answers.most, 3);
     assert.equal(mostEach, 1);
     assert.equal(asked.length, 6);
     const started = await checks();
-    for (const index of [1, 2, 4])
-      assert(started.includes(findings[index]![0]!));
-    assert(!started.includes(findings[3]![0]!));
+    for (const index of [1, 2]) assert(started.includes(findings[index]![0]!));
+    for (const index of [3, 4]) assert(!started.includes(findings[index]![0]!));
     // One customer's agents share the limit of runs at once.
     assert(findings[0]!.some((id) => started.includes(id)));
 
