@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { randomUUID } from "node:crypto";
-import { queueTurns } from "../src/dispatch.ts";
+import { runScheduleQueue } from "../src/dispatch.ts";
 import { agentSchema } from "../src/domain.ts";
 import { enqueueScheduled } from "../src/hosted-runs.ts";
 import { operationalHealth } from "../src/operation-backlog.ts";
@@ -98,8 +98,8 @@ async function checkLookups(t: TestContext, f: Fixture) {
   assert.equal((await shop.read(other)).scheduleWaitingSince, at.due);
 }
 
-// Two places open each minute and two more schedules join. Nobody waits longer
-// than the queue that was there first.
+// Two places open each minute and two more schedules join. Each one starts in
+// the order it came, and one that needs no place does not wait for them.
 async function checkFullPlatform(t: TestContext, f: Fixture) {
   const at = clock(t);
   await f.pool.query(
@@ -118,7 +118,11 @@ async function checkFullPlatform(t: TestContext, f: Fixture) {
     );
   };
   await join(80);
+  const local = await workspace(f);
+  t.after(local.clear);
+  await local.agent(at, { nextRunAt: at.now + 1000 });
   for (let i = 0; i < 80; i++) {
+    if (i === 2) assert.equal(await local.runs(), 1, "the local one");
     await tick(f);
     const { rows } = await f.pool.query(
       "UPDATE lux_records SET data=data||'{\"state\":\"completed\"}' WHERE kind='run' AND data->>'execution'='openai_hosted' AND data->>'state'<>'completed' RETURNING id",
@@ -131,7 +135,10 @@ async function checkFullPlatform(t: TestContext, f: Fixture) {
     "SELECT count(*)::int AS n FROM lux_records WHERE kind='agent' AND data ? 'lastScheduleSkipReason' AND data->>'execution'='openai_hosted'",
   );
   assert.equal(rows[0].n, 0, "nobody was skipped");
-  for (const w of all.slice(0, 80)) assert.equal(await w.runs(), 1);
+  // Three are admitted side by side, so the next ones can overtake by a minute.
+  for (const [i, w] of all.entries())
+    if (i < 156 || i > 163)
+      assert.equal(await w.runs(), i < 156 ? 1 : 0, `schedule ${i}`);
 }
 
 async function checkNext(t: TestContext, f: Fixture) {
@@ -359,7 +366,7 @@ async function checkAlert(t: TestContext, f: Fixture) {
     await w.store.update("agent", id, { nextRunAt: at.due - 30 * MINUTE });
     if (!full) await w.finish();
     await captureScheduleWaits(f.pool, at.now);
-    await queueTurns(at.now, at.now + 3000);
+    await runScheduleQueue(at.now);
     assert.equal(
       (await w.read(id)).skippedScheduledRuns,
       full ? 1 : 2,

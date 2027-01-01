@@ -2,14 +2,9 @@
 // workers need no provider, and no provider session is created for the others.
 import { randomUUID } from "node:crypto";
 import type { TestContext } from "node:test";
-import {
-  AutomationLookupError,
-  runScheduleBatch,
-  withAutomationDispatch,
-} from "../src/automation-grants.ts";
-import { queueTurns } from "../src/dispatch.ts";
+import { withAutomationDispatch } from "../src/automation-grants.ts";
+import { runScheduleQueue } from "../src/dispatch.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
-import { enqueueScheduled } from "../src/hosted-runs.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { captureScheduleWaits } from "../src/schedule-waits.ts";
 import { seal } from "../src/secrets.ts";
@@ -160,19 +155,5 @@ export async function delegate(w: Workspace, id: string, actor: string) {
 export async function tick(f: Fixture) {
   const captured = Date.now();
   await captureScheduleWaits(f.pool, captured);
-  const rows = await queueTurns(captured, captured + 3000);
-  await withAutomationDispatch(() =>
-    runScheduleBatch(rows, captured + 9000, (row) =>
-      enqueueScheduled(
-        new PostgresStore(row.owner, f.pool),
-        row.id,
-        false,
-        undefined,
-        captured,
-      ).catch((error) => {
-        if (!(error instanceof AutomationLookupError)) throw error;
-      }),
-    ),
-  );
-  return rows;
+  return withAutomationDispatch(() => runScheduleQueue(captured));
 }

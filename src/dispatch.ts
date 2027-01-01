@@ -340,12 +340,42 @@ async function endScheduleWaits(captured: number, deadline: number) {
   );
 }
 
-// The schedules that this tick checks, in order.
-export async function queueTurns(captured: number, deadline: number) {
-  await endScheduleWaits(captured, deadline).catch((error) =>
+// Start what this tick recorded and has room for.
+export async function runScheduleQueue(captured: number, started = Date.now()) {
+  await endScheduleWaits(captured, started + 3000).catch((error) =>
     log.error("Ended waits need another attempt.", error),
   );
-  return queuedSchedules(captured);
+  const rows = await queuedSchedules(captured);
+  // A slow GitHub response can cost this batch at most one second.
+  const signal = AbortSignal.timeout(1000);
+  const served = new Set<string>();
+  // Leave the last second before the admission deadline for waiting starts.
+  await runScheduleBatch(rows, started + 9000, async ({ owner, id, turn }) => {
+    const store = new PostgresStore(owner);
+    const result = await enqueueScheduled(
+      store,
+      id,
+      false,
+      signal,
+      captured,
+    ).catch((error) => {
+      // A failure leaves this schedule due for the next dispatch.
+      withLogContext({ owner }, () =>
+        log.error("A scheduled start needs another attempt.", id, error),
+      );
+    });
+    if (turn && result !== "full") served.add(owner);
+  });
+  // Mark all waits of a workspace, because the one that started leaves the
+  // queue. Without a hosted place there was no turn, so its place stays.
+  await database().query(
+    `UPDATE lux_schedule_waits w SET turn_at=$1 FROM (
+       SELECT owner,agent_id FROM lux_schedule_waits WHERE owner=ANY($2)
+       FOR UPDATE SKIP LOCKED) free
+     WHERE w.owner=free.owner AND w.agent_id=free.agent_id`,
+    [captured, [...served]],
+  );
+  return rows;
 }
 
 // Give every workspace a turn before any gets a second. The one waiting longest
@@ -354,7 +384,11 @@ export async function queueTurns(captured: number, deadline: number) {
 // is not confirmed yet, then to those known to be stuck. The former also get a few
 // checks of their own, as companies whose directory fails can fill every turn.
 export async function queuedSchedules(captured: number) {
-  const result = await database().query<{ owner: string; id: string }>(
+  const result = await database().query<{
+    owner: string;
+    id: string;
+    turn: boolean;
+  }>(
     `${scheduleQueuesSql(`(data->>'nextRunAt')::bigint<=$1 AND EXISTS (
        SELECT FROM lux_schedule_waits w
        WHERE w.owner=lux_records.owner AND w.agent_id=lux_records.id AND w.checked_at=$1)`)}, turns AS (
@@ -362,32 +396,30 @@ export async function queuedSchedules(captured: number) {
          coalesce(max(turn_at),min(observed_since) FILTER (WHERE checked_at=$1)) AS since
        FROM lux_schedule_waits GROUP BY owner
      ), ranked AS (
-       SELECT owner,id,place,CASE WHEN NOT (blocked OR uncertain OR slot>slots) THEN 0
+       SELECT owner,id,hosted,place,CASE WHEN NOT (blocked OR uncertain OR slot>slots) THEN 0
          WHEN (branch_busy OR uncertain) AND branch_wait IS NOT TRUE THEN 1 ELSE 2 END AS kind
        FROM queues
      ), lined AS (
-       SELECT r.owner,r.id,kind,row_number() OVER (PARTITION BY kind ORDER BY
-         -- A turn that found no slot leaves many workspaces with the same turn.
-         -- The oldest time goes first among them. Checks are drawn by lot, or
-         -- the same failing directories would take them every time.
+       SELECT r.owner,r.id,kind,hosted,row_number() OVER (PARTITION BY kind ORDER BY
+         -- Checks are drawn by lot, or the same failing directories would take
+         -- them every time.
          CASE WHEN kind=0 THEN place END,CASE WHEN kind=0 THEN since END,
          CASE WHEN kind=0 THEN last END NULLS FIRST,CASE WHEN kind=0 THEN due_at END,
          md5(r.id||$1::text)) AS line
        FROM ranked r JOIN turns t ON t.owner=r.owner
        JOIN lux_schedule_waits w ON w.owner=r.owner AND w.agent_id=r.id
-     ), picks AS MATERIALIZED (
-       SELECT * FROM lined WHERE kind=1 AND line<=$7
+     ), fitted AS (
+       -- Hosted schedules keep their place while the platform is full. Try a few
+       -- more than fit, in case some fail, and leave turns for other workers.
+       SELECT owner,id,line,CASE WHEN kind=0 AND hosted AND count(*) FILTER (WHERE hosted)
+         OVER (PARTITION BY kind ORDER BY line)>hosted_free+10 THEN 2 ELSE kind END AS kind
+       FROM lined CROSS JOIN platform
+     ), picks AS (
+       SELECT * FROM fitted WHERE kind=1 AND line<=$7
        UNION ALL
-       (SELECT * FROM lined WHERE kind<>1 OR line>$7 ORDER BY kind,line LIMIT $2)
-     ), taken AS (
-       -- Mark all its waits, because the one that starts now leaves the queue.
-       UPDATE lux_schedule_waits w SET turn_at=$1 FROM (
-         SELECT owner,agent_id FROM lux_schedule_waits
-         WHERE owner IN (SELECT owner FROM picks WHERE kind=0)
-         FOR UPDATE SKIP LOCKED) free
-       WHERE w.owner=free.owner AND w.agent_id=free.agent_id
+       (SELECT * FROM fitted WHERE kind<>1 OR line>$7 ORDER BY kind,line LIMIT $2)
      )
-     SELECT owner,id FROM picks ORDER BY kind,line`,
+     SELECT owner,id,kind=0 AS turn FROM picks ORDER BY kind,line`,
     [
       captured,
       20,
@@ -759,38 +791,27 @@ async function dispatchCurrent(
       log.error(`Expired ${name} cleanup needs another attempt.`, error);
     }
   if (startWork) {
-    const queue = scheduleQueueEnabled();
-    const scheduled: {
-      owner: string;
-      id: string;
-      defer?: boolean;
-      standby?: boolean;
-      directory?: boolean;
-    }[] = !queue
-      ? await dueSchedules(Math.floor(started / 60000))
-      : captured
-        ? await queueTurns(captured, started + 3000)
-        : [];
-    // A slow GitHub response can cost this batch at most one second.
-    const signal = AbortSignal.timeout(1000);
-    // Leave the last second before the admission deadline for waiting starts.
-    await runScheduleBatch(scheduled, started + 9000, async (row) => {
-      const store = new PostgresStore(row.owner);
-      try {
-        await enqueueScheduled(
-          store,
-          row.id,
-          row.defer,
-          signal,
-          queue ? captured : undefined,
-        );
-      } catch (error) {
-        // A failure leaves this schedule due for the next dispatch.
-        withLogContext({ owner: row.owner }, () =>
-          log.error("A scheduled start needs another attempt.", row.id, error),
-        );
-      }
-    });
+    if (!scheduleQueueEnabled()) {
+      const scheduled = await dueSchedules(Math.floor(started / 60000));
+      // A slow GitHub response can cost this batch at most one second.
+      const signal = AbortSignal.timeout(1000);
+      // Leave the last second before the admission deadline for waiting starts.
+      await runScheduleBatch(scheduled, started + 9000, async (row) => {
+        const store = new PostgresStore(row.owner);
+        try {
+          await enqueueScheduled(store, row.id, row.defer, signal);
+        } catch (error) {
+          // A failure leaves this schedule due for the next dispatch.
+          withLogContext({ owner: row.owner }, () =>
+            log.error(
+              "A scheduled start needs another attempt.",
+              row.id,
+              error,
+            ),
+          );
+        }
+      });
+    } else if (captured) await runScheduleQueue(captured, started);
     await processRunAdmissions(20, started + 10000);
   }
   if (startWork) {

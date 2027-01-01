@@ -404,6 +404,7 @@ export function endScheduleWait(
   });
 }
 
+// Returns "full" when only a hosted place was missing.
 export async function enqueueScheduled(
   store: PostgresStore,
   agentId: string,
@@ -411,7 +412,7 @@ export async function enqueueScheduled(
   signal?: AbortSignal,
   // When this tick recorded the waits. Only the schedule queue sets it.
   captured?: number,
-) {
+): Promise<"full" | void> {
   const lookup = { agentId: defer ? undefined : agentId, signal };
   return admissionTransaction(store, lookup, async () => {
     const saved = await store.get("agent", agentId);
@@ -546,7 +547,7 @@ export async function enqueueScheduled(
         : undefined;
       if (retry) {
         await store.update("agent", agentId, retry);
-        return;
+        return full && error.reason === "hosted_capacity" ? "full" : undefined;
       }
       logFailure("A scheduled run could not start", error, {
         owner: store.owner,
