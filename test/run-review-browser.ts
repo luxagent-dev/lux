@@ -13,6 +13,7 @@ import { agentSchema, projectSchema } from "../src/domain.ts";
 import { createLux } from "./local-server.ts";
 import { seedRunState } from "./run-fixture.ts";
 import { checkPage } from "./ui-audit.ts";
+import { innerSpace } from "./inner-space.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "lux-run-review-"));
 const output = "test-results/run-review";
@@ -164,14 +165,38 @@ try {
     await page.getByRole("button", { name: /Estimated cost/ }).click();
     await spend.waitFor();
     assert.equal(
-      await spend.getByText("$0.17 of $2.00 limit", { exact: true }).count(),
+      await spend.getByText("$0.1675 of $2.00 limit", { exact: true }).count(),
       1,
+    );
+    const costs = page.getByRole("dialog", { name: "Run cost", exact: true });
+    assert((await innerSpace(costs)) >= 12, "The costs touch the edge");
+    // The limit is in the meter, so no other line repeats it.
+    assert.equal(await costs.getByText("$2.00").count(), 1);
+    assert.deepEqual(
+      await costs
+        .locator("dl > div")
+        .evaluateAll((lines) =>
+          lines.map((line) => [
+            line.querySelector("dt")!.textContent,
+            line.querySelector("dd")!.textContent,
+          ]),
+        ),
+      [
+        ["OpenAI, paid by you", "$0.1675"],
+        ["Worker, paid by Lux", "$0.0000"],
+        ["Input tokens", "252,133"],
+        ["Cached input tokens", "212,922"],
+        ["Output tokens", "4,633"],
+      ],
     );
     assert.equal(
       await page.locator(".run-cost-meter").getAttribute("data-spend"),
       "low",
     );
     await page.keyboard.press("Escape");
+    await spend.waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: /Estimated cost/ }).click();
+    await costs.getByRole("button", { name: "Close Run cost" }).click();
     await spend.waitFor({ state: "hidden" });
     assert.equal(await page.getByText("Awaiting verification").count(), 0);
     assert.equal(await page.getByText("Review finding").count(), 0);

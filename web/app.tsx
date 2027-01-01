@@ -3,7 +3,6 @@ import { navigationItems } from "./navigation-items.ts";
 import { Readout } from "./uiarc/animated-counter/animated-counter";
 import { FindingActivity } from "./finding-activity";
 import { createPortal } from "react-dom";
-import { Popover } from "./arc/popover.tsx";
 import { RunFindings, RunSeverity } from "./run-findings.tsx";
 import { InfoIcon } from "./icons.tsx";
 import { InlineId, VisibleSidebarProject } from "./ui";
@@ -8558,119 +8557,111 @@ function RunCostSummary({ cost, final }: { cost: CostReport; final: boolean }) {
   const label = unknown
     ? "Cost unknown"
     : `${settled ? "Charged" : "Estimated cost"} ${amount}`;
+  const [open, setOpen] = useState(false);
+  const spent = settled
+    ? cost.prepaid!.chargedMicros || 0
+    : cost.totalEstimatedMicros;
+  const name = settled ? "Charged" : "Estimated cost";
+  const metered = !unknown && !!cost.budgetMicros;
+  const notes = [
+    ...(settled
+      ? ["Paid from prepaid credits."]
+      : !unknown && cost.status === "pending"
+        ? ["Run or billing data is still pending."]
+        : []),
+    ...cost.unknown.filter(
+      (item) => !/^(Provider bills|Model prices) /.test(item),
+    ),
+  ];
   return (
-    <Popover>
-      <Popover.Trigger className="run-cost-trigger">
+    <Dialog.Root open={open} onOpenChange={setOpen}>
+      <Dialog.Trigger type="button" className="run-cost-trigger">
         {label}
         {pending ? " (Billing pending)" : ""} <InfoIcon size={16} />
-      </Popover.Trigger>
-      <Popover.Content label="Cost breakdown" wide>
-        {!unknown && cost.budgetMicros ? (
-          <SpendMeter
-            className="run-cost-meter"
-            label={settled ? "Charged" : "Estimated cost"}
-            value={`${amount} of ${dollars(cost.budgetMicros)} limit`}
-            spent={
-              settled
-                ? cost.prepaid!.chargedMicros || 0
-                : cost.totalEstimatedMicros
-            }
-            limit={cost.budgetMicros}
-          />
-        ) : null}
-        <RunCostCard cost={cost} />
-        <Popover.Close render={<Button variant="secondary">Close</Button>} />
-      </Popover.Content>
-    </Popover>
+      </Dialog.Trigger>
+      <DialogFrame
+        id="run-cost-dialog"
+        title="Run cost"
+        onClose={() => setOpen(false)}
+      >
+        <div className="run-cost">
+          {metered ? (
+            <SpendMeter
+              className="run-cost-meter"
+              label={name}
+              value={`${exactDollars(spent)} of ${dollars(cost.budgetMicros!)} limit`}
+              spent={spent}
+              limit={cost.budgetMicros!}
+            />
+          ) : null}
+          <dl className="run-cost-facts">
+            {metered ? null : (
+              <CostFact
+                label={name}
+                value={unknown ? "Unknown" : exactDollars(spent)}
+              />
+            )}
+            {!metered && cost.budgetMicros !== null ? (
+              <CostFact
+                label="Projected cost limit"
+                value={dollars(cost.budgetMicros)}
+              />
+            ) : null}
+            <CostFact
+              label={
+                cost.model.payer === "lux"
+                  ? "Model use, paid by Lux"
+                  : cost.markupPercent
+                    ? `Model use, including ${cost.markupPercent}% markup`
+                    : "OpenAI, paid by you"
+              }
+              value={exactDollars(cost.model.estimatedMicros)}
+            />
+            {cost.externalWorker ? null : (
+              <CostFact
+                label={`Worker, paid by ${cost.worker.payer === "customer" ? "you" : "Lux"}`}
+                value={exactDollars(cost.worker.estimatedMicros)}
+              />
+            )}
+            {cost.sandbox?.estimatedMicros ? (
+              <CostFact
+                label={`Hosted sandbox, paid by ${cost.sandbox.payer === "lux" ? "Lux" : "you"}`}
+                value={exactDollars(cost.sandbox.estimatedMicros)}
+              />
+            ) : null}
+            <CostFact
+              label="Input tokens"
+              value={cost.tokens.input.toLocaleString()}
+            />
+            <CostFact
+              label="Cached input tokens"
+              value={cost.tokens.cachedInput.toLocaleString()}
+            />
+            <CostFact
+              label="Output tokens"
+              value={cost.tokens.output.toLocaleString()}
+            />
+          </dl>
+          {cost.externalWorker ? (
+            <p className="hint">Customer host compute is billed separately.</p>
+          ) : null}
+          {notes.map((note) => (
+            <p className="hint" key={note}>
+              {note}
+            </p>
+          ))}
+        </div>
+      </DialogFrame>
+    </Dialog.Root>
   );
 }
 
-function RunCostCard({ cost }: { cost: CostReport }) {
+function CostFact({ label, value }: { label: string; value: string }) {
   return (
-    <section className="run-cost-card" aria-label="Run cost">
-      <div>
-        <h3>{cost.prepaid?.settledAt ? "Run charge" : "Run cost estimate"}</h3>
-        <strong>
-          {cost.prepaid?.settledAt
-            ? exactDollars(cost.prepaid.chargedMicros || 0)
-            : cost.meteringUnknown || cost.status === "incomplete"
-              ? "Unknown"
-              : exactDollars(cost.totalEstimatedMicros)}
-        </strong>
-        <p>
-          {cost.prepaid?.settledAt
-            ? "Paid from prepaid credits."
-            : cost.meteringUnknown || cost.status === "incomplete"
-              ? "Some usage is missing. The final cost is unknown."
-              : cost.status === "pending"
-                ? "Run or billing data is still pending."
-                : "This is not an invoice charge."}
-        </p>
-      </div>
-      <div>
-        <p>
-          {cost.model.payer === "lux"
-            ? "Model use, paid by Lux"
-            : cost.markupPercent
-              ? `Model use, including ${cost.markupPercent}% markup`
-              : "OpenAI, paid by you"}
-          :{" "}
-          <Readout
-            value={cost.model.estimatedMicros}
-            text={exactDollars(cost.model.estimatedMicros)}
-          />
-        </p>
-        <p>
-          {cost.externalWorker ? (
-            "Customer host compute is billed separately."
-          ) : (
-            <>
-              Worker, paid by {cost.worker.payer === "customer" ? "you" : "Lux"}
-              :{" "}
-              <Readout
-                value={cost.worker.estimatedMicros}
-                text={exactDollars(cost.worker.estimatedMicros)}
-              />
-            </>
-          )}
-        </p>
-        {cost.sandbox?.estimatedMicros ? (
-          <p>
-            Hosted sandbox, paid by{" "}
-            {cost.sandbox.payer === "lux" ? "Lux" : "you"}:{" "}
-            <Readout
-              value={cost.sandbox.estimatedMicros}
-              text={exactDollars(cost.sandbox.estimatedMicros)}
-            />
-          </p>
-        ) : null}
-        <p>
-          <Readout
-            value={cost.tokens.input}
-            text={cost.tokens.input.toLocaleString()}
-          />{" "}
-          input tokens,{" "}
-          <Readout
-            value={cost.tokens.cachedInput}
-            text={cost.tokens.cachedInput.toLocaleString()}
-          />{" "}
-          cached input tokens,{" "}
-          <Readout
-            value={cost.tokens.output}
-            text={cost.tokens.output.toLocaleString()}
-          />{" "}
-          output tokens
-        </p>
-        {cost.budgetMicros !== null ? (
-          <p>Projected cost limit: {dollars(cost.budgetMicros)}</p>
-        ) : null}
-        {cost.unknown
-          .filter((item) => !item.startsWith("Provider bills"))
-          .map((item) => (
-            <p key={item}>{item}</p>
-          ))}
-      </div>
-    </section>
+    <div>
+      <dt>{label}</dt>
+      <dd>{value}</dd>
+    </div>
   );
 }
 

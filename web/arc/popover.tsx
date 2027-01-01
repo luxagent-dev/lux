@@ -50,5 +50,4 @@ function Content({
 export const Popover = Object.assign(Root, {
   Trigger: Base.Trigger,
   Content,
-  Close: Base.Close,
 });

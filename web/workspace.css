@@ -870,8 +870,7 @@ label[for="contract-file"] {
 .cost-summary {
   margin-bottom: var(--space-6);
 }
-.cost-summary h3,
-.run-cost-card h3 {
+.cost-summary h3 {
   margin: 0 0 var(--space-2);
   font-size: var(--text-lg);
   font-weight: var(--font-weight-medium);
@@ -1242,33 +1241,6 @@ label[for="contract-file"] {
 .back svg {
   width: 14px;
   height: 14px;
-}
-.run-cost-card {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-  gap: var(--space-6);
-  padding: var(--space-4);
-  margin-bottom: var(--space-4);
-  border: 1px solid var(--color-kumo-line);
-  border-radius: var(--radius-md);
-  background: var(--color-kumo-base);
-}
-.run-cost-card strong {
-  display: block;
-  font-size: var(--text-2xl);
-  font-weight: var(--font-weight-medium);
-  color: var(--color-kumo-contrast);
-}
-.run-cost-card p {
-  margin: var(--space-1) 0 0;
-  color: var(--color-kumo-subtle);
-  font-size: var(--text-xs);
-}
-@media (max-width: 640px) {
-  .run-cost-card {
-    grid-template-columns: 1fr;
-    gap: var(--space-4);
-  }
 }
 .detail-grid {
   display: grid;
@@ -11673,9 +11645,6 @@ input[type="search"]::-webkit-search-cancel-button {
   gap: var(--space-2);
   align-items: center;
 }
-  /* The dots are centered under the state's icon: its half width and the space
-     to its right, less half of this button. */
-  right: calc(var(--space-4) + var(--space-half) + var(--space-2) - var(--u));
 .finding-queue .severity-mark {
   gap: var(--space-2);
   flex: none;
@@ -11707,6 +11676,9 @@ input[type="search"]::-webkit-search-cancel-button {
   padding-inline-end: var(--space-half);
 }
 .finding-queue .finding-list-row > .control-tooltip {
+  /* The dots are centered under the state's icon: its half width and the space
+     to its right, less half of this button. */
+  right: calc(var(--space-4) + var(--space-half) + var(--space-2) - var(--u));
   bottom: calc(var(--space-3) + var(--space-2) - var(--space-px));
 }
 .finding-queue .inbox-feedback {
@@ -15427,13 +15399,31 @@ body input[type="number"]::-webkit-outer-spin-button {
   border-radius: var(--radius-sm);
   background: var(--color-bg-selected);
 }
-.arc-popover .run-cost-card {
-  grid-template-columns: minmax(0, 1fr);
-  padding-inline: 0;
+.run-cost,
+.run-cost-facts {
+  display: grid;
+  gap: var(--space-4);
+}
+.run-cost-facts {
+  gap: var(--space-2);
   margin: 0;
-  border: 0;
-  background: transparent;
-  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.run-cost-facts > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+.run-cost-facts dt {
+  color: var(--color-kumo-subtle);
+}
+.run-cost-facts dd {
+  margin: 0;
+  text-align: right;
+}
+.run-cost > .hint {
+  margin: 0;
 }
 @media (max-width: 1023px) {
   .run-cost-trigger {
