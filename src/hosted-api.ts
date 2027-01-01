@@ -2291,7 +2291,7 @@ async function handleHostedAPI(
     const prepared = await prepareVerification(
       store,
       fixFinding,
-      await launchDefaults(store),
+      launchDefaults(store),
       minutes === null
         ? undefined
         : verificationMinutesSchema.parse(Number(minutes)),
