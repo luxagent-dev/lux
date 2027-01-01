@@ -11,6 +11,7 @@ import {
 } from "./workspace-request.ts";
 import type { WorkspaceRequest } from "./workspace-request.ts";
 import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
+import { allSettled } from "./settled.ts";
 import {
   rememberIdentityCheck,
   rememberedIdentityCheck,
@@ -147,13 +148,13 @@ export async function workspaceSsoAPI(
     const target = new PostgresStore(input.workspace, store.pool);
     if (!recovery) {
       const binding = ssoBindingInput.parse(input);
-      const provider = await connection(
-        binding.connectionId,
-        binding.organizationId,
-      );
-      const org = await clerkClient().organizations.getOrganization({
-        organizationId: binding.organizationId,
-      });
+      // What is wrong with the connection is reported first.
+      const [provider, org] = await allSettled([
+        connection(binding.connectionId, binding.organizationId),
+        clerkClient().organizations.getOrganization({
+          organizationId: binding.organizationId,
+        }),
+      ]);
       ensure(
         org.privateMetadata.luxWorkspaceOwner === input.workspace,
         "The identity organization must be bound to this Lux workspace in Clerk private metadata.",
