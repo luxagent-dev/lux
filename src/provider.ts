@@ -1,3 +1,4 @@
+import { removePublisherSettings } from "./publisher-environment.ts";
 import { artifactInventory } from "./artifact-inventory.ts";
 import type { ManagedSession, ManagedTurn } from "./managed-session.ts";
 import { cliRuntime } from "./cli-runtime.ts";
@@ -376,7 +377,7 @@ export class AgentsAPI {
             : []),
         ],
         env: {
-          ...access.credentials,
+          ...removePublisherSettings({ ...access.credentials }),
           ...browser.environment.env,
           ...(login
             ? {

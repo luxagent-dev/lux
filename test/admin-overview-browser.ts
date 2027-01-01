@@ -79,8 +79,8 @@ await githubAnswers("ok");
 
 const pool = new Pool({ connectionString: url });
 await migrate(pool);
-const adminId = `user_admin_${randomUUID()}`;
-const userId = `user_${randomUUID()}`;
+const adminId = `user_token_journey_${randomUUID()}`;
+const userId = `user_token_other_${randomUUID()}`;
 // Runs from the last hour for the runs chart: two failed, one in progress.
 for (let index = 0; index < 14; index++)
   await pool.query(
@@ -163,6 +163,8 @@ const encryptionKey = randomBytes(32).toString("base64");
 const child = spawn(
   process.execPath,
   [
+    "--import",
+    "./test/openai-fixture.ts",
     "--import",
     "./test/axiom-fixture.ts",
     "--import",
@@ -364,7 +366,34 @@ try {
   const desktop: BrowserContext = await context(adminId);
   const page = await desktop.newPage();
   watch(page);
-  await page.goto(`${origin}/admin`);
+  for (const account of [adminId, userId]) {
+    const session = account === adminId ? desktop : await context(account);
+    const dashboard = account === adminId ? page : await session.newPage();
+    await dashboard.goto(origin);
+    await dashboard
+      .getByRole("button", { name: "Personal", exact: true })
+      .click();
+    const settings = dashboard.getByRole("menuitem", {
+      name: "Workspace settings",
+    });
+    await settings.waitFor();
+    const admin = dashboard.getByRole("menuitem", {
+      name: "Admin",
+      exact: true,
+    });
+    if (account === adminId) {
+      assert.equal(await admin.count(), 1);
+      assert.equal(
+        await settings.evaluate((node) => node.nextElementSibling?.textContent),
+        "Admin",
+      );
+      await admin.press("Enter");
+      await dashboard.waitForURL(`${origin}/admin`);
+    } else {
+      assert.equal(await admin.count(), 0);
+      await session.close();
+    }
+  }
   await headline(page).filter({ hasText: HEALTHY }).waitFor();
   const facts = (await page.locator(".overview-status").textContent())!;
   assert.match(
@@ -404,7 +433,13 @@ try {
   assert.notEqual(first, second, "The time axis did not move.");
   passed("time axis streams", `${first} -> ${second}`);
 
-  // A refresh lands without reloading the page.
+  // Let one live refresh land, then keep that sample for the comparisons.
+  const polling = "**/api/operator/overview?window=1h";
+  let sample: string | undefined;
+  await page.route(polling, async (route) => {
+    sample ??= await (await route.fetch()).text();
+    await route.fulfill({ contentType: "application/json", body: sample });
+  });
   const loaded = await page
     .locator("main.overview")
     .getAttribute("data-generated-at");
@@ -505,6 +540,50 @@ try {
     "End selects the newest bucket; Escape clears it",
   );
 
+  // Inspect the right edge from a lower track without reframing the bars.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector(".overview-requests svg g[clip-path] > g")
+        ?.getAttribute("transform") === "translate(0 0)",
+  );
+  const lower = page.locator(".overview-chart").last();
+  await lower.evaluate((node) => node.scrollIntoView({ block: "center" }));
+  const geometry = () =>
+    page.evaluate(() => {
+      const box = (selector: string) => {
+        const { x, y, width, height } = document
+          .querySelector(selector)!
+          .getBoundingClientRect();
+        return { x, y, width, height };
+      };
+      return {
+        scrollX,
+        scrollY,
+        scale: visualViewport?.scale,
+        width: document.documentElement.scrollWidth,
+        chart: box(".overview-requests .overview-chart"),
+        bar: box(".overview-requests .overview-bar"),
+      };
+    });
+  const resting = await geometry();
+  const rect = (await lower.boundingBox())!;
+  await page.mouse.move(rect.x + rect.width - 2, rect.y + rect.height / 2);
+  await tooltip.waitFor();
+  assert.deepEqual(await geometry(), resting);
+  await page.mouse.move(0, 0);
+  await tooltip.waitFor({ state: "hidden" });
+  await lower.focus();
+  await page.keyboard.press("End");
+  await tooltip.waitFor();
+  assert.deepEqual(await geometry(), resting);
+  await page.keyboard.press("Escape");
+  await tooltip.waitFor({ state: "hidden" });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.unroute(polling);
+
   // A check is one tier in one exact UTC bucket. Empty full checks are
   // common between deployments, even when the site is healthy.
   const site = page.getByRole("slider", {
@@ -563,6 +642,38 @@ try {
   await headline(quiet).filter({ hasText: HEALTHY }).waitFor();
   // Idle time counts from hydration, so the clock must not jump before it.
   await hydrated(quiet);
+  // A refresh can add intervals while the plot is frozen. End must reveal
+  // the newest highlight even when it was beyond the old right edge.
+  const track = quiet.locator(".overview-chart").last();
+  await track.focus();
+  await quiet.keyboard.press("End");
+  await quiet.locator(".admin-interactive").waitFor();
+  const later = (iso: string) =>
+    new Date(Date.parse(iso) + 120000).toISOString();
+  const next = {
+    ...overview,
+    start: later(overview.start),
+    end: later(overview.end),
+    generatedAt: later(overview.generatedAt),
+  };
+  await quiet.route(
+    "**/api/operator/overview?*",
+    (route) => route.fulfill({ json: next }),
+    { times: 1 },
+  );
+  await quiet.clock.fastForward("00:20");
+  await quiet
+    .locator(`main[data-generated-at="${next.generatedAt}"]`)
+    .waitFor();
+  await quiet.keyboard.press("End");
+  await track.locator(".overview-hover").waitFor();
+  const lastInterval = (await track.locator(".overview-hover").boundingBox())!;
+  const plot = (await track.boundingBox())!;
+  assert(
+    lastInterval.x < plot.x + plot.width,
+    "End selected a hidden interval",
+  );
+  await quiet.keyboard.press("Escape");
   const heading = quiet.locator(".admin-heading");
   const notice = heading.getByRole("status");
   assert.equal(await heading.getByText("Live", { exact: true }).count(), 0);

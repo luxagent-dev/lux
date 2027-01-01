@@ -46,6 +46,8 @@ const passing = {
     'test("fresh",async()=>{assert.equal(globalThis.leaked,undefined);globalThis.leaked=true;process.env.LEAKED="yes";});',
   "own-state-too":
     'test("fresh",async()=>{assert.equal(globalThis.leaked,undefined);assert.equal(process.env.LEAKED,undefined);globalThis.leaked=true;process.env.LEAKED="yes";});',
+  "server-settings":
+    'test("publisher",()=>{assert(!Object.keys(process.env).some(name=>name.startsWith("LUX_QA_")))})',
   "local-settings":
     'test("env",()=>{assert.equal(process.env.PLANTED_SETTING,undefined);assert.equal(execFileSync(process.execPath,["-p","process.env.PLANTED_SETTING"],{encoding:"utf8"}).trim(),"undefined")});',
   "node-children":
@@ -66,7 +68,10 @@ test("every planted failure turns the unit suite red under Bun", async () => {
 const wait=(ms)=>new Promise((done)=>setTimeout(done,ms));
 ${body}\n`,
       );
-    const env: NodeJS.ProcessEnv = { ...process.env };
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      LUX_QA_GITHUB_TOKEN: "offline-publisher",
+    };
     for (const name of [
       "NODE_TEST_CONTEXT",
       "GITHUB_SHA",

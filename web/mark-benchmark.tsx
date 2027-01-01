@@ -8,7 +8,7 @@ import { Select } from "./arc/select.tsx";
 const options = {
   confirmed: "Confirmed",
   false_positive: "False positive",
-  unchecked: "Unchecked",
+  unchecked: "Automatic",
   out: "Leave out",
 };
 type Choice = keyof typeof options;

@@ -1,3 +1,4 @@
+import { removePublisherSettings } from "../src/publisher-environment.ts";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, writeFile, open, rm } from "node:fs/promises";
@@ -137,8 +138,7 @@ export function localEnvironment(
     .digest("hex");
   const runtimeUrl = `postgresql://lux_runtime:${runtimePassword}@127.0.0.1:${saved.databasePort}/lux_local`;
   return {
-    ...process.env,
-    ...clerk,
+    ...removePublisherSettings({ ...process.env, ...clerk }),
     // These values override any production .env file that Next.js loads.
     LUX_RUNTIME: "local",
     LUX_LOCAL_INSTANCE: saved.instance,
@@ -633,6 +633,7 @@ export async function stop() {
   );
 }
 export async function main(action = process.argv[2] || "up") {
+  removePublisherSettings(process.env);
   if (action === "help") {
     console.log(`Local Lux uses the production Next.js app, PostgreSQL, encrypted S3 storage, and the production worker in Podman.
 
