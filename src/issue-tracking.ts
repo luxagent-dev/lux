@@ -40,6 +40,7 @@ import {
 } from "./workspace-request.ts";
 import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
 import { workspacePolicy } from "./workspace-policy.ts";
+import { allSettled } from "./settled.ts";
 import {
   issueActionInput,
   issueSettingsInput,
@@ -359,8 +360,18 @@ export async function previewIssue(
   id: string,
   findingId: string,
 ) {
-  const route = await issueRoute(store, id);
-  const f = await store.get("finding", findingId);
+  const [route, f, { rows }] = await allSettled([
+    issueRoute(store, id),
+    store.get("finding", findingId),
+    store.query(
+      `SELECT ${findingIsFixedSql} AS fixed,${confirmed} AS confirmed,l.issue_identifier AS linear,l.issue_url AS "linearUrl",j.issue_key AS jira,j.issue_url AS "jiraUrl",
+    a.team_id AS "pendingTeam",b.project_key AS "pendingSpace",b.site_url AS "pendingSite",d.state AS delivery,
+    d.skipped_for='sso' AND EXISTS(SELECT FROM lux_workspace_sso WHERE owner=f.owner AND required_since IS NOT NULL) AS "skippedForSso"
+    FROM lux_records f ${joins} LEFT JOIN lux_issue_deliveries d ON d.owner=f.owner AND d.finding_id=f.id
+    WHERE f.kind='finding' AND f.owner=$1 AND f.id=$2`,
+      [store.owner, findingId],
+    ),
+  ]);
   ensure(f.projectId === id, "Finding not found.", 404);
   ensure(
     ["confirmed", "suspected"].includes(f.status) &&
@@ -370,14 +381,6 @@ export async function previewIssue(
       !f.closeReason,
     "Choose an open finding.",
     409,
-  );
-  const { rows } = await store.query(
-    `SELECT ${findingIsFixedSql} AS fixed,${confirmed} AS confirmed,l.issue_identifier AS linear,l.issue_url AS "linearUrl",j.issue_key AS jira,j.issue_url AS "jiraUrl",
-    a.team_id AS "pendingTeam",b.project_key AS "pendingSpace",b.site_url AS "pendingSite",d.state AS delivery,
-    d.skipped_for='sso' AND EXISTS(SELECT FROM lux_workspace_sso WHERE owner=f.owner AND required_since IS NOT NULL) AS "skippedForSso"
-    FROM lux_records f ${joins} LEFT JOIN lux_issue_deliveries d ON d.owner=f.owner AND d.finding_id=f.id
-    WHERE f.kind='finding' AND f.owner=$1 AND f.id=$2`,
-    [store.owner, f.id],
   );
   const row = rows[0];
   ensure(row, "Finding not found.", 404);

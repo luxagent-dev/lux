@@ -1,6 +1,10 @@
 // Waits for all of the work before it reports a failure, so nothing still runs,
 // and everything that was created is known, when cleanup starts.
-export async function allSettled<T>(work: Promise<T>[]) {
+// The first failure in the list counts, whichever came first.
+export async function allSettled<T extends readonly unknown[]>(work: {
+  [K in keyof T]: Promise<T[K]>;
+}): Promise<T>;
+export async function allSettled(work: readonly Promise<unknown>[]) {
   const results = await Promise.allSettled(work);
   return results.map((result) => {
     if (result.status === "rejected") throw result.reason;
