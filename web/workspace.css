@@ -532,7 +532,8 @@ span.frame-action {
   height: 16px;
   stroke-width: 1px;
 }
-.mobile-menu-row + .mobile-menu-row {
+.mobile-menu-row + .mobile-menu-row,
+.mobile-menu-row + .personal-trigger {
   margin-top: var(--space-2);
 }
 .mobile-menu-row svg *,
