@@ -1185,9 +1185,18 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
   if (["stopping", "cleaning"].includes(run.state))
     return finish(store, run, api);
   if (run.state === "paused" && run.budgetResume) {
-    return store.transaction(async () => {
+    // One check at a time asks the provider. The account doesn't wait for it, so
+    // the run may have been stopped when the answer is saved.
+    return store.withLock(`budget-resume:${run.id}`, async () => {
       const current = await store.get("run", run.id);
       if (!current.budgetResume || !budgetSessionAvailable(current)) return;
+      const save = (change: Partial<Run>, event?: string) =>
+        store.transaction(async () => {
+          const latest = await store.get("run", run.id);
+          if (!latest.budgetResume || !budgetSessionAvailable(latest)) return;
+          await store.update("run", run.id, change);
+          if (event) await store.event(run.id, event);
+        });
       // Hold back money for the report again, unless the raise is too small to
       // test further. Then the whole raise goes to the report.
       const limit = providerLimitCents(current);
@@ -1206,7 +1215,7 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
         )
           throw error;
         if (error.status === 404) {
-          await store.update("run", run.id, {
+          await save({
             state: "stopping",
             budgetResume: undefined,
             budgetPause: {
@@ -1218,7 +1227,7 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
           });
           return;
         }
-        await store.update("run", run.id, {
+        await save({
           budgetResume: undefined,
           error: [401, 403].includes(error.status)
             ? "Provider access was rejected. Check the key in Settings."
@@ -1226,26 +1235,28 @@ async function step(store: PostgresStore, run: Run, injectedAPI?: AgentsAPI) {
         });
         return;
       }
-      await store.update("run", run.id, {
-        state: "running",
-        budgetResume: undefined,
-        budgetPause: undefined,
-        reportRequest:
-          canTest || !reportsFindings(current)
-            ? undefined
-            : {
-                state: "requested",
-                limit: "spending",
-                at: new Date().toISOString(),
-              },
-        deadline: Math.min(
-          Date.now() + current.remainingMs!,
-          nativeRunExpiresAt(current),
-        ),
-        stopReason: undefined,
-        error: undefined,
-      });
-      await store.event(run.id, "Continued the saved session.");
+      await save(
+        {
+          state: "running",
+          budgetResume: undefined,
+          budgetPause: undefined,
+          reportRequest:
+            canTest || !reportsFindings(current)
+              ? undefined
+              : {
+                  state: "requested",
+                  limit: "spending",
+                  at: new Date().toISOString(),
+                },
+          deadline: Math.min(
+            Date.now() + current.remainingMs!,
+            nativeRunExpiresAt(current),
+          ),
+          stopReason: undefined,
+          error: undefined,
+        },
+        "Continued the saved session.",
+      );
     });
   }
   if (run.state === "pausing") {
