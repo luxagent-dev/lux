@@ -2287,14 +2287,17 @@ async function handleHostedAPI(
     /^\/api\/findings\/([a-f0-9-]{36})\/verify-fix$/,
   )?.[1];
   if (fixFinding && method === "GET") {
-    const minutes = new URL(request.url).searchParams.get("maxMinutes");
+    const choice = new URL(request.url).searchParams.get("maxMinutes");
+    // Check the choice before any read starts.
+    const minutes =
+      choice === null
+        ? undefined
+        : verificationMinutesSchema.parse(Number(choice));
     const prepared = await prepareVerification(
       store,
       fixFinding,
-      await launchDefaults(store),
-      minutes === null
-        ? undefined
-        : verificationMinutesSchema.parse(Number(minutes)),
+      launchDefaults(store),
+      minutes,
     );
     const review = fixReview(prepared);
     return send({

@@ -1,6 +1,7 @@
 import { log, withLogContext } from "./operational-logs.ts";
 import { deleteEvidenceBatch, listRunEvidence } from "./evidence-bucket.ts";
 import { database, PostgresStore } from "./postgres.ts";
+import { eachOwnerTogether } from "./settled.ts";
 import { evidenceRetentionSchema, ensure } from "./domain.ts";
 
 // The time a run's retention period counts from.
@@ -176,8 +177,9 @@ export async function deleteExpiredEvidence(
   let deleted = 0,
     requests = 0,
     attempted = 0;
-  for (const [owner, ids] of owners) {
-    if (Date.now() >= deadline) break;
+  const batches = [...owners].map(([owner, ids]) => ({ owner, ids }));
+  // Each batch waits for storage, so one account doesn't hold up the others.
+  await eachOwnerTogether(batches, deadline, async ({ owner, ids }) => {
     const store = new PostgresStore(owner);
     try {
       const removed = await store.transaction(async () => {
@@ -237,7 +239,7 @@ export async function deleteExpiredEvidence(
     } catch (error) {
       log.error("Evidence maintenance needs another attempt.", error);
     }
-  }
+  });
   let finished = !candidates.rows.length;
   if (Date.now() < deadline) {
     const replay = await database().query(

@@ -180,7 +180,6 @@ import { Sidebar, useSidebar } from "@cloudflare/kumo/components/sidebar";
 import {
   CloseIcon,
   WarningIcon,
-  AdminIcon,
   ActivityIcon,
   CommandIcon,
   DownloadIcon,
@@ -1849,6 +1848,7 @@ export function Dashboard({
       }}
       switcher={
         <WorkspaceMenu
+          operator={state?.operator}
           list={workspaces}
           error={workspaceError}
           accountEmail={accountEmail}
@@ -4050,17 +4050,6 @@ function workspaceSettingsActions(
   newInvestigation: () => void,
 ): SettingsAction[] {
   return [
-    ...(state.operator
-      ? [
-          {
-            label: "Admin",
-            icon: <AdminIcon />,
-            select: () => {
-              window.location.assign("/admin");
-            },
-          },
-        ]
-      : []),
     {
       label: "Usage and billing",
       icon: <BillingIcon />,

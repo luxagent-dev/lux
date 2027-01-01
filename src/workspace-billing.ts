@@ -1,5 +1,6 @@
 import * as z from "zod";
 import { PostgresStore } from "./postgres.ts";
+import { requireAccountNotDeleted } from "./account-status.ts";
 import { ensure } from "./domain.ts";
 import { stripe } from "./billing.ts";
 import { changeAllowance } from "./account-allowances.ts";
@@ -190,20 +191,25 @@ export async function workspaceBillingAPI(
       native = binding?.stripe_customer_id
         ? await customer(store.owner, binding.stripe_customer_id)
         : undefined;
-    return store.transaction(async () => {
+    const unchanged = async () => {
+      await requireAccountNotDeleted(store);
       const current = await profileView(store);
       ensure(
         current.revision === expectedRevision,
         "Billing details changed. Load the latest details before saving.",
         409,
       );
+      const row = native && (await billingRow(store));
+      ensure(
+        !native || row?.stripe_customer_id === native.id,
+        "Billing connection changed. Load the latest details.",
+        409,
+      );
+    };
+    // One save at a time asks Stripe. The workspace doesn't wait for it.
+    return store.withLock(`billing-details:${store.owner}`, async () => {
+      await unchanged();
       if (native) {
-        const row = await billingRow(store);
-        ensure(
-          row?.stripe_customer_id === native.id,
-          "Billing connection changed. Load the latest details.",
-          409,
-        );
         const fields = (native.invoice_settings?.custom_fields || []).filter(
           (item) => item.name !== "Purchase order",
         );
@@ -236,12 +242,15 @@ export async function workspaceBillingAPI(
           `lux-profile-${digest(store.owner + native.id + form.toString())}`,
         );
       }
-      await store.query(
-        "INSERT INTO lux_workspace_billing(owner,profile) VALUES($1,$2) ON CONFLICT(owner) DO UPDATE SET profile=$2,updated_at=now()",
-        [store.owner, profile],
-      );
-      store.noteAuditResource("billing-profile", store.owner, "update");
-      return send(await profileView(store));
+      return store.transaction(async () => {
+        await unchanged();
+        await store.query(
+          "INSERT INTO lux_workspace_billing(owner,profile) VALUES($1,$2) ON CONFLICT(owner) DO UPDATE SET profile=$2,updated_at=now()",
+          [store.owner, profile],
+        );
+        store.noteAuditResource("billing-profile", store.owner, "update");
+        return send(await profileView(store));
+      });
     });
   }
   if (path === "/api/workspace/billing/invoices" && request.method === "GET") {

@@ -80,6 +80,7 @@ export function WorkspaceMenu({
   list,
   error,
   accountEmail,
+  operator,
   settings,
   theme,
   setTheme,
@@ -89,6 +90,7 @@ export function WorkspaceMenu({
   list?: WorkspaceList;
   error?: ReturnType<typeof useRead>;
   accountEmail?: string;
+  operator?: boolean;
   /** The settings page this person's role opens first. */
   settings?: {
     label: string;
@@ -164,6 +166,11 @@ export function WorkspaceMenu({
             }}
           >
             {settings.label}
+          </Menu.Item>
+        ) : null}
+        {operator ? (
+          <Menu.Item onClick={() => window.location.assign("/admin")}>
+            Admin
           </Menu.Item>
         ) : null}
         {list || signOut ? <Menu.Separator /> : null}

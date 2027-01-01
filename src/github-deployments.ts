@@ -12,7 +12,12 @@ import {
   githubRestartPage,
 } from "./integration-workspace.ts";
 import { githubLimit } from "./github-limit.ts";
-import { requireAccountNotDeleted } from "./account-status.ts";
+import {
+  isCustomerOperation,
+  requireAccountNotDeleted,
+  withCustomerOperation,
+  withInternalCleanup,
+} from "./account-status.ts";
 import {
   createHmac,
   createSign,
@@ -382,15 +387,21 @@ export async function userAccessToken(
         : undefined,
     };
   };
-  // Most reads find a current token. Take the account lock only to refresh,
-  // so concurrent media and review requests do not wait on each other.
+  // Most reads find a current token. Only a refresh takes a lock, and it is the
+  // token's own, so the account doesn't wait for GitHub.
   const [, current] = await Promise.all([
     requireAccountNotDeleted(store),
     read(),
   ]);
   if (current.token) return current.token;
-  return store.transaction(async () => {
-    await requireAccountNotDeleted(store);
+  const name = `github-token:${store.owner}:${installationId}`;
+  // Access can end while this waits for its turn or for the answer, so check it
+  // again each time. Only the save itself isn't a change a person made.
+  const allowed = isCustomerOperation()
+    ? () => withCustomerOperation(() => requireAccountNotDeleted(store))
+    : () => requireAccountNotDeleted(store);
+  const refresh = async () => {
+    await allowed();
     // Another request may have refreshed the token while this one waited.
     const { row, token: refreshed } = await read();
     if (refreshed) return refreshed;
@@ -408,10 +419,14 @@ export async function userAccessToken(
         signal,
       );
     } catch (cause) {
+      const latest = await read();
+      if (latest.row.refresh_box !== row.refresh_box && latest.token)
+        return latest.token;
       throw new UserError("Reconnect GitHub in Settings.", 409, { cause });
     }
-    await store.query(
-      "UPDATE lux_github_installations SET access_box=$3,refresh_box=$4,expires_at=$5 WHERE owner=$1 AND installation_id=$2",
+    // Someone may have connected GitHub again meanwhile. Keep their token.
+    const saved = await store.query(
+      "UPDATE lux_github_installations SET access_box=$3,refresh_box=$4,expires_at=$5 WHERE owner=$1 AND installation_id=$2 AND refresh_box=$6 AND NOT EXISTS(SELECT FROM lux_openai_keys WHERE owner=$1 AND deleted_at IS NOT NULL)",
       [
         store.owner,
         installationId,
@@ -428,10 +443,22 @@ export async function userAccessToken(
         token.expires_in
           ? new Date(Date.now() + token.expires_in * 1000)
           : null,
+        row.refresh_box,
       ],
     );
-    return token.access_token;
-  });
+    if (saved.rowCount) return token.access_token;
+    const latest = await read();
+    await allowed();
+    ensure(latest.token, "Reconnect GitHub in Settings.", 409);
+    return latest.token;
+  };
+  const token = await withInternalCleanup(() =>
+    store.withOwnLock(name, refresh),
+  );
+  // The old token no longer works, so the new one is saved even for someone who
+  // lost access meanwhile. They don't get it.
+  await allowed();
+  return token;
 }
 
 /**

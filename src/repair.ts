@@ -224,8 +224,10 @@ export async function prepareRepair(
 export const repairRevision = (project: Snapshot["project"]) =>
   `"${project.updatedAt ?? project.createdAt}"`;
 export async function repairStatus(store: Storage, projectId: string) {
-  const project = await store.get("project", projectId);
-  const runs = await store.listRuns({ projectId, repairOnly: true });
+  const [project, runs] = await Promise.all([
+    store.get("project", projectId),
+    store.listRuns({ projectId, repairOnly: true }),
+  ]);
   const links = new Set<string>();
   const repositories = new Map<string, number[]>();
   for (const run of runs) {
@@ -236,12 +238,12 @@ export async function repairStatus(store: Storage, projectId: string) {
     repositories.set(name, numbers);
   }
   if (store instanceof PostgresStore)
-    for (const [name, numbers] of repositories) {
-      for (const publication of (
-        await reviewPublications(store, name, numbers)
-      ).values())
-        links.add(publication.run_id);
-    }
+    await Promise.all(
+      [...repositories].map(async ([name, numbers]) => {
+        const published = await reviewPublications(store, name, numbers);
+        for (const { run_id } of published.values()) links.add(run_id);
+      }),
+    );
   const expired =
     store instanceof PostgresStore
       ? await expiredReviewRuns(

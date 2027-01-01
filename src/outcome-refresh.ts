@@ -15,16 +15,30 @@ import {
   graphLimit,
 } from "./outcome-batch.ts";
 
+// Include previously linked pulls even when their ordinary check is days away.
+// Align batches with the minute cron. Spread anonymous checks over two minutes
+// per open pull, leaving room for timeline pages and other outcome work.
+function benchmarkSchedule(batch: boolean) {
+  return `SELECT p.id,p.checked_at, coalesce(date_trunc('minute',p.checked_at)
+    + ${batch ? "interval '1 minute'" : "interval '2 minutes' * count(*) OVER ()"},now()) AS due_at
+    FROM lux_benchmark_results b JOIN lux_outcome_pulls p ON p.id=b.pull_id
+    WHERE p.state='open' AND p.attempts=0 AND p.lease IS NULL
+      AND NOT p.history_due AND p.timeline_cursor IS NULL AND p.redirect_id IS NULL`;
+}
+
 // Only one mode runs. Anonymous REST gets 48 slots/hour, an explicitly
 // selected operator connection gets one GraphQL batch per minute.
 // Reserve before I/O. Crashes consume a slot and the lease expires on its own.
 // Routine future polls can wait for the next existing wake (at most six
 // hours). Keep draining a due backlog and honor retries and lost leases.
-export const outcomeDueSql = `SELECT greatest((SELECT resume_at FROM lux_outcome_budget),p.due_at)
+export const outcomeDueSql =
+  () => `SELECT greatest((SELECT resume_at FROM lux_outcome_budget),p.due_at)
  FROM (
    (SELECT due_at FROM lux_outcome_pulls WHERE due_at<=now() ORDER BY due_at,id LIMIT 1)
    UNION ALL
    (SELECT due_at FROM lux_outcome_pulls WHERE urgent OR attempts>0 OR lease IS NOT NULL ORDER BY due_at,id LIMIT 1)
+   UNION ALL
+   (SELECT due_at FROM (${benchmarkSchedule(!!process.env.LUX_OUTCOME_GITHUB_CONNECTION)}) scheduled ORDER BY due_at LIMIT 1)
  ) p`;
 type Work = {
   id: string;
@@ -479,6 +493,14 @@ export async function refreshOutcomes(
   request = fetch,
 ) {
   const connection = process.env.LUX_OUTCOME_GITHUB_CONNECTION;
+  if (Date.now() >= deadline) return;
+  // Move only eligible rows into the existing queue. Concurrent dispatchers
+  // still compete for the same leases, notification priority and budget.
+  await pool.query(`UPDATE lux_outcome_pulls p SET due_at=s.due_at
+    FROM (${benchmarkSchedule(!!connection)}) s
+    WHERE p.id=s.id AND s.due_at<=now() AND p.due_at>now()
+      AND p.lease IS NULL AND p.attempts=0 AND p.state='open'
+      AND p.checked_at IS NOT DISTINCT FROM s.checked_at`);
   if (connection && Date.now() < deadline) {
     const work = await claim(pool, true);
     if (work.length)
