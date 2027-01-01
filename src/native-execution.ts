@@ -11,7 +11,8 @@ import { isDefaultScope } from "./scope.ts";
 import { repairCheckNames, repairWorkspaceConfig } from "./repair-plan.ts";
 import * as z from "zod";
 import { ensure, selectedMcpConnections, UserError } from "./domain.ts";
-import type { PullRequestCheck, Run, Snapshot } from "./domain.ts";
+import type { Finding, PullRequestCheck, Run, Snapshot } from "./domain.ts";
+import { allSettled } from "./settled.ts";
 import type { Storage } from "./storage.ts";
 import { runFinished } from "./run-transitions.ts";
 import { reportsFindings, runLimits } from "./run-limits.ts";
@@ -114,8 +115,11 @@ export function nativeTask(run: Run) {
 export async function prepareNativeFix(
   store: Storage,
   findingId: string,
+  // The finding and its run, when the caller has just read them.
+  saved?: { occurrence: Finding; source: Run },
 ): Promise<NativeFixPreparation> {
-  const occurrence = await store.get("finding", findingId);
+  const occurrence =
+    saved?.occurrence ?? (await store.get("finding", findingId));
   const finding = occurrence.duplicateOf
     ? await store.get("finding", occurrence.duplicateOf)
     : occurrence;
@@ -126,23 +130,27 @@ export async function prepareNativeFix(
     "Only an actionable, distinct finding can be checked.",
     409,
   );
-  const source = await store.get("run", occurrence.runId);
+  const source = saved?.source ?? (await store.get("run", occurrence.runId));
   ensure(
     runFinished(source) && source.state !== "failed" && !source.uncertainWrite,
     "Finish the original run and cleanup first.",
     409,
   );
-  ensure(
-    (await store.forRun("resource", source.id)).every(
-      (r) => r.state === "complete",
-    ),
-    "Original cleanup is incomplete.",
-    409,
-  );
+  const cleanedUp = async () =>
+    ensure(
+      (await store.forRun("resource", source.id)).every(
+        (r) => r.state === "complete",
+      ),
+      "Original cleanup is incomplete.",
+      409,
+    );
   // A preview bug is checked where it was found, with the same limited access.
-  const project = source.pullRequest
-    ? source.snapshot.project
-    : await store.get("project", finding.projectId);
+  const currentProject = async () =>
+    source.pullRequest
+      ? source.snapshot.project
+      : store.get("project", finding.projectId);
+  // Unfinished cleanup is reported before a missing project.
+  const [, project] = await allSettled([cleanedUp(), currentProject()]);
   return {
     ...(source.pullRequest ? { pullRequest: source.pullRequest } : {}),
     snapshot: {
