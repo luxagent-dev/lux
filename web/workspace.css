@@ -10081,11 +10081,14 @@ code.run-log-address {
   text-decoration: underline;
   text-underline-offset: var(--space-1);
 }
-.checks {
+.checks:not(:has(> .connect-room, > .connect-loading)) {
   max-width: 1000px;
 }
 .checks-heading {
   margin-bottom: var(--space-6);
+}
+.checks-heading:has(+ .connect-room, + .connect-loading) {
+  margin-bottom: var(--space-4);
 }
 .review-source-heading h1 {
   margin: 0;

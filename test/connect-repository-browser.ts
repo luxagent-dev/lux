@@ -173,14 +173,26 @@ try {
       await page.route("**/api/reviews", (route) =>
         route.fulfill({ json: connection.offered }),
       );
+      let position: number[] | undefined;
       for (const tab of ["checks", "reviews"]) {
         await page.goto(base.origin + base.pathname + "#" + tab);
-        const panel = page.locator(".connect-main");
+        const frame = page.locator(
+          tab === "checks"
+            ? ".checks > .connect-room .connect"
+            : ".review-workspace > .connect-room .connect",
+        );
+        const panel = frame.locator(".connect-main");
         await panel
           .getByRole("heading", {
             name: role ? "GitHub isn’t connected" : "Connect GitHub",
           })
           .waitFor();
+        await page.evaluate(() => document.fonts.ready);
+        const box = await frame.boundingBox();
+        assert(box);
+        const dimensions = [box.x, box.y, box.width];
+        position ??= dimensions;
+        assert.deepEqual(dimensions, position);
         const action = panel.getByRole("button", {
           name: "Choose repositories on GitHub",
         });
