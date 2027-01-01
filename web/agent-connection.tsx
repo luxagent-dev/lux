@@ -16,7 +16,8 @@ import {
 import { permissionLabels } from "../src/customer-permissions.ts";
 import { connectionSetupPrompt } from "../src/device-connection-inputs.ts";
 import type { DeviceConnectionRequest } from "../src/device-connection-inputs.ts";
-import { DialogFrame, NativeSelect } from "./ui.tsx";
+import { NativeSelect } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 import { date, type RequestFn } from "./model.ts";
 
 type ConsentPermission = {

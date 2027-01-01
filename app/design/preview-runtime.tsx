@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Dashboard } from "../../web/app.tsx";
+import DialogExample from "../../web/dialog/dialog.example.tsx";
 import { installDemo } from "../demo/demo-intercept.ts";
 import { readSelection } from "./screens.ts";
 import { prepareSample } from "./sample.ts";
@@ -10,6 +11,7 @@ import { THEME_CHANGE_EVENT } from "../../web/theme-script.ts";
 import "@cloudflare/kumo/styles/standalone";
 import "../../web/workspace.css";
 
+const examples = { dialog: DialogExample };
 const selection = readSelection(location.search);
 document.documentElement.dataset.designState = selection.state;
 let remount = () => {};
@@ -169,6 +171,16 @@ export default function DesignPreview() {
       <main data-design-failed>
         <h1>Preview unavailable</h1>
         <p role="alert">{failure}</p>
+      </main>
+    );
+  const Example =
+    selection.screen.component && examples[selection.screen.component];
+  if (Example)
+    return (
+      <main className="lux-workspace">
+        <div className="page-shell">
+          <Example />
+        </div>
       </main>
     );
   return <Dashboard key={key} />;

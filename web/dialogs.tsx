@@ -62,12 +62,8 @@ import type {
   State,
 } from "./model.ts";
 import { date, navigate } from "./model.ts";
-import {
-  DialogFrame,
-  NativeSelect,
-  SettingsSurface,
-  type RunStartPhase,
-} from "./ui.tsx";
+import { NativeSelect, SettingsSurface, type RunStartPhase } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 
 export { ConfirmDialog, type Confirmation } from "./confirmation.tsx";
 

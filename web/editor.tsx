@@ -71,7 +71,8 @@ import {
   type RequestFn,
   type State,
 } from "./model.ts";
-import { DialogFrame, Disclosure, FilterTabs, NativeSelect } from "./ui.tsx";
+import { Disclosure, FilterTabs, NativeSelect } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 import { previewSchedule } from "../src/schedule.ts";
 import {
   browserTimeZone,

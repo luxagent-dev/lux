@@ -1,5 +1,6 @@
 // Failures: the deployment run consumes the check, stale deliveries authorize it,
-// or a refused request keeps later fixes from reaching the queue.
+// a refused request keeps later fixes from reaching the queue, or one customer's
+// failed deployment stops the checks of the others.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -1429,6 +1430,38 @@ test("production fix checks through GitHub and the dispatcher", async (t) => {
       );
       assert.deepEqual(counts.sort(), [0, 1, 1, 1, 1, 1]);
       assert.equal(await due(), 0);
+    },
+  );
+  await t.test(
+    "production checks still run after another customer's deployment fails",
+    async () => {
+      const ready = await setup();
+      const fix = await ready.publish(40);
+      await fix.merged(time());
+      await ready.deploy(18, time(1));
+      await ready.finish(18);
+      assert.equal((await fix.checks()).length, 0);
+
+      const failing = await setup();
+      await failing.store.query(
+        `INSERT INTO lux_deployment_events(rule_id,deployment_id,status_id,result,next_attempt_at,retry_agent_id,retry_installation_id,retry_repository)
+         SELECT id,19,19,'pending',now(),agent_id,installation_id,repository_name FROM lux_deployment_rules WHERE id=$1`,
+        [failing.rule],
+      );
+      await f.pool.query(
+        `CREATE FUNCTION refuse_event() RETURNS trigger LANGUAGE plpgsql AS
+         $$ BEGIN IF NEW.deployment_id=19 THEN RAISE EXCEPTION 'broken event'; END IF; RETURN NEW; END $$`,
+      );
+      await f.pool.query(
+        "CREATE TRIGGER refuse_event BEFORE UPDATE ON lux_deployment_events FOR EACH ROW EXECUTE FUNCTION refuse_event()",
+      );
+      try {
+        await assert.rejects(retry(), /broken event/);
+      } finally {
+        await f.pool.query("DROP FUNCTION refuse_event CASCADE");
+      }
+      assert.equal((await failing.event(19)).result, "pending");
+      assert.equal((await fix.checks()).length, 1);
     },
   );
 });

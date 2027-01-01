@@ -280,6 +280,10 @@ async function shot(page: Page, name: string, fullPage = false) {
   receipt.screenshots.push(file);
 }
 const headline = (page: Page) => page.locator(".overview-status h2");
+// The server already sends the text, so seeing it does not mean the page works.
+// Bars need the chart's width, so they appear only once the page has hydrated.
+const hydrated = (page: Page) =>
+  page.locator(".overview-bar").first().waitFor();
 
 try {
   const failure = await startup;
@@ -557,6 +561,8 @@ try {
   await quiet.clock.install();
   await quiet.goto(`${origin}/admin`);
   await headline(quiet).filter({ hasText: HEALTHY }).waitFor();
+  // Idle time counts from hydration, so the clock must not jump before it.
+  await hydrated(quiet);
   const heading = quiet.locator(".admin-heading");
   const notice = heading.getByRole("status");
   assert.equal(await heading.getByText("Live", { exact: true }).count(), 0);
@@ -761,6 +767,7 @@ try {
   await headline(phonePage)
     .filter({ hasText: HEALTHY })
     .waitFor({ timeout: 30000 });
+  await hydrated(phonePage);
   const overflow = await phonePage.evaluate(
     () =>
       document.documentElement.scrollWidth -

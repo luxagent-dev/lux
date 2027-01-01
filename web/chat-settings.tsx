@@ -31,7 +31,8 @@ import { LinearConnection } from "./linear.tsx";
 import { JiraConnection } from "./jira.tsx";
 import { GitHubDeployments } from "./github-deployments.tsx";
 import type { Agent, Project } from "../src/domain.ts";
-import { DialogFrame, focusAfterKey } from "./ui.tsx";
+import { focusAfterKey } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 import {
   LinkIcon,
   MailIcon,

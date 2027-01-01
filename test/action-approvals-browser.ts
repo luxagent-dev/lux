@@ -1,3 +1,4 @@
+import { middayTimeZone } from "./midday-time-zone.ts";
 import { installLinearFixture } from "./linear-fixture.ts";
 import { openSetting } from "./settings-page.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -91,7 +92,10 @@ try {
     });
   const clerk = clerkBuildFixture();
   const signedIn = async (sub: string) => {
-    const context = await browser.newContext({ deviceScaleFactor: 2 });
+    const context = await browser.newContext({
+      deviceScaleFactor: 2,
+      timezoneId: middayTimeZone(),
+    });
     await context.route(`${clerk.issuer}/**`, async (route) => {
       await externalSDK;
       await route.abort();

@@ -4,7 +4,7 @@ import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
 import { runningApps, sameProjectOrigin } from "../src/repository-address.ts";
 import type { RequestFn, State } from "./model.ts";
-import { DialogFrame } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 
 /** An app's origin. Accepts "example.com" as well as a full address. GitHub's
  * pages are code or about code, so they are no app, whatever their path. */
