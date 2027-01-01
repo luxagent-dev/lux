@@ -10,7 +10,7 @@ import {
   evidenceExpiresAt,
   evidenceRun,
 } from "./evidence-retention.ts";
-import { recentMissSql, scheduleQueueEnabled } from "./schedule-waits.ts";
+import { recentMissSql } from "./schedule-waits.ts";
 import { RUN_PROBLEM_ALERT, recentRunProblemSql } from "./run-problems.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { DELIVERY_ATTEMPTS } from "./delivery-retry.ts";
@@ -149,7 +149,7 @@ export async function operationalHealth(store: PostgresStore) {
       FROM lux_records r WHERE ${recentRunProblemSql("r")}
     UNION ALL SELECT 'schedule',r.id::text,NULL,NULL,to_timestamp((r.data->>'nextRunAt')::bigint/1000.0),
       -- A long queue is normal while the dispatcher still sees every wait.
-      ${scheduleQueueEnabled() ? "to_timestamp(w.checked_at/1000.0)::text" : "NULL"},0
+      to_timestamp(w.checked_at/1000.0)::text,0
       FROM lux_records r LEFT JOIN lux_schedule_waits w ON w.owner=r.owner AND w.agent_id=r.id WHERE r.kind='agent' AND r.data->>'archivedAt' IS NULL AND (COALESCE((r.data->>'intervalMinutes')::int,0)>0 OR r.data ? 'cronExpression') AND r.data->>'nextRunAt' IS NOT NULL
       AND (r.data->>'nextRunAt')::bigint<extract(epoch FROM now())*1000
     -- Times of the last hour that Lux let pass.

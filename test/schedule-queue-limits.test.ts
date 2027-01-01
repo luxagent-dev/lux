@@ -331,10 +331,6 @@ async function checkLost(t: TestContext, f: Fixture) {
 // Operators hear of a queue that stands still and of times that Lux let pass,
 // not of a long queue or a workspace that uses all of its own slots.
 async function checkAlert(t: TestContext, f: Fixture) {
-  process.env.LUX_SCHEDULE_QUEUE = "on";
-  t.after(() => {
-    delete process.env.LUX_SCHEDULE_QUEUE;
-  });
   const overdue = async () =>
     (
       await operationalHealth(new PostgresStore("__operations__", f.pool))
@@ -360,7 +356,7 @@ async function checkAlert(t: TestContext, f: Fixture) {
   // First its own limit holds the time up, then Lux never gives it a turn.
   const first = await w.agent(at, { nextRunAt: at.now });
   await captureScheduleWaits(f.pool, at.now);
-  await enqueueScheduled(w.store, first, false, undefined, at.now);
+  await enqueueScheduled(w.store, first, at.now);
   assert.equal(await w.runs(), 1);
   for (const full of [true, false]) {
     await w.store.update("agent", id, { nextRunAt: at.due - 30 * MINUTE });

@@ -25,7 +25,6 @@ import { Podman, podman } from "../src/podman.ts";
 import { dispatch } from "../src/dispatch.ts";
 import {
   enqueue as nativeEnqueue,
-  enqueueScheduled,
   command,
   continueRun,
 } from "../src/hosted-runs.ts";
@@ -45,6 +44,7 @@ import { until } from "../scripts/local.ts";
 import { migrate } from "../scripts/migrate.ts";
 import { changeAllowance } from "../src/account-allowances.ts";
 import { seedRunState } from "./run-fixture.ts";
+import { startScheduled } from "./scheduled-start.ts";
 
 // These waits check that a worker acts, not how fast. On a busy CI machine,
 // starting one can take almost 30 seconds. Each wait ends as soon as the worker is ready.
@@ -991,7 +991,7 @@ try {
       }
     }
     await withoutHostedLimits(store, agent.id, () =>
-      enqueueScheduled(store, agent.id),
+      startScheduled(store, agent.id),
     );
     const scheduled = (await store.list("run"))[0]!;
     assert.equal(scheduled.execution, "openai_hosted");

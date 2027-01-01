@@ -380,12 +380,12 @@ test("manual runs keep an interval schedule on its saved time", async () => {
   }
 });
 
-test("editing an archived scheduled agent never writes nextRunAt and enqueueScheduled clears stale nextRunAt", async () => {
+test("editing an archived scheduled agent never writes nextRunAt and a stale nextRunAt starts nothing", async () => {
   const { randomBytes, randomUUID } = await import("node:crypto");
   const { performanceDatabase } = await import("./performance-database.ts");
   const { PostgresStore } = await import("../src/postgres.ts");
   const { hostedAPI, csrf } = await import("../src/hosted-api.ts");
-  const { enqueueScheduled } = await import("../src/hosted-runs.ts");
+  const { startScheduled } = await import("./scheduled-start.ts");
   const { operationalHealth } = await import("../src/operation-backlog.ts");
   const previousDb = process.env.DATABASE_URL;
   const previousCsrf = process.env.LUX_CSRF_SECRET;
@@ -460,15 +460,15 @@ test("editing an archived scheduled agent never writes nextRunAt and enqueueSche
     assert.equal(edited.nextRunAt, undefined);
 
     // Even if a legacy archived row has a stale past nextRunAt, backlog ignores it
-    // and enqueueScheduled clears it.
+    // and the dispatcher never records it.
     await store.update("agent", created.id, { nextRunAt: Date.now() - 60_000 });
     const health = await operationalHealth(store);
     const scheduleBacklog = health.backlogs.find(
       (item) => item.stage === "schedule",
     );
     assert.equal(scheduleBacklog?.pending, 0);
-    await enqueueScheduled(store, created.id);
-    assert.equal((await store.get("agent", created.id)).nextRunAt, undefined);
+    await startScheduled(store, created.id);
+    assert.deepEqual(await store.list("run"), []);
   } finally {
     if (previousDb === undefined) delete process.env.DATABASE_URL;
     else process.env.DATABASE_URL = previousDb;

@@ -2,16 +2,14 @@
 // workers need no provider, and no provider session is created for the others.
 import { randomUUID } from "node:crypto";
 import type { TestContext } from "node:test";
-import { withAutomationDispatch } from "../src/automation-grants.ts";
-import { runScheduleQueue } from "../src/dispatch.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { PostgresStore } from "../src/postgres.ts";
-import { captureScheduleWaits } from "../src/schedule-waits.ts";
 import { seal } from "../src/secrets.ts";
 import { directoryGrant } from "./directory-company.ts";
 import { enterpriseStorage } from "./enterprise-storage.ts";
 import { pageFixture, person } from "./page-fixture.ts";
 import { publicGithub } from "./public-github.ts";
+import { scheduleTick } from "./scheduled-start.ts";
 
 export const MINUTE = 60000;
 export type Fixture = Awaited<ReturnType<typeof pageFixture>>;
@@ -151,9 +149,4 @@ export async function delegate(w: Workspace, id: string, actor: string) {
   await directoryGrant(w.store, actor, id, account);
 }
 
-// One dispatch of the queue, as the dispatcher runs it.
-export async function tick(f: Fixture) {
-  const captured = Date.now();
-  await captureScheduleWaits(f.pool, captured);
-  return withAutomationDispatch(() => runScheduleQueue(captured));
-}
+export const tick = (f: Fixture) => scheduleTick(f.pool);

@@ -11,10 +11,6 @@ import {
 const MISS_SHOWN_MS = RUN_PROBLEM_ALERT.seconds * 1000;
 export const recentMissSql = `extract(epoch FROM now())*1000-${MISS_SHOWN_MS}`;
 
-// Off unless set, so an upgrade alone never changes when schedules start.
-export const scheduleQueueEnabled = () =>
-  process.env.LUX_SCHEDULE_QUEUE === "on";
-
 // A retry moves nextRunAt, so a wait keeps the time it was first due. An edit
 // before this release could move nextRunAt and leave an older wait behind. A
 // real wait ends before its limit, so a longer distance means it is left over.
@@ -29,7 +25,10 @@ const MAX_GAP_MS = SCHEDULE_LATE_MS + 30000;
 // Record what the dispatcher actually saw. A first observation can be late.
 // After a gap, observed_since must not vouch for uninterrupted service. Only
 // admission knows the next occurrence, window, end date and actual conflicts.
-export function captureScheduleWaits(pool: Pool, now: number) {
+export function captureScheduleWaits(
+  pool: Pick<Pool | PostgresStore, "query">,
+  now: number,
+) {
   return pool.query(
     `WITH due AS MATERIALIZED (
        SELECT a.owner,a.id,${dueAtSql} AS due_at

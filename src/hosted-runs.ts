@@ -156,30 +156,25 @@ export async function usageLedger(
 // one wait, so late starts never pile up.
 //
 // | State   | Event                                  | Next    | Effect          |
+// | due     | other workspaces are first             | due     | keeps its place |
 // | due     | a slot is free                         | started | one run         |
 // | due     | every slot is taken                    | waiting | try again soon  |
 // | waiting | every slot is still taken              | waiting | try again soon  |
 // | waiting | a slot is free                         | started | one run         |
-// | waiting | an hour passed, or the next scheduled  | skipped | next time saved |
+// | both    | an hour passed, or the next scheduled  | skipped | next time saved |
 // |         | time or the end of allowed hours came  |         |                 |
-// Sooner than the dispatcher's next minute, so every tick tries once.
+// Sooner than the dispatcher's next minute, so any tick can try again.
 const SCHEDULE_RETRY_MS = 30000;
 function waitDeadline(agent: Agent, since: number, limit: number) {
   return Math.min(since + limit, nextScheduleTime(agent, since) ?? Infinity);
 }
 function scheduleRetry(
   agent: Agent,
-  now: number,
+  since: number,
   reason: "branch" | "capacity",
 ) {
   const limit = reason === "branch" ? MAX_RUN_WAIT_MS : SCHEDULE_WAIT_MS;
-  const due = agent.nextRunAt!;
-  // An edit can leave an older wait behind. It does not count for a new time.
-  const since =
-    agent.scheduleWaitingSince && due - agent.scheduleWaitingSince <= limit
-      ? agent.scheduleWaitingSince
-      : due;
-  const retry = now + SCHEDULE_RETRY_MS;
+  const retry = Date.now() + SCHEDULE_RETRY_MS;
   return retry < waitDeadline(agent, since, limit)
     ? {
         nextRunAt: retry,
@@ -316,19 +311,17 @@ async function skipSchedule(
   store: PostgresStore,
   agent: Agent,
   reason: string,
-  wait?: ScheduleWait,
+  wait: ScheduleWait,
   missed = false,
 ) {
   const now = Date.now();
   await advanceSchedule(
     store,
     agent,
-    wait && agent.cronExpression
-      ? Math.max(wait.due, now - SCHEDULE_LATE_MS)
-      : now,
+    agent.cronExpression ? Math.max(wait.due, now - SCHEDULE_LATE_MS) : now,
     reason,
   );
-  if (wait) await recordSkippedSchedule(store, agent.id, wait.captured, missed);
+  await recordSkippedSchedule(store, agent.id, wait.captured, missed);
 }
 
 // Settle a time that its own settings or its wait no longer allow. Returns
@@ -336,13 +329,11 @@ async function skipSchedule(
 async function settleSchedule(
   store: PostgresStore,
   agent: Agent,
-  wait?: ScheduleWait,
+  wait: ScheduleWait,
 ) {
   // A time that was lost while it waited is on record as skipped.
   const lost =
-    wait && (wait.checked || wait.observed < wait.captured)
-      ? scheduleMissed
-      : undefined;
+    wait.checked || wait.observed < wait.captured ? scheduleMissed : undefined;
   const stopReason = scheduleStopReason(agent);
   if (stopReason) {
     const completed = await store.update("agent", agent.id, {
@@ -374,20 +365,23 @@ async function settleSchedule(
     await advanceSchedule(store, agent, from, lost);
     return true;
   }
-  const ended = wait && endedWait(agent, wait);
+  const ended = endedWait(agent, wait);
   if (!ended) return false;
   const missed = !wait.branch && !(await ownLimitReached(store, agent));
   await skipSchedule(store, agent, ended, wait, missed);
   return true;
 }
 
+// Undefined without a matching record. The time then stays due for the next
+// dispatch.
 async function waitingSchedule(
   store: PostgresStore,
   agentId: string,
   captured: number,
 ) {
   const agent = await store.get("agent", agentId);
-  if (!scheduleEnabled(agent) || !agent.nextRunAt) return;
+  if (!scheduleEnabled(agent)) return;
+  if (!agent.nextRunAt || agent.nextRunAt > Date.now()) return;
   const observed = await observedSchedule(store, agentId, captured);
   if (observed) return { agent, wait: scheduleWait(agent, observed, captured) };
 }
@@ -404,41 +398,18 @@ export function endScheduleWait(
   });
 }
 
+// Start the time that this dispatch recorded at `captured`, or settle its wait.
 // Returns "full" when only a hosted place was missing.
 export async function enqueueScheduled(
   store: PostgresStore,
   agentId: string,
-  defer = false,
+  captured: number,
   signal?: AbortSignal,
-  // When this tick recorded the waits. Only the schedule queue sets it.
-  captured?: number,
 ): Promise<"full" | void> {
-  const lookup = { agentId: defer ? undefined : agentId, signal };
-  return admissionTransaction(store, lookup, async () => {
-    const saved = await store.get("agent", agentId);
-    if (!scheduleEnabled(saved)) {
-      if (saved.nextRunAt)
-        await store.update("agent", agentId, { nextRunAt: undefined });
-      return;
-    }
-    const next = saved.nextRunAt;
-    if (!next || next > Date.now()) return;
-    // Without a matching record the time stays due for the next dispatch.
-    const observed =
-      captured && (await observedSchedule(store, agentId, captured));
-    if (captured && !observed) return;
-    const wait =
-      captured && observed
-        ? scheduleWait(saved, observed, captured)
-        : undefined;
-    const agent =
-      wait && !wait.checked
-        ? {
-            ...saved,
-            scheduleWaitingSince: undefined,
-            scheduleBranchRetryAt: undefined,
-          }
-        : saved;
+  return admissionTransaction(store, { agentId, signal }, async () => {
+    const found = await waitingSchedule(store, agentId, captured);
+    if (!found) return;
+    const { agent, wait } = found;
     const disable = async (error: AutomationDenied) => {
       logFailure("A schedule was turned off", error, {
         owner: store.owner,
@@ -467,51 +438,13 @@ export async function enqueueScheduled(
     const overlap = active.some((run) =>
       scopeOverlap({ agent, project, investigation }, runScope(run)),
     );
-    // A busy branch can keep a cron out of several dispatch batches.
-    // Capacity retries and new times still have the usual lateness check.
-    const since = agent.scheduleWaitingSince;
-    const branchWait =
-      agent.scheduleBranchRetryAt === next &&
-      since !== undefined &&
-      since <= next;
-    // The queue has ended a late wait above.
-    const late =
-      !wait &&
-      (agent.cronExpression || agent.maxScheduledRuns || agent.scheduleEndAt) &&
-      Date.now() - next > SCHEDULE_LATE_MS;
-    if (
-      !own &&
-      overlap &&
-      projectRepository(project) &&
-      (branchWait || !late)
-    ) {
-      const retry = scheduleRetry(agent, Date.now(), "branch");
+    if (own || overlap) {
+      const retry =
+        !own && projectRepository(project)
+          ? scheduleRetry(agent, wait.due, "branch")
+          : undefined;
       if (retry) await store.update("agent", agentId, retry);
       else await skipSchedule(store, agent, scheduleConflict, wait);
-      return;
-    }
-    const conflict = own || (overlap && !projectRepository(project));
-    const missed = branchWait
-      ? Date.now() >= waitDeadline(agent, since, MAX_RUN_WAIT_MS)
-      : late;
-    if (conflict || missed) {
-      await skipSchedule(
-        store,
-        agent,
-        conflict ? scheduleConflict : scheduleMissed,
-        wait,
-      );
-      return;
-    }
-    // A full batch left an earlier schedule out. Keep this time eligible
-    // under the same wait limits without reserving a slot ahead of it.
-    if (defer) {
-      // A renewal alone cannot tell us that a free branch lacks capacity.
-      if (branchWait) return;
-      const retry = scheduleRetry(agent, Date.now(), "capacity");
-      if (retry) await store.update("agent", agentId, retry);
-      // No reservation was attempted, so we don't know that capacity ran out.
-      else await skipSchedule(store, agent, scheduleMissed, wait);
       return;
     }
     // Keep the account lock while rolling back a rejected reservation.
@@ -534,17 +467,10 @@ export async function enqueueScheduled(
       const full = error instanceof AdmissionCapacityError;
       // The queue may check a long branch wait rarely. Its hour for a slot
       // starts when the branch is found free, not at the last check.
-      const freed =
-        observed && branchWait && Date.now() - since > SCHEDULE_WAIT_MS
-          ? {
-              ...agent,
-              nextRunAt: Date.now(),
-              scheduleWaitingSince: undefined,
-            }
-          : agent;
-      const retry = full
-        ? scheduleRetry(freed, Date.now(), "capacity")
-        : undefined;
+      const now = Date.now();
+      const since =
+        wait.branch && now - wait.due > SCHEDULE_WAIT_MS ? now : wait.due;
+      const retry = full ? scheduleRetry(agent, since, "capacity") : undefined;
       if (retry) {
         await store.update("agent", agentId, retry);
         return full && error.reason === "hosted_capacity" ? "full" : undefined;

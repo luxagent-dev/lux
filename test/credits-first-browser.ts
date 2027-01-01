@@ -38,7 +38,6 @@ import { publicGithub } from "./public-github.ts";
 import { MODELS } from "../src/models.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { suggestedCostCents } from "../src/run-advice.ts";
-import { enqueueScheduled } from "../src/hosted-runs.ts";
 import { settlePrepaid } from "../src/prepaid.ts";
 import { settleReservation } from "../src/account-allowances.ts";
 import { Runner } from "../src/runner.ts";
@@ -48,6 +47,7 @@ import {
   parseDiscordCommand,
 } from "../src/discord-commands.ts";
 import { seal } from "../src/secrets.ts";
+import { startScheduled } from "./scheduled-start.ts";
 
 const f = await enterpriseFixture("credits-first");
 Object.assign(process.env, {
@@ -130,7 +130,7 @@ async function due(owner: string, id: string) {
     "UPDATE lux_records SET data=data || jsonb_build_object('nextRunAt',$3::bigint) WHERE owner=$1 AND id=$2",
     [owner, id, Date.now() - 1000],
   );
-  await enqueueScheduled(new PostgresStore(owner), id);
+  await startScheduled(new PostgresStore(owner), id);
   const runs = await f.pool.query(
     "SELECT data FROM lux_records WHERE owner=$1 AND kind='run' AND data->>'agentId'=$2",
     [owner, id],

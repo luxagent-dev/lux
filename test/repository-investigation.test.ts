@@ -51,11 +51,12 @@ import { investigationTask } from "../src/agent-instructions.ts";
 import { publicReasons } from "../src/public-reason.ts";
 import { discordRunOutcome } from "../src/discord-run-outcome.ts";
 import { useAfterResponse } from "../src/after-response.ts";
-import { enqueue, enqueueScheduled } from "../src/hosted-runs.ts";
+import { enqueue } from "../src/hosted-runs.ts";
 import { saveLogin } from "../src/login-credentials.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import { seal } from "../src/secrets.ts";
 import { reconcileVanillaRun } from "../src/vanilla.ts";
+import { startScheduled } from "./scheduled-start.ts";
 
 const FIRST = "a".repeat(40);
 const LATER = "b".repeat(40);
@@ -956,7 +957,7 @@ test(
             nextRunAt: Date.now() - 1000,
             lastScheduledRunAt: undefined,
           });
-        for (const { id } of daily) await enqueueScheduled(store, id);
+        for (const { id } of daily) await startScheduled(store, id);
         for (const { id } of daily) {
           const runs = await started(id);
           assert.equal(runs.length, day);
@@ -971,7 +972,7 @@ test(
           intervalMinutes: 1440,
           nextRunAt: Date.now() - 1000,
         });
-      for (const { id } of turns) await enqueueScheduled(store, id);
+      for (const { id } of turns) await startScheduled(store, id);
       const [acting] = await started(turns[0]!.id);
       assert.equal((await started(turns[1]!.id)).length, 0);
       await finish(acting!.id, new ReportingAPI(report()));

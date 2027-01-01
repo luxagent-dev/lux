@@ -165,11 +165,19 @@ test(
       assert.equal((await runs(second)).length, 1, "It starts once.");
 
       // The second agent now holds the slot. Nothing waits longer than an hour.
-      const patient = await create("patient", daily);
+      const hourAgo = Math.round(Date.now() - 59.9 * MINUTE);
+      const time = new Date(hourAgo);
+      const patient = await create("patient", {
+        cronExpression: `${time.getUTCMinutes()} ${time.getUTCHours()} * * *`,
+      });
       await dispatch();
       await store.update("agent", patient.id, {
-        scheduleWaitingSince: Date.now() - 59.9 * MINUTE,
+        scheduleWaitingSince: hourAgo,
       });
+      await pool.query(
+        "UPDATE lux_schedule_waits SET due_at=$2,observed_since=$2 WHERE agent_id=$1",
+        [patient.id, hourAgo],
+      );
       const expired = await tick(patient);
       assert.equal(expired.scheduleWaitingSince, undefined);
       assert.equal(expired.skippedScheduledRuns, 1);
@@ -180,7 +188,7 @@ test(
       const frequent = await create("frequent", { intervalMinutes: 5 });
       await dispatch();
       await store.update("agent", frequent.id, {
-        scheduleWaitingSince: Date.now() - 5 * MINUTE,
+        scheduleWaitingSince: Date.now() - 4.9 * MINUTE,
       });
       const replaced = await tick(frequent);
       assert.equal(replaced.skippedScheduledRuns, 1);

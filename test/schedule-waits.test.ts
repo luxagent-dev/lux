@@ -51,7 +51,7 @@ async function checkDispatch(f: Awaited<ReturnType<typeof pageFixture>>) {
     (await pool.query("SELECT FROM lux_schedule_waits")).rowCount,
     0,
   );
-  // An observation failure cannot prevent normal schedule processing.
+  // Without records nothing starts or ends. The next dispatch catches up.
   await personal.update("agent", ended.id, {
     cronExpression: "0 9 * * *",
     nextRunAt: Date.now() - 2000,
@@ -60,10 +60,12 @@ async function checkDispatch(f: Awaited<ReturnType<typeof pageFixture>>) {
     "ALTER TABLE lux_schedule_waits RENAME TO unavailable_waits",
   );
   await dispatchTick(noHostedWorkers);
-  assert.equal((await personal.get("agent", ended.id)).nextRunAt, undefined);
+  assert.ok((await personal.get("agent", ended.id)).nextRunAt);
   await pool.query(
     "ALTER TABLE unavailable_waits RENAME TO lux_schedule_waits",
   );
+  await dispatchTick(noHostedWorkers);
+  assert.equal((await personal.get("agent", ended.id)).nextRunAt, undefined);
 }
 
 async function checkObservations(f: Awaited<ReturnType<typeof pageFixture>>) {
