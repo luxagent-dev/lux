@@ -36,7 +36,7 @@ import { checkPictureUrl } from "./check-pictures.ts";
 import { runCost } from "./costs.ts";
 import type { Picture } from "./picture-frame.ts";
 import { runFinished } from "./run-transitions.ts";
-import { claimTogether } from "./settled.ts";
+import { allSettled, claimTogether } from "./settled.ts";
 import { activeLuxTest } from "./self-test.ts";
 
 // A preview check tests one pull request commit on its preview deployment and
@@ -261,23 +261,23 @@ async function readRule(store: PostgresStore, check: Check) {
 
 // The open pull request whose newest commit this check deployed.
 async function findPull(check: Check, rule: Rule, token: string) {
-  const repository = await github(
-    gh.repositoryId,
-    `/repos/${check.repository}`,
-    token,
-  );
-  ensure(
-    repository.id === Number(rule.repository_id),
-    "GitHub repository access changed.",
-    409,
-  );
-  const pulls = (
-    await github(
+  // A repository that moved is reported first.
+  const [, found] = await allSettled([
+    github(gh.repositoryId, `/repos/${check.repository}`, token).then(
+      (repository) =>
+        ensure(
+          repository.id === Number(rule.repository_id),
+          "GitHub repository access changed.",
+          409,
+        ),
+    ),
+    github(
       gh.commitPulls,
       `/repos/${check.repository}/commits/${check.sha}/pulls?per_page=100`,
       token,
-    )
-  ).filter(
+    ),
+  ]);
+  const pulls = found.filter(
     (pull) =>
       pull.state === "open" && pull.base.repo.id === Number(rule.repository_id),
   );
@@ -451,16 +451,16 @@ async function admit(store: PostgresStore, check: Check) {
     409,
   );
   if (await busy()) throw new NotYet();
-  const files = await github(
-    gh.pullFiles,
-    `/repos/${check.repository}/pulls/${pull.number}/files?per_page=100`,
-    token,
-  );
-  const context = previewContext(
-    pull,
-    files,
-    await earlierFindings(store, check.repository, pull.number),
-  );
+  const [files, earlier, project] = await Promise.all([
+    github(
+      gh.pullFiles,
+      `/repos/${check.repository}/pulls/${pull.number}/files?per_page=100`,
+      token,
+    ),
+    earlierFindings(store, check.repository, pull.number),
+    store.get("project", agent.projectId),
+  ]);
+  const context = previewContext(pull, files, earlier);
   const pullRequest: PullRequestCheck = {
     repository: check.repository,
     number: pull.number,
@@ -468,7 +468,6 @@ async function admit(store: PostgresStore, check: Check) {
     url: `https://github.com/${check.repository}/pull/${pull.number}`,
     sha: check.sha,
   };
-  const project = await store.get("project", agent.projectId);
   await store.transaction(async () => {
     // The account lock is held, so a newer commit either ended this check
     // already or will find its run.
