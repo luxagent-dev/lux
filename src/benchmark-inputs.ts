@@ -94,6 +94,7 @@ export type Benchmarks = {
 export const decisionLabels = {
   merge: "Confirmed by merge",
   human: "Reviewed manually",
+  overridden: "Marked false positive",
   pending: "Pending",
   needs_review: "Needs review",
   unchecked: "Unchecked",
@@ -113,7 +114,10 @@ export function benchmarkDecision(
 }
 
 export function confirmedBug(row: Benchmarks["results"][number]) {
-  return row.result === "confirmed" || row.decision === "merge";
+  return (
+    row.decision !== "overridden" &&
+    (row.result === "confirmed" || row.decision === "merge")
+  );
 }
 
 /** Counts only confirmed bugs and marked runs. Each run's cost counts once. */

@@ -128,9 +128,7 @@ function overview(data: Benchmarks) {
           ["Closed without merging", t.closed, "?prs&status=closed"],
           [
             "Unconfirmed",
-            data.results.filter(
-              (r) => r.pull && !confirmedBug(r) && r.result === "unchecked",
-            ).length,
+            data.results.filter((r) => r.pull && !confirmedBug(r)).length,
             "?unconfirmed",
           ],
           [

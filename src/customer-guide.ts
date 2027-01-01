@@ -833,7 +833,7 @@ export const customerGuide = {
       "GET",
       "/operator/benchmarks",
       "observe",
-      "Read the runs that platform admins marked as benchmarks, and the public pull requests that came from them. result is the saved human label (confirmed, false_positive or unchecked). decision is human for a manual verdict. Otherwise it is merge (counts as a confirmed bug), pending (open), needs_review (closed without merging) or unchecked (no verified state). Skip rows with groupedUnder when counting findings, but keep their PRs. usdMicros is a run's estimated cost and checkUsdMicros the cost of checking its findings; a cost counts once for each run, and null means it is unknown. Lux refreshes each pull request's state from GitHub. Mark a run on its page in the dashboard. Requires a platform operator and observe scope. Not available on a self-hosted server.",
+      "Read the runs that platform admins marked as benchmarks, and the public pull requests that came from them. result is the saved human label (confirmed, false_positive or unchecked). decision is human for a manual verdict. Otherwise it is merge (counts as a confirmed bug), pending (open), needs_review (closed without merging) or unchecked (no verified state). Skip rows with groupedUnder when counting findings, but keep their PRs. Exclude overridden PRs from confirmed totals after a false-positive review. usdMicros is a run's estimated cost and checkUsdMicros the cost of checking its findings; a cost counts once for each run, and null means it is unknown. Lux refreshes each pull request's state from GitHub. Mark a run on its page in the dashboard. Requires a platform operator and observe scope. Not available on a self-hosted server.",
     ],
     [
       "GET",

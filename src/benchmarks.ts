@@ -68,6 +68,7 @@ export async function readBenchmarks(
   // An imported finding can have several fixes. Prefer a saved verdict,
   // then a merge, then an open replacement over a closed attempt.
   const priority = {
+    overridden: 0,
     human: 4,
     merge: 3,
     pending: 2,
@@ -129,8 +130,12 @@ export async function readBenchmarks(
     };
     if (
       !prior ||
+      row.result === "false_positive" ||
       priority[decision] > priority[prior.decision] ||
-      (decision === prior.decision && row.runId && !prior.runId)
+      (decision === prior.decision &&
+        row.runId &&
+        !prior.runId &&
+        prior.result !== "false_positive")
     )
       selected.set(key, result);
     return { key, result };
@@ -140,6 +145,8 @@ export async function readBenchmarks(
     results: entries.map(({ key, result }) => {
       const winner = selected.get(key)!;
       result.runId = groupRuns.get(key) ?? null;
+      if (winner !== result && winner.result === "false_positive")
+        result.decision = "overridden";
       return winner === result
         ? result
         : { ...result, groupedUnder: winner.id };
@@ -415,6 +422,18 @@ async function saveMark(store: PostgresStore, id: string, raw: unknown) {
         cost.checks,
         pulls.find((p) => p?.language)?.language ?? null,
       ],
+    );
+    // Keep the verified catalog association separate from the editable mark.
+    // A false positive cannot itself carry a pull. Leave out releases the import.
+    await benchmarks.query(
+      `UPDATE lux_benchmark_results b SET finding_id=NULL,result='unchecked',
+         run_id=CASE WHEN p.external_finding=ANY($2::uuid[]) THEN b.run_id END
+       FROM lux_outcome_pulls p WHERE b.run_id=$1 AND b.pull_id=p.id
+         AND p.external_finding IS NOT NULL AND (b.finding_id=p.external_finding
+           OR (b.finding_id IS NULL AND NOT (p.external_finding=ANY($2::uuid[]))))
+         AND (p.external_investigation IS NULL OR p.external_investigation=$1)
+         AND coalesce(p.current_repository,p.repository)=$3`,
+      [id, chosen, repository.toLowerCase()],
     );
     await benchmarks.query(
       "DELETE FROM lux_benchmark_results WHERE run_id=$1 AND finding_id IS NOT NULL",

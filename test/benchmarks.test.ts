@@ -404,6 +404,27 @@ test(
         manual?.id,
       );
       assert.equal(manual?.decision, "human");
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await call(owner, "PUT", [{ findingId, result: "false_positive" }]);
+        const refreshed = await call(owner, "GET");
+        assert.deepEqual((await refreshed!.json()).results, [
+          { findingId, result: "false_positive", pull: null },
+        ]);
+        const saved = await readBenchmarks(store);
+        const counts = benchmarkTotals(saved);
+        assert.deepEqual(
+          [counts.confirmed, counts.falsePositives, counts.merged],
+          [0, 1, 0],
+        );
+        assert.equal(
+          saved.results.filter((r) => r.pull && r.decision === "overridden")
+            .length,
+          2,
+        );
+      }
+      await call(owner, "PUT", [
+        { findingId, result: "confirmed", pull: repository + "#2" },
+      ]);
       await pool.query(
         "UPDATE lux_outcome_pulls SET external_investigation=$1 WHERE number=3",
         [randomUUID()],
