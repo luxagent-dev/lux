@@ -1,4 +1,5 @@
 // Exercise the shipped wheel without a server, authentication, or synthetic page data.
+import { mkdir, writeFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { chromium } from "playwright";
@@ -147,12 +148,99 @@ try {
   assert.equal(await wheels.count(), 0);
   const capture = () =>
     page.screenshot({ clip: { x: 8, y: 8, width: 360, height: 64 } });
+  const state = () =>
+    page.locator("button").evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const style = getComputedStyle(el);
+      return {
+        html: el.innerHTML,
+        selection: getSelection()?.toString(),
+        rect: el.getBoundingClientRect().toJSON(),
+        text: Array.from(range.getClientRects(), (r) => r.toJSON()),
+        font: style.font,
+        fonts: document.fonts.status,
+        scale: devicePixelRatio,
+        animations: document.getAnimations().map((a) => a.playState),
+        time: performance.now(),
+      };
+    });
   const settled = await capture();
+  const settledState = await state();
   await page.locator("button").evaluate((button) => {
     button.textContent = "$1,234.56";
   });
+  const native = await capture();
+  if (!settled.equals(native)) {
+    const after = await state();
+    const repeat = await capture();
+    const images = { settled, native, repeat };
+    const dir = "test-results/readout";
+    await mkdir(dir, { recursive: true });
+    const encoded = Object.entries(images).map(([name, data]) => {
+      const png = data.toString("base64");
+      console.log("readout-png", name, png);
+      return png;
+    });
+    for (const [name, data] of Object.entries(images))
+      await writeFile(dir + "/" + name + ".png", data);
+    const differences = await page.evaluate(async (pngs) => {
+      const pixels = await Promise.all(
+        pngs.map(async (png) => {
+          const img = new Image();
+          img.src = "data:image/png;base64," + png;
+          await img.decode();
+          const canvas = document.createElement("canvas");
+          canvas.width = img.width;
+          canvas.height = img.height;
+          const ctx = canvas.getContext("2d")!;
+          ctx.drawImage(img, 0, 0);
+          return ctx.getImageData(0, 0, img.width, img.height).data;
+        }),
+      );
+      function compare(a: Uint8ClampedArray, b: Uint8ClampedArray) {
+        let count = 0,
+          left = 360,
+          right = -1,
+          top = 64,
+          bottom = -1;
+        const samples = [];
+        for (let i = 0; i < a.length; i += 4) {
+          if (
+            a[i] === b[i] &&
+            a[i + 1] === b[i + 1] &&
+            a[i + 2] === b[i + 2] &&
+            a[i + 3] === b[i + 3]
+          )
+            continue;
+          const x = (i / 4) % 360,
+            y = Math.floor(i / 4 / 360);
+          count++;
+          left = Math.min(left, x);
+          right = Math.max(right, x);
+          top = Math.min(top, y);
+          bottom = Math.max(bottom, y);
+          if (samples.length < 10)
+            samples.push([x, y, ...a.slice(i, i + 4), ...b.slice(i, i + 4)]);
+        }
+        return {
+          count,
+          bounds: count ? [left, top, right, bottom] : null,
+          samples,
+        };
+      }
+      return {
+        settledNative: compare(pixels[0]!, pixels[1]!),
+        nativeRepeat: compare(pixels[1]!, pixels[2]!),
+        settledRepeat: compare(pixels[0]!, pixels[2]!),
+      };
+    }, encoded);
+    const evidence = JSON.stringify({ settledState, after, differences });
+    console.log("readout-state", evidence);
+    await writeFile(dir + "/state.json", evidence);
+  }
   assert.ok(
-    settled.equals(await capture()),
+    settled.equals(native),
     "Settled digits should match native text pixel for pixel",
   );
 } finally {
