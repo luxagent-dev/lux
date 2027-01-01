@@ -289,6 +289,13 @@ export async function listReviews(
 ): Promise<ReviewFeed> {
   const input = reviewSearchSchema.parse(raw),
     root = `/repos/${input.repository}`;
+  // A direct link needs the pull request too. List responses omit
+  // mergeability, line totals and changed file counts. A failure counts only
+  // where the answer is used.
+  const direct = input.number
+    ? api(`${root}/pulls/${input.number}`).then((value) => gh.pull.parse(value))
+    : undefined;
+  direct?.catch(() => {});
   const repo = gh.repository.parse(await api(root));
   const pulls = gh.pulls.parse(
     await api(
@@ -296,8 +303,8 @@ export async function listReviews(
     ),
   );
   const hasMore = pulls.length === 100;
-  if (input.number && !pulls.some((pr) => pr.number === input.number)) {
-    const pr = gh.pull.parse(await api(`${root}/pulls/${input.number}`));
+  if (direct && !pulls.some((pr) => pr.number === input.number)) {
+    const pr = await direct;
     ensure(
       (pr.state === "open" || (store && pr.state === "closed")) &&
         pr.base.ref === repo.default_branch &&
@@ -398,9 +405,8 @@ export async function listReviews(
       404,
     );
   let detail: Partial<Review> = {};
-  if (record && requested) {
-    // List responses omit mergeability, line totals and changed file counts.
-    const pr = gh.pull.parse(await api(`${root}/pulls/${requested.number}`));
+  if (record && requested && direct) {
+    const pr = await direct;
     ensure(
       matchesPublication(record, pr) &&
         pr.state === "open" &&
