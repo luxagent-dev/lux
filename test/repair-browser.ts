@@ -252,17 +252,18 @@ try {
 
     // Connecting from Reviews still opens Reviews.
     connected = false;
-    await page.route("**/api/reviews", (route) =>
+    await page.route("**/api/deployments/github", (route) =>
       route.fulfill({
         json: {
           configured: true,
+          rules: [],
           installations: connected
             ? [{ installation_id: 42, account_login: "acme" }]
             : [],
         },
       }),
     );
-    await page.route("**/api/reviews/repositories", (route) =>
+    await page.route("**/api/deployments/github/repositories?*", (route) =>
       route.fulfill({
         json: {
           repositories: [{ id: 1, full_name: "acme/shop" }],

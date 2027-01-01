@@ -170,7 +170,7 @@ try {
       await withGithub(page, "offered");
       // Running tests does not grant permission to connect GitHub.
       const base = new URL(page.url());
-      await page.route("**/api/reviews", (route) =>
+      await page.route("**/api/deployments/github", (route) =>
         route.fulfill({ json: connection.offered }),
       );
       let position: number[] | undefined;
@@ -219,7 +219,7 @@ try {
         }
         assert.equal(await sideways(page), 0);
       }
-      await page.route("**/api/reviews", (route) =>
+      await page.route("**/api/deployments/github", (route) =>
         route.fulfill({ json: connection.connected }),
       );
       let left: number | undefined;
@@ -231,7 +231,7 @@ try {
           "GitHub refused access. Check what Lux may use in your GitHub settings.",
         ],
       ] as const) {
-        await page.route("**/api/reviews/repositories", (route) =>
+        await page.route("**/api/deployments/github/repositories?*", (route) =>
           route.fulfill(
             problem
               ? { status: 409, json: { error: problem } }
@@ -256,9 +256,9 @@ try {
               "Ask a workspace administrator to change the connection.",
             )
             .waitFor();
-        await page.unroute("**/api/reviews/repositories");
+        await page.unroute("**/api/deployments/github/repositories?*");
       }
-      await page.unroute("**/api/reviews");
+      await page.unroute("**/api/deployments/github");
       await page.goto(base.href);
       await page.reload();
 

@@ -149,7 +149,7 @@ app.server.on("request", async (req, res) => {
     res.end(await readFile(join(directory, video ? "clip.mp4" : "image.png")));
     return;
   }
-  if (url.pathname.startsWith("/api/reviews")) {
+  if (/^\/api\/(reviews|deployments\/github)/.test(url.pathname)) {
     try {
       let body: any = {};
       if (req.method === "POST") {
@@ -159,8 +159,10 @@ app.server.on("request", async (req, res) => {
       }
       if (fail) throw new Error("Reconnect GitHub in Settings.");
       let result: any;
-      if (url.pathname === "/api/reviews")
+      if (url.pathname.endsWith("/preview-checks")) result = { checks: [] };
+      else if (url.pathname === "/api/deployments/github")
         result = {
+          rules: [],
           configured: true,
           installations: connected
             ? [
@@ -372,7 +374,7 @@ try {
       });
     });
     await viewer.route(
-      "**/api/reviews/repositories",
+      "**/api/deployments/github/repositories?*",
       (route) =>
         route.fulfill({
           status: 503,
@@ -391,8 +393,8 @@ try {
       0,
     );
     await viewer.keyboard.press("Escape");
-    await viewer.route("**/api/reviews/repositories", (route) =>
-      route.request().postDataJSON().page === 1
+    await viewer.route("**/api/deployments/github/repositories?*", (route) =>
+      new URL(route.request().url()).searchParams.get("page") === "1"
         ? route.fulfill({
             json: {
               repositories: [{ id: 1, full_name: headingRepository }],

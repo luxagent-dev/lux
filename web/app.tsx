@@ -720,6 +720,11 @@ export function Dashboard({
     if (["agent", "finding"].includes(route.name))
       void loadRepairs().catch(() => undefined);
     if (route.name === "finding") void loadLinear().catch(() => undefined);
+    // Tests and Fixes are one page with two tabs.
+    if (route.name === "checks")
+      void loadReviews().then(Reviews.ready, () => undefined);
+    if (route.name === "reviews")
+      void loadCheckList().then(CheckList.ready, () => undefined);
   }, [route.name]);
   const [githubFailed, setGithubFailed] = useState(false);
   const [restartProvider, setRestartProvider] =

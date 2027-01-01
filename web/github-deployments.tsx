@@ -6,6 +6,8 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Select } from "@cloudflare/kumo/components/select";
 import type { Agent, Project } from "../src/domain.ts";
+import { keptReads } from "./kept-reads.ts";
+import { CONNECTION } from "./review-source.ts";
 import type { RequestFn } from "./model.ts";
 import { Disclosure } from "./ui.tsx";
 import { workspaceApi } from "./workspace-api.ts";
@@ -59,9 +61,11 @@ export function GitHubDeployments({
   const [error, setError] = useState("");
 
   const refresh = useCallback(async () => {
-    const { rules, ...connection } = await request<Settings>(
-      "/api/deployments/github",
+    // Reviews shows the same connection, so it learns of a change made here.
+    const saved = await keptReads(request).renew(CONNECTION, () =>
+      request<Settings>("/api/deployments/github"),
     );
+    const { rules, ...connection } = saved;
     // Pull request tests are set up on the Reviews page.
     const next = {
       ...connection,

@@ -3686,10 +3686,6 @@ ol.reproduction-steps li {
   gap: var(--space-4);
   margin-bottom: var(--space-4);
 }
-.review-source > [role="status"] {
-  margin: var(--space-2) 0 0;
-  color: var(--color-kumo-default);
-}
 :is(.page-shell, .review-workspace, .checks) > [data-connection-restart] {
   margin-bottom: var(--space-3);
 }
@@ -10048,9 +10044,29 @@ code.run-log-address {
   width: 100%;
   border-bottom: 1px solid var(--console-line);
 }
+/* Each name holds its bold width and each number two digits, so the tabs stay
+   in place while the numbers load and when the other tab opens. */
+.review-source-heading .lux-filter-tabs > button > .review-tab-name {
+  color: inherit;
+  font: inherit;
+}
+.review-tab-name::after {
+  content: attr(data-name);
+  display: block;
+  height: 0;
+  overflow: hidden;
+  font-weight: var(--font-weight-medium);
+  visibility: hidden;
+}
+.review-source-heading [data-count=""] {
+  visibility: hidden;
+}
 .review-source-heading [data-count]::after {
   content: attr(data-count);
   display: block;
+  min-width: calc(2.25ch + var(--space-2) * 2);
+  box-sizing: border-box;
+  text-align: center;
   padding-inline: var(--space-2);
   border-radius: var(--radius-full);
   background: var(--color-bg-selected);
