@@ -3,15 +3,24 @@
 // environment fingerprint; a production migration runs during CI preparation.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  writeFile,
+  rm,
+  symlink,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   validateDeployableBuild,
   outputHash,
   publicEnvironmentHash,
   productionBuildEnvironment,
+  removeToken,
   verifyDeployableOutput,
 } from "../scripts/ci-vercel-build.mjs";
 
@@ -120,6 +129,7 @@ test("the real build receives exactly the pulled public production configuration
   const env = productionBuildEnvironment(
     {
       PATH: "/bin",
+      VERCEL_TOKEN: "never-for-the-build",
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "fixture",
       NEXT_PUBLIC_DEV_ONLY: "true",
     },
@@ -152,4 +162,139 @@ test("luxagent.dev is never built as a self-hosted server", () => {
   assert.deepEqual(productionBuildEnvironment({ LUX_IDENTITY: "clerk" }, {}), {
     LUX_IDENTITY: "clerk",
   });
+});
+
+test("the downloaded settings reach the build without the Vercel token", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lux-settings-"));
+  const settings = join(root, ".env.production.local");
+  const token = "token-0123456789abcdef";
+  try {
+    await writeFile(
+      settings,
+      `CRON_SECRET="kept"\nVERCEL_TOKEN="${token}"\nVERCEL_ENV="production"\n`,
+    );
+    await writeFile(join(root, "project.json"), "{}");
+    await removeToken(root, token);
+    assert.equal(
+      await readFile(settings, "utf8"),
+      'CRON_SECRET="kept"\nVERCEL_ENV="production"\n',
+    );
+    await writeFile(settings, 'export VERCEL_TOKEN = "another-token"\n');
+    await assert.rejects(removeToken(root, token), /still define VERCEL_TOKEN/);
+    await writeFile(settings, "CRON_SECRET=kept\n");
+    await symlink("project.json", join(root, "link"));
+    await assert.rejects(removeToken(root, token), /must not contain links/);
+    await rm(join(root, "link"));
+    await writeFile(join(root, "project.json"), JSON.stringify({ token }));
+    await assert.rejects(removeToken(root, token), (error: Error) => {
+      assert.match(error.message, /^project\.json holds the Vercel token/);
+      return !error.message.includes(token);
+    });
+    await assert.rejects(removeToken(root, undefined), /token is required/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+// Runs the real commands with a stand-in for the Vercel CLI, so removing either
+// check from the build fails here.
+test("the real commands keep the token from the build and private settings from the shared app", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lux-app-build-"));
+  const script = resolve("scripts/ci-vercel-build.mjs");
+  const token = "token-0123456789abcdef";
+  const key = "k".repeat(43) + "=";
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  try {
+    await mkdir(join(root, "bin"));
+    await writeFile(
+      join(root, "bin/vercel"),
+      `#!${process.execPath}
+const fs = require("node:fs");
+if (process.argv[2] === "pull") {
+  console.log("private pull output");
+  console.error("private pull diagnostic");
+  fs.mkdirSync(".vercel", { recursive: true });
+  fs.writeFileSync(".vercel/project.json", '{"projectId":"prj_test","orgId":"team_test"}');
+  fs.writeFileSync(".vercel/.env.production.local", 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY="pk_test_public"\\nCRON_SECRET="private-setting-value"\\nVERCEL_TOKEN="${token}"\\n');
+} else {
+  if (process.env.VERCEL_TOKEN) throw Error("The build has the token.");
+  fs.mkdirSync(".next/server", { recursive: true });
+  fs.mkdirSync("dist", { recursive: true });
+  fs.writeFileSync(".next/BUILD_ID", "test");
+  fs.writeFileSync(".next/prerender-manifest.json", JSON.stringify({ preview: { previewModeId: "a".repeat(32), previewModeSigningKey: "b".repeat(64), previewModeEncryptionKey: "c".repeat(64) } }));
+  fs.writeFileSync(".next/server/server-reference-manifest.json", JSON.stringify({ encryptionKey: "${key}" }));
+  fs.writeFileSync("dist/app.js", process.env.LEAK ? "private-setting-value" : "public");
+}
+`,
+      { mode: 0o755 },
+    );
+    git("init", "--quiet");
+    await writeFile(join(root, ".gitignore"), "*\n");
+    git("add", "--force", ".gitignore");
+    git(
+      ..."-c user.name=CI -c user.email=ci@example.test -c core.hooksPath=/dev/null -c commit.gpgsign=false commit --quiet -m Fixture".split(
+        " ",
+      ),
+    );
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: `${join(root, "bin")}:${process.env.PATH}`,
+      GITHUB_ACTIONS: "true",
+      GITHUB_REF: "refs/heads/main",
+      GITHUB_OUTPUT: join(root, "outputs"),
+      CANDIDATE: git("rev-parse", "HEAD"),
+      LUX_CI_DIAGNOSTIC: "false",
+      LUX_CI_SHARED_BROWSER_BUILD: "false",
+      LUX_EXPECTED_PUBLIC_CONFIGURATION: "",
+      VERCEL_TOKEN: token,
+    };
+    delete env.NODE_TEST_CONTEXT;
+    const execute = (mode: string, extra = {}) =>
+      spawnSync("node", [script, mode], {
+        cwd: root,
+        env: { ...env, ...extra },
+        encoding: "utf8",
+      });
+    assert.notEqual(execute("create-application").status, 0);
+    const configured = execute("configure");
+    assert.equal(configured.status, 0, configured.stderr);
+    assert.doesNotMatch(configured.stdout + configured.stderr, /private pull/);
+    const settings = await readFile(
+      join(root, ".vercel/.env.production.local"),
+      "utf8",
+    );
+    assert(settings.includes("private-setting-value"));
+    assert(!settings.includes(token));
+
+    // The old workflow still gives this step the token.
+    const built = execute("create-application");
+    assert.equal(built.status, 0, built.stderr);
+    const receipt = JSON.parse(
+      await readFile(join(root, "next-build.json"), "utf8"),
+    );
+    await writeFile(
+      join(root, "vercel-build.tgz"),
+      await readFile(join(root, "next-build.tgz")),
+    );
+    const save = (sha: string) =>
+      writeFile(
+        join(root, "vercel-build.json"),
+        JSON.stringify({ ...receipt, sha }),
+      );
+    await save("b".repeat(40));
+    assert.match(
+      execute("verify-handover").stderr,
+      /Production build sha mismatch/,
+    );
+    await save(receipt.sha);
+    assert.equal(execute("verify-handover").status, 0);
+    const leaked = execute("create-application", { LEAK: "1" });
+    assert.notEqual(leaked.status, 0);
+    assert.match(leaked.stderr, /shared app copy contains CRON_SECRET/);
+    assert(!leaked.stderr.includes("private-setting-value"));
+    await assert.rejects(readFile(join(root, "next-build.tgz")));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

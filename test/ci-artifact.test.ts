@@ -5,16 +5,28 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { promisify } from "node:util";
 import { artifactState } from "../scripts/ci-artifact.mjs";
 test("artifact readiness requires this run's unique output and a healthy producer", () => {
-  const expected = { name: "queue-app-" + "a".repeat(40), runId: 42 };
+  const expected = {
+    name: "queue-app-" + "a".repeat(40),
+    runId: 42,
+    attempt: 1,
+  };
   const producer = { status: "in_progress", conclusion: null };
   const artifact = {
     id: 1,
+    attempt: 1,
     name: expected.name,
     expired: false,
     runId: 42,
@@ -45,6 +57,14 @@ test("artifact readiness requires this run's unique output and a healthy produce
   assert.throws(() =>
     artifactState([], { status: "completed", conclusion: "failure" }, copied),
   );
+  assert.equal(
+    artifactState(
+      [{ ...artifact, attempt: 1 }],
+      { status: "completed", conclusion: "success" },
+      { ...copied, attempt: 2 },
+    ),
+    "waiting",
+  );
   assert.throws(() => artifactState([artifact, artifact], producer, expected));
   assert.throws(() =>
     artifactState([{ ...artifact, runId: 43 }], producer, expected),
@@ -59,7 +79,7 @@ test("artifact readiness requires this run's unique output and a healthy produce
 // its first call fails, and later calls report the given producer.
 async function waitAfterFailedRead(
   producer: object,
-  files = ["next-build.tgz", "next-build.json"],
+  { files = ["next-build.tgz", "next-build.json"], copying = false } = {},
 ) {
   const base = await mkdtemp(join(tmpdir(), "lux-ci-artifact-"));
   try {
@@ -85,6 +105,7 @@ async function waitAfterFailedRead(
         files,
       }),
     );
+    if (copying) await rename(entry, join(base, "pending"));
     await writeFile(
       join(base, "jobs.json"),
       JSON.stringify({
@@ -97,6 +118,7 @@ async function waitAfterFailedRead(
       `#!/bin/sh
 echo call >> "${base}/calls"
 [ "$(wc -l < "${base}/calls")" -eq 1 ] && { echo "HTTP 502" >&2; exit 1; }
+if [ -d "${base}/pending" ]; then mv "${base}/pending" "${entry}"; fi
 cat "${base}/jobs.json"
 `,
       { mode: 0o755 },
@@ -112,6 +134,8 @@ cat "${base}/jobs.json"
           PATH: `${bin}${delimiter}${process.env.PATH}`,
           LUX_CI_STORE: join(base, "store"),
           GITHUB_ACTIONS: "true",
+          RUNNER_ENVIRONMENT: "self-hosted",
+          LUX_CI_COPY_APP: String(copying),
           GITHUB_REPOSITORY: "luxagent-dev/lux",
           GITHUB_RUN_ID: "42",
           GITHUB_RUN_ATTEMPT: "1",
@@ -126,6 +150,9 @@ cat "${base}/jobs.json"
       ...result,
       calls:
         (await readFile(join(base, "calls"), "utf8")).split("\n").length - 1,
+      receipt: await readFile(join(work, "next-build.json"), "utf8").catch(
+        () => null,
+      ),
       output: await readFile(join(work, "next-build.tgz"), "utf8").catch(
         () => null,
       ),
@@ -156,9 +183,20 @@ test("one failed GitHub read does not end the wait or hide a failed producer", a
 test("a completed app build must list its receipt before the archive is copied", async () => {
   const result = await waitAfterFailedRead(
     { status: "completed", conclusion: "success" },
-    ["next-build.tgz"],
+    { files: ["next-build.tgz"] },
   );
   assert.equal(result.ok, false);
   assert.match(result.stderr, /Unexpected artifact files/);
   assert.equal(result.output, null);
+  assert.equal(result.receipt, null);
+});
+
+test("a Mac mini service waits for a finished GitHub build to reach its store", async () => {
+  const result = await waitAfterFailedRead(
+    { status: "completed", conclusion: "success" },
+    { copying: true },
+  );
+  assert.equal(result.ok, true, result.stderr);
+  assert.equal(result.output, "built\n");
+  assert.equal(result.receipt, "{}\n");
 });

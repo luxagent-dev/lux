@@ -469,6 +469,7 @@ export async function put(
     path,
     retentionDays = 14,
     overwrite = false,
+    keep = false,
     ifNoFilesFound = "warn",
     includeHidden = false,
   },
@@ -499,9 +500,18 @@ export async function put(
   await using runs = await directory(join(store.path, "runs"), true);
   await using folder = await directory(join(runs.path, String(id)), true);
   const target = join(folder.path, name);
+  // Every consumer of a hosted build can copy the same app into this store.
+  // Only a live copy from this attempt can stand in for our own upload.
+  const reusable = (meta) =>
+    keep &&
+    meta.name === name &&
+    meta.runId === id &&
+    meta.attempt === attempt &&
+    Date.parse(meta.expiresAt) > Date.now();
   await using previous = await directory(target).catch(missing);
   if (previous) {
     const existing = await storedMeta(previous);
+    if (reusable(existing)) return publicEntry(existing);
     if (!expired(existing) && existing.attempt === attempt && !overwrite)
       throw Error(
         `The CI artifact ${name} already exists in run ${id} attempt ${attempt}.`,
@@ -538,14 +548,28 @@ export async function put(
     );
     assert(sameFile(pending.info, await lstat(staging, { bigint: true })));
     const trash = `${staging}-old`;
-    if (previous) {
-      assert(sameFile(previous.info, await lstat(target, { bigint: true })));
-      await rename(target, trash);
-    }
+    let retired = false;
     try {
+      if (previous) {
+        assert(sameFile(previous.info, await lstat(target, { bigint: true })));
+        await rename(target, trash);
+        retired = true;
+      }
       await rename(staging, target);
     } catch (error) {
-      if (previous) await rename(trash, target);
+      // A concurrent writer may have published between inspection and rename.
+      if (keep) {
+        await using winner = await directory(target).catch(missing);
+        if (winner) {
+          const saved = await storedMeta(winner);
+          if (reusable(saved)) {
+            if (retired) await erase(trash, previous.info);
+            await erase(staging, pending.info);
+            return publicEntry(saved);
+          }
+        }
+      }
+      if (retired) await rename(trash, target);
       throw error;
     }
     if (previous) await erase(trash, previous.info);
@@ -638,6 +662,7 @@ async function main(args) {
       path: process.env.INPUT_PATH || "",
       retentionDays: process.env.INPUT_RETENTION_DAYS || 14,
       overwrite: process.env.INPUT_OVERWRITE === "true",
+      keep: process.env.INPUT_KEEP === "true",
       ifNoFilesFound: process.env.INPUT_IF_NO_FILES_FOUND || "warn",
       includeHidden: process.env.INPUT_INCLUDE_HIDDEN_FILES === "true",
     });
