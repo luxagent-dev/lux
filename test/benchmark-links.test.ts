@@ -52,7 +52,7 @@ test("historical public fixes link once through the existing queue without a web
     "unpublished",
     "revision",
   ];
-  let firstBody = "";
+  const bodies = new Map<number, string>();
   const responses = new Map<number, unknown>();
   for (const [index, kind] of cases.entries()) {
     const number = index + 1,
@@ -111,7 +111,7 @@ test("historical public fixes link once through the existing queue without a web
           : raw + "/after.mp4",
     };
     const body = "```patch-review\n" + JSON.stringify(evidence) + "\n```";
-    if (number === 1) firstBody = body;
+    bodies.set(number, body);
     const closed = kind === "closed" || kind === "merged";
     responses.set(number, {
       id: kind === "wrong-id" ? 999 : number,
@@ -183,6 +183,22 @@ test("historical public fixes link once through the existing queue without a web
   await tick();
   assert.deepEqual(await read(), ["Chosen", "closed", "merged"]);
   await pool.query("UPDATE lux_records SET data=$2 WHERE id=$1", [runId, run]);
+  await pool.query(`
+    CREATE FUNCTION fail_rest_link() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'link failed'; END $$;
+    CREATE TRIGGER fail_rest_link BEFORE UPDATE ON lux_benchmark_results
+      FOR EACH ROW EXECUTE FUNCTION fail_rest_link();
+    UPDATE lux_outcome_pulls SET due_at=now() WHERE number=1;
+  `);
+  await tick();
+  assert.equal(
+    (
+      await pool.query(`SELECT FROM lux_outcome_pulls WHERE number=1
+    AND lease IS NULL AND due_at<=now()+interval '5 minutes' AND NOT history_due`)
+    ).rowCount,
+    1,
+  );
+  await pool.query("DROP TRIGGER fail_rest_link ON lux_benchmark_results");
   Object.assign(process.env, {
     LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
     LUX_IDENTITY: "clerk",
@@ -193,26 +209,39 @@ test("historical public fixes link once through the existing queue without a web
     "INSERT INTO lux_github_installations(owner,installation_id,account_login,github_user_id,access_box) VALUES($1,12,'example',99,$2)",
     [owner, seal("fixture", owner + ":12:github:access")],
   );
-  await pool.query("UPDATE lux_outcome_pulls SET due_at=now() WHERE number=1");
-  await refreshOutcomes(pool, Date.now() + 5000, async (input, init) => {
-    const request = new Request(input, init);
-    const { query, variables } = await request.json();
-    assert.match(query, /title body author/);
-    assert.equal(variables.number0, 1);
-    return Response.json({
-      data: {
+  await pool.query(`
+    UPDATE lux_benchmark_results SET pull_id=NULL,title=NULL,author=NULL WHERE title='closed';
+    UPDATE lux_outcome_pulls SET due_at=now()-interval '1 minute' * (3-number) WHERE number IN (1,2);
+    CREATE FUNCTION fail_first_link() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF NEW.title='Batch 1' THEN RAISE EXCEPTION 'link failed'; END IF;
+      RETURN NEW;
+    END $$;
+    CREATE TRIGGER fail_first_link BEFORE UPDATE ON lux_benchmark_results
+      FOR EACH ROW EXECUTE FUNCTION fail_first_link();
+  `);
+  let firstCandidate = 0;
+  const batch = () =>
+    refreshOutcomes(pool, Date.now() + 5000, async (input, init) => {
+      const { query, variables } = await new Request(input, init).json();
+      firstCandidate ||= variables.number0;
+      assert.match(query, /title body author/);
+      const data: Record<string, unknown> = {
         rateLimit: { remaining: 2000, resetAt: at },
-        p0: {
+      };
+      for (let i = 0; variables["number" + i]; i++) {
+        const number = variables["number" + i];
+        data["p" + i] = {
           id: "repo",
           visibility: "PUBLIC",
           nameWithOwner: repository,
           pullRequest: {
             baseRepository: { id: "repo" },
-            fullDatabaseId: "1",
-            number: 1,
+            fullDatabaseId: String(number),
+            number,
             state: "MERGED",
-            title: "Batch",
-            body: firstBody,
+            title: number === firstCandidate ? "Batch 1" : "Batch 2",
+            body: bodies.get(number),
             author: { login: "casey" },
             createdAt: at,
             updatedAt: at,
@@ -225,12 +254,31 @@ test("historical public fixes link once through the existing queue without a web
               nodes: [],
             },
           },
-        },
-      },
+        };
+      }
+      return Response.json({ data });
     });
-  });
-  assert.deepEqual(await read(), ["Batch", "Chosen", "closed", "merged"]);
-  assert.equal(benchmarkTotals(await readBenchmarks(store)).merged, 2);
+  await batch();
+  assert.deepEqual(await read(), ["Batch 2", "Chosen", "merged"]);
+  assert.equal(
+    (
+      await pool.query(
+        `SELECT FROM lux_outcome_pulls WHERE number=$1 AND state='merged'
+    AND lease IS NULL AND due_at<=now()+interval '5 minutes' AND NOT history_due`,
+        [firstCandidate],
+      )
+    ).rowCount,
+    1,
+  );
+  await pool.query(`DROP TRIGGER fail_first_link ON lux_benchmark_results;
+    UPDATE lux_outcome_budget SET resume_at=now()`);
+  await pool.query(
+    "UPDATE lux_outcome_pulls SET due_at=now() WHERE number=$1",
+    [firstCandidate],
+  );
+  await batch();
+  assert.deepEqual(await read(), ["Batch 1", "Batch 2", "Chosen", "merged"]);
+  assert.equal(benchmarkTotals(await readBenchmarks(store)).merged, 3);
   await pool.query("DELETE FROM lux_outcome_publications");
   assert.deepEqual(await read(), ["Chosen"]);
   assert.equal((await readBenchmarks(store)).results.length, cases.length);
