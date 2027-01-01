@@ -144,17 +144,18 @@ export async function issueRoute(store: PostgresStore, id: string) {
   return route;
 }
 export async function issueSettings(store: PostgresStore) {
-  const c = await connections(store);
-  const [sso] = (
-    await store.query(
+  const [c, sso, projects] = await Promise.all([
+    connections(store),
+    store.query(
       "SELECT required_since IS NOT NULL AS required FROM lux_workspace_sso WHERE owner=$1",
       [store.owner],
-    )
-  ).rows;
+    ),
+    routes(store),
+  ]);
   return {
-    projects: await routes(store),
+    projects,
     // Automatic filing has no signed-in person, so company sign-in stops it.
-    automaticPaused: sso?.required === true,
+    automaticPaused: sso.rows[0]?.required === true,
     connected: {
       linear: c.linear?.name,
       jira: c.jira?.name,
@@ -259,8 +260,7 @@ const eligible = `f.data->>'duplicateOf' IS NULL AND f.data->>'regressionOf' IS 
   AND l.owner IS NULL AND j.owner IS NULL AND a.owner IS NULL AND b.owner IS NULL`;
 
 export async function projectIssues(store: PostgresStore, id: string) {
-  const route = await issueRoute(store, id);
-  const { rows } = await store.query(
+  const recent = store.query(
     `WITH recent AS MATERIALIZED (
       SELECT f.id,f.sequence,f.data->>'code' AS code,f.data->>'severity' AS severity,
         l.issue_identifier AS linear,j.issue_key AS jira,(${eligible}) AS available,${confirmed} AS confirmed
@@ -273,6 +273,7 @@ export async function projectIssues(store: PostgresStore, id: string) {
     FROM recent ORDER BY available DESC,confirmed DESC,sequence DESC LIMIT 50`,
     [store.owner, id],
   );
+  const [route, { rows }] = await Promise.all([issueRoute(store, id), recent]);
   const findings = rows.map(
     ({ id, code, severity, linear, jira, confirmed }) => ({
       confirmed: confirmed as boolean,
@@ -286,17 +287,17 @@ export async function projectIssues(store: PostgresStore, id: string) {
   const sample = rows[0]?.available
     ? await store.get("finding", findings[0]!.id)
     : undefined;
-  const examples = sample
-    ? {
-        linear: await contents(store, sample, "linear"),
-        jira: await contents(store, sample, "jira"),
-        github: await contents(store, sample, "github"),
-      }
-    : undefined;
+  const [linear, jira, github] = sample
+    ? await Promise.all([
+        contents(store, sample, "linear"),
+        contents(store, sample, "jira"),
+        contents(store, sample, "github"),
+      ])
+    : [];
   return {
     route,
     findings,
-    examples,
+    examples: sample ? { linear, jira, github } : undefined,
     volume: {
       high: Number(rows[0]?.high ?? 0),
       all: Number(rows[0]?.total ?? 0),
