@@ -39,6 +39,21 @@ Configure credential variable names on each project or MCP connection. Use **Cre
 - To investigate repositories, the server must reach `github.com` and `raw.githubusercontent.com` over HTTPS. It needs no GitHub token for public repositories. The dashboard offers **Connect GitHub** only when the server has a GitHub App. Without one, people enter a repository's address.
 - Hosted targets cannot use private or metadata network addresses. Enter only targets that you are authorized to test.
 
+## Shared publisher for public fixes
+
+Leave the four `LUX_QA_` settings empty by default. This option is specific to the hosted Lux control server. It lets two people use their own Clerk sessions to approve individual public fixes from `@lux-qa`. The regular GitHub App connection and private repository restrictions still apply to ordinary fixes.
+
+Use a production secret store accessible only to the trusted control server. Check the destination and any sync targets first. Keep these settings out of local files, previews, CI, worker environments, project credentials and provider sandboxes.
+
+1. Verify the two users in the production Clerk directory. Set `LUX_QA_APPROVERS` to their two distinct owner keys, each prefixed with `clerk:` and separated by a comma without spaces. In a company workspace, each person also needs permission to run fixes, spend and export evidence.
+2. Check the public [publisher account](https://api.github.com/users/lux-qa) and set `LUX_QA_GITHUB_ID` to its numeric ID. The account should have no unrelated repository access.
+3. The account owner creates a dedicated, expiring [classic personal access token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) with only [`public_repo`](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps). Fine-grained personal access tokens do not support contributions to unrelated public repositories. Store it directly as the sensitive server secret `LUX_QA_GITHUB_TOKEN`. Lux checks the authenticated account ID, login and exact scope before writing to GitHub.
+4. Leave `LUX_QA_PUBLISHING` unset until activation is approved. Set it to `1` to enable the option. Unset it to disable the option and revoke the token on GitHub if access is no longer needed.
+
+An eligible person selects **Prepare fix** on a finding from a public repository investigation. The usual time and cost limits apply. After the checks pass, **Review fix** shows the destination, commit credit, pull request description, files and evidence. **Publish as @lux-qa** approves that version once. The files, evidence and commit credit become public. Lux keeps the approving Clerk identity and resulting pull request together in the private database until run data expires or is deleted.
+
+The review expires 24 hours after Lux saves the checked files. If GitHub times out, the same person can retry publication from the same review. Lux checks the existing fork, branch and pull request before writing again. A changed destination or mismatched pull request stops publication. Check GitHub before starting another fix. Public pull requests use the regular outcome queue below, including scheduled checks when the upstream repository sends no webhook.
+
 ## Agent outcomes
 
 Apply migration 107 before upgrading the server. Private repositories remain excluded from pull tracking even when `LUX_PRIVATE_REPOSITORIES` is on. The existing cron refreshes public fixes through `api.github.com` over HTTPS. Subscribe the existing GitHub App to `pull_request` and `pull_request_review` for earlier checks. A signed delivery queues a known public pull by GitHub ID and costs no API requests. The subsequent refresh uses the same budget as a scheduled check. Public pulls without an installation rely on scheduled checks.
