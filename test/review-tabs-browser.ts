@@ -61,6 +61,7 @@ async function open(width: number, hash: string, installed = true) {
     calls: [] as string[],
     checks: Array.from({ length: 12 }, (_, index) => check(30 + index)),
     fixes: [fix(7), fix(8), fix(9)],
+    repositories: ["acme/shop", "acme/docs"],
   };
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -73,7 +74,10 @@ async function open(width: number, hash: string, installed = true) {
         rules: [],
       }),
       [REPOSITORIES]: () => ({
-        repositories: [{ id: 1, full_name: "acme/shop" }],
+        repositories: server.repositories.map((full_name, id) => ({
+          id,
+          full_name,
+        })),
         hasMore: false,
       }),
       [CHECKS]: () => ({ checks: server.checks }),
@@ -282,6 +286,26 @@ async function disconnected(width: number) {
   await page.close();
 }
 
+// A change on GitHub shows once the connection is read again.
+async function removed(width: number) {
+  const { page, server, errors } = await open(width, "#runs");
+  await page.getByRole("heading", { name: "Runs" }).first().waitFor();
+  await page.clock.install();
+  await page.evaluate(() => (location.hash = "checks"));
+  const docs = page.getByRole("switch", { name: "acme/docs" });
+  await docs.waitFor();
+  await show(page, "12", "3");
+  await page.evaluate(() => (location.hash = "runs"));
+  await page.getByRole("heading", { name: "Runs" }).first().waitFor();
+  server.repositories = ["acme/shop"];
+  await page.clock.fastForward(61_000);
+  await page.evaluate(() => (location.hash = "checks"));
+  await page.getByRole("switch", { name: "acme/shop" }).waitFor();
+  await docs.waitFor({ state: "detached" });
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
 const checks: string[] = [];
 try {
   for (const width of [390, 1440]) {
@@ -291,6 +315,7 @@ try {
       refreshes(width),
       failures(width),
       disconnected(width),
+      removed(width),
     ]);
     checks.push(`${width}px`);
   }

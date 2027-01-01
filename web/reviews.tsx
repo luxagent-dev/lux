@@ -850,6 +850,13 @@ function ReviewSession({
         requestId: receipt.current,
         ...(dialog === "changes" ? { feedback: feedback.trim() } : {}),
       });
+      // Also when the person has already left this page.
+      const last = reads.get<KeptFixes>(keptKey);
+      if (last && (dialog === "merge" || dialog === "deny"))
+        reads.set(keptKey, {
+          ...last,
+          bugs: last.bugs.filter((item) => item.id !== bug.id),
+        });
       setHistory((old) => [...old, result.message]);
       setNotice(
         result.verification === "unavailable"

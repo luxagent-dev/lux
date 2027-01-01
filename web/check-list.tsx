@@ -202,7 +202,7 @@ function CheckSetup({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const addRepositories = useCallback(
-    async (wanted: Record<number, number>) => {
+    async (wanted: Record<number, number>, again = false) => {
       const found = await Promise.all(
         Object.entries(wanted).map(async ([installationId, page]) => ({
           installationId: Number(installationId),
@@ -210,7 +210,9 @@ function CheckSetup({
           ...(await readRepositories(request, Number(installationId), page)),
         })),
       );
-      setRepositories((known) => {
+      setRepositories((shown) => {
+        // A repository that was removed on GitHub goes too.
+        const known = again ? [] : shown;
         const ids = new Set(known.map((item) => item.id));
         return [
           ...known,
@@ -237,6 +239,7 @@ function CheckSetup({
       Object.fromEntries(
         installations.map((item) => [item.installation_id, 1]),
       ),
+      true,
     );
   }, [request, addRepositories]);
   const loadError = useRead(start);
