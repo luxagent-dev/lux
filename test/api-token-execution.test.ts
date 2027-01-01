@@ -619,7 +619,22 @@ test("hosted sessions route API tokens through the browser and tool connections"
       ],
     },
   };
-  const session = request(access);
+  const session = request({
+    ...access,
+    credentials: {
+      LUX_QA_GITHUB_TOKEN: "offline-publisher",
+      LUX_QA_APPROVERS: "synthetic-approvers",
+      API_TEST: "allowed",
+    },
+  });
+  assert.doesNotMatch(
+    JSON.stringify(session),
+    /offline-publisher|synthetic-approvers|LUX_QA_/,
+  );
+  assert.equal(
+    (session.environment.env as Record<string, string>).API_TEST,
+    "allowed",
+  );
   const tools = session.agent.tools as {
     type: string;
     server_label: string;

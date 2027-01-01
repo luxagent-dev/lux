@@ -60,6 +60,7 @@ for (const scenario of ["empty", "finding", "stop", "busy"])
             LUX_FIXTURE_FINDING: finding ? "1" : "0",
             LUX_FIXTURE_WAIT: scenario === "stop" ? "1" : "0",
             LUX_FIXTURE_LOCK_MS: scenario === "busy" ? "7000" : "",
+            LUX_QA_GITHUB_TOKEN: "offline-publisher",
             OPENAI_API_KEY: "",
             LUX_HOSTED_ANTHROPIC_API_KEY: "",
           },

@@ -1,3 +1,4 @@
+import { removePublisherSettings } from "./publisher-environment.ts";
 import { execFileSync } from "node:child_process";
 import { browserCertificate } from "./browser-certificate.ts";
 import type { Browser } from "playwright";
@@ -63,7 +64,7 @@ export async function startBrowser({
       ],
       chromiumSandbox: process.platform === "linux",
       timeout,
-      ...(env ? { env } : {}),
+      env: removePublisherSettings({ ...(env ?? process.env) }),
     });
   const browser = await start().catch((error: unknown) => {
     if (error instanceof Error && error.name === "TimeoutError") return start();
