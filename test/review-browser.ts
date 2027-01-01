@@ -374,7 +374,7 @@ try {
       });
     });
     await viewer.route(
-      "**/api/reviews/repositories",
+      "**/api/deployments/github/repositories?*",
       (route) =>
         route.fulfill({
           status: 503,
@@ -391,8 +391,8 @@ try {
       0,
     );
     await viewer.keyboard.press("Escape");
-    await viewer.route("**/api/reviews/repositories", (route) =>
-      route.request().postDataJSON().page === 1
+    await viewer.route("**/api/deployments/github/repositories?*", (route) =>
+      new URL(route.request().url()).searchParams.get("page") === "1"
         ? route.fulfill({
             json: {
               repositories: [{ id: 1, full_name: headingRepository }],
