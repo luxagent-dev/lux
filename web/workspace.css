@@ -11821,9 +11821,28 @@ input[type="search"]::-webkit-search-cancel-button {
   outline-offset: -2px;
 }
 @media (max-width: 1023px) {
+  /* Room for the tap area of the first type, which starts before its text. */
+  .search-page-filters > .lux-filter-pills {
+    margin-left: calc(var(--u) * -0.5);
+    padding-left: calc(var(--u) * 0.5);
+  }
   .search-page-filters > .lux-filter-pills > button {
-    min-height: calc(var(--u) * 2.5);
+    position: relative;
+    min-height: 44px;
     padding: 0 calc(var(--u) * 0.3125);
+  }
+  /* A short name keeps a 44px tap without widening the space after it. */
+  .search-page-filters > .lux-filter-pills > button::before {
+    position: absolute;
+    inset: 0 auto;
+    left: 50%;
+    width: max(100%, 44px);
+    translate: -50% 0;
+    content: "";
+  }
+  /* Its tap area reaches the next type, which would cover the edge. */
+  .search-page-filters > .lux-filter-pills > button:first-child {
+    z-index: 1;
   }
 }
 /* When a group disappears, the rows taking its place cannot wait to show. */

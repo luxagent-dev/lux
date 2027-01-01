@@ -232,7 +232,7 @@ async function checkEdges(page: Page, width: number, filtered = false) {
           }),
           edges: [
             ...document.querySelectorAll(
-              ".search-group h2, .search-page-filters [role='group'][aria-label='Show'], .search-page .finding-chip:first-child",
+              ".search-group h2, .search-page-filters [role='group'][aria-label='Show'] button:first-child, .search-page .finding-chip:first-child",
             ),
           ].map((element) => ({
             name: element.textContent,
