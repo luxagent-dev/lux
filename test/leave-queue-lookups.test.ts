@@ -71,10 +71,8 @@ test(
         assigned: QUEUES,
       });
       const store = new PostgresStore(`local:${ann.id}`, f.pool);
-      const { statements } = await queryWaits(
-        t,
-        () => leaveFindingQueues(store, ann.id, "lux"),
-        0,
+      const { statements } = await queryWaits(t, () =>
+        leaveFindingQueues(store, ann.id, "lux"),
       );
       const lookups = statements.filter((sql) =>
         sql.startsWith("SELECT * FROM lux_local_people"),

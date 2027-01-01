@@ -16,7 +16,8 @@
 // heading moves between the two, the loading form's buttons are empty, a
 // blocked Clerk script leaves no message, the black hole is missing while the
 // form loads, or the page breaks the UI policy. The black hole of the footer fails if
-// it moves offscreen or with reduced motion, covers a link, or loads on another page.
+// it moves offscreen or with reduced motion, covers a link, or loads on another page. The
+// footer also fails if its year is not the reader's, or moves the page when it changes.
 //
 //   bun run build && node test/homepage-browser.ts
 import assert from "node:assert/strict";
@@ -988,6 +989,57 @@ try {
       await context.close();
     }
     checks.push("footer: the black hole follows visibility and reduced motion");
+
+    // The pages keep the year of their build. The reader's clock is a minute apart here, on
+    // both sides of the New Year after it, in a place where UTC is already in the new year.
+    const html = await (await fetch(`${app.origin}/guides`)).text();
+    const built = Number(/© (?:<!-- -->)?(\d{4})/.exec(html)?.[1]);
+    assert.ok(built, "The footer has a year without scripts.");
+    for (const options of [desktop, phone])
+      for (const path of ["/", "/guides", "/sign-in"]) {
+        const places: number[][] = [];
+        for (const [time, year] of [
+          [`${built + 1}-01-01T04:59:30Z`, built],
+          [`${built + 1}-01-01T05:00:30Z`, built + 1],
+        ] as const) {
+          const what = `${path} at ${time}, ${options.viewport.width} px`;
+          const context = await browser.newContext({
+            ...options,
+            reducedMotion: "reduce",
+            timezoneId: "America/New_York",
+          });
+          await context.route(/\/npm\/@clerk\//, (route) => route.abort());
+          const page = await context.newPage();
+          const errors: string[] = [];
+          page.on("pageerror", (error) => errors.push(error.message));
+          await page.clock.setFixedTime(time);
+          await page.goto(app.origin + path, { waitUntil: "networkidle" });
+          await page
+            .locator("footer")
+            .getByText(`© ${year} Lux`, { exact: true })
+            .waitFor();
+          assert.deepEqual(
+            errors.filter((error) => /hydrat|#4(18|2[35])/i.test(error)),
+            [],
+            what,
+          );
+          places.push(
+            await page.locator("footer").evaluate((footer) =>
+              [footer, ...footer.querySelectorAll("p, a")].flatMap((part) => {
+                const { left, top, height } = part.getBoundingClientRect();
+                return [left, top + scrollY, height];
+              }),
+            ),
+          );
+          await context.close();
+        }
+        // One digit can be a part of a pixel wider than another.
+        assert.ok(
+          places[0]!.every((at, i) => Math.abs(at - places[1]![i]!) < 1),
+          `${path} at ${options.viewport.width} px: the year moves the footer.`,
+        );
+      }
+    checks.push("footer: the year is the reader's on both sides of New Year");
 
     {
       // A busy browser tells the page in one go that a part was off the screen and is on it now.

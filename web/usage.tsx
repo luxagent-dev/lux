@@ -16,6 +16,7 @@ import { Grid } from "@cloudflare/kumo/components/grid";
 import { Input } from "./uiarc/input/input";
 import { Button as ArcButton } from "./uiarc/button/button";
 import { Table } from "@cloudflare/kumo/components/table";
+import { keptReads, useKept } from "./kept-reads.ts";
 import {
   dollars,
   exactDollars,
@@ -24,6 +25,7 @@ import {
   type State,
 } from "./model.ts";
 
+const COSTS = "account-costs";
 const monthLabel = (month: string) =>
   new Intl.DateTimeFormat("en", {
     month: "long",
@@ -54,7 +56,8 @@ export function UsagePage({
   inline?: boolean;
   manageLimits: () => void;
 }) {
-  const [costs, setCosts] = useState<AccountCost>();
+  const reads = keptReads(request);
+  const costs = useKept<AccountCost>(request, COSTS);
   const [costError, setCostError] = useState("");
   const pending = useRef<Promise<void> | undefined>(undefined);
   const updatedAt = useRef(0);
@@ -65,7 +68,7 @@ export function UsagePage({
       setCostError("");
       const task = request<AccountCost>("/api/account/costs")
         .then((value) => {
-          setCosts(value);
+          reads.set(COSTS, value);
           updatedAt.current = Date.now();
         })
         .catch((cause: unknown) =>
@@ -81,7 +84,7 @@ export function UsagePage({
       pending.current = task;
       return task;
     },
-    [request],
+    [request, reads],
   );
   useEffect(() => {
     void load();
@@ -121,7 +124,8 @@ export function UsagePage({
         "PUT",
         { thresholdCents },
       );
-      setCosts((current) => current && { ...current, alert });
+      const current = reads.get<AccountCost>(COSTS);
+      if (current) reads.set(COSTS, { ...current, alert });
       setSaved(true);
       await load();
     } catch (cause) {

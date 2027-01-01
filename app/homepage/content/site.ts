@@ -287,5 +287,4 @@ export const footer = {
   },
   /** Under an account form. The top bar has the others. */
   account: company,
-  copyright: `© 2026 ${NAME}`,
 };

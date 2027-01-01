@@ -58,16 +58,13 @@ test("a changed record checks its run once", { timeout: 120000 }, async (t) => {
         const id = await f.save(kind, { runId, title: "Old" }, store.owner);
         const saved = async () =>
           (await store.get(kind, id)) as unknown as Record<string, unknown>;
-        const { statements } = await queryWaits(
-          t,
-          () =>
-            store
-              .update(kind, id, { title: "New" } as never)
-              .catch((error: { status?: number; message: string }) => {
-                assert.equal(error.status, 410);
-                assert.equal(error.message, "Run data is being deleted.");
-              }),
-          0,
+        const { statements } = await queryWaits(t, () =>
+          store
+            .update(kind, id, { title: "New" } as never)
+            .catch((error: { status?: number; message: string }) => {
+              assert.equal(error.status, 410);
+              assert.equal(error.message, "Run data is being deleted.");
+            }),
         );
         return { title: (await saved()).title, checks: checks(statements) };
       };

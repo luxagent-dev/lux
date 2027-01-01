@@ -21,7 +21,7 @@ export function FindingReplay({
       ),
     [runId, request],
   );
-  const { value } = usePolled(load, () => undefined);
+  const { value } = usePolled(request, `test:${runId}`, load, () => undefined);
   const bug = value?.bugs.find((item) => item.id === finding.id);
   const { number, repository, url } = finding.pullRequest!;
   return (

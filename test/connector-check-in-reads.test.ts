@@ -65,8 +65,8 @@ test("a connector check-in reads all its runs together", async (t) => {
   try {
     const one = await connect(1),
       ten = await connect(10);
-    const few = await queryWaits(t, one.send, 5);
-    const many = await queryWaits(t, ten.send, 5);
+    const few = await queryWaits(t, one.send);
+    const many = await queryWaits(t, ten.send);
     assert.equal(few.result.assignments.length, 1);
     assert.deepEqual(
       many.result.assignments.map(

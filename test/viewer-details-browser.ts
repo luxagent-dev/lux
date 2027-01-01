@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { enterpriseBrowser } from "./enterprise-browser.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
+import { installLinearFixture } from "./linear-fixture.ts";
 
 const f = await enterpriseFixture("viewer-details");
 const app = await enterpriseBrowser(f, "viewer-details");
@@ -466,6 +467,165 @@ try {
           "Stop and clean up",
           "Send",
         ]);
+    }
+    await checkRunIssues(workspace);
+  }
+
+  // A run's findings offer an issue only to people who can make or link one.
+  // Everyone sees an issue that exists, and the report link never moves.
+  async function checkRunIssues(workspace: string) {
+    const records = workspace || "clerk:" + owner;
+    const at = new Date().toISOString();
+    const save = async (kind: string, data: object) => {
+      const id = randomUUID();
+      await f.pool.query(
+        "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,$2,$3,$4)",
+        [records, kind, id, { id, ...data }],
+      );
+      return id;
+    };
+    const seed = async (tracker?: string) => {
+      // One site is one project, so each gets its own address.
+      const created = await f.call(
+        owner,
+        "/projects",
+        "POST",
+        {
+          name: "Shop",
+          origin: `https://shop-${randomUUID().slice(0, 8)}.example.test`,
+        },
+        workspace || undefined,
+      );
+      assert(created.status < 300, JSON.stringify(created.data));
+      const project = created.data;
+      if (tracker)
+        await f.pool.query(
+          "INSERT INTO lux_issue_routes(owner,project_id,actor,tracker,destination,label,connection,mode) VALUES($1,$2,$3,$4,'OPS','Operations','fixture','manual')",
+          [records, project.id, "clerk:" + owner, tracker],
+        );
+      const agent = { id: randomUUID(), name: "Checkout", maxMinutes: 30 };
+      const run = await save("run", {
+        agentId: agent.id,
+        projectId: project.id,
+        snapshot: { agent, project },
+        createdAt: at,
+        updatedAt: at,
+        completedAt: at,
+        state: "completed",
+        phase: "done",
+        actions: 12,
+        verifierSessionIds: [],
+        cleanPasses: 0,
+      });
+      const finding = await save("finding", {
+        projectId: project.id,
+        runId: run,
+        createdAt: at,
+        title: "Cart total keeps a removed item",
+        severity: "high",
+        status: "suspected",
+        evidenceIds: [],
+        impact: "People pay for an item they removed.",
+        expected: "The total drops when an item is removed.",
+        actual: "The total stays the same.",
+        surface: "/cart",
+        steps: "1. Add two items.\n2. Remove one.",
+        fingerprint: randomUUID(),
+      });
+      return { run, finding };
+    };
+    const see = async (
+      label: string,
+      { run, finding }: { run: string; finding: string },
+      buttons: string[],
+      issue?: string,
+    ) => {
+      for (const user of workspace ? [viewer, operator, owner] : [owner])
+        for (const width of [390, 1440]) {
+          const { page, context } = await app.page(
+            user,
+            workspace,
+            width,
+            width === 390 ? "light" : "dark",
+          );
+          try {
+            let release!: () => void;
+            const held = new Promise<void>((resolve) => {
+              release = resolve;
+            });
+            const path = `**/api/findings/${finding}/linear/context`;
+            await page.route(path, async (route) => {
+              await held;
+              await route.fallback();
+            });
+            const asked = page.waitForRequest(path);
+            const answered = page.waitForResponse(path);
+            await page.goto(new URL("/#run/" + run, page.url()).href);
+            const actions = page.locator(".finding-report-actions");
+            const report = actions.getByRole("link", {
+              name: "Review report",
+            });
+            await report.waitFor();
+            await asked;
+            const left = async () => (await report.boundingBox())!.x;
+            const before = await left();
+            release();
+            await answered;
+            await actions.locator(".pending").waitFor({ state: "detached" });
+            await page.screenshot({
+              path: `${app.output}/run-issue-${label}-${workspace ? (user === viewer ? "viewer" : user === operator ? "operator" : "admin") : "personal"}-${width}.png`,
+            });
+            const names = await actions
+              .getByRole("button")
+              .evaluateAll((items) =>
+                items.map(
+                  (item) =>
+                    item.getAttribute("aria-label") || item.textContent.trim(),
+                ),
+              );
+            assert.deepEqual(names, user === viewer ? [] : buttons, label);
+            if (issue)
+              await actions
+                .getByRole("link", { name: issue, exact: true })
+                .waitFor();
+            if (user === viewer) assert.equal(await left(), before, label);
+            assert.equal(
+              await page.evaluate(
+                () => document.documentElement.scrollWidth > innerWidth,
+              ),
+              false,
+            );
+          } finally {
+            await page.unrouteAll({ behavior: "ignoreErrors" });
+            await context.unrouteAll({ behavior: "ignoreErrors" });
+            await context.close();
+          }
+        }
+    };
+    await see("connect", await seed(), ["Connect Linear"]);
+    const linear = await installLinearFixture({ pool: f.pool, owner: records });
+    try {
+      await see("create", await seed(), [
+        "Create Linear issue",
+        "More Linear actions",
+      ]);
+      await see("linear", await seed("linear"), ["Linear issue"]);
+      await see("jira", await seed("jira"), ["Jira issue"]);
+      await see("github", await seed("github"), ["GitHub Issues draft"]);
+      const inLinear = await seed();
+      await f.pool.query(
+        "INSERT INTO lux_linear_links(owner,finding_id,issue_id,issue_identifier,issue_url) VALUES($1,$2,$3,'ENG-81','https://linear.app/fieldwork/issue/ENG-81')",
+        [records, inLinear.finding, randomUUID()],
+      );
+      await see("linked-linear", inLinear, [], "Open ENG-81");
+      const inJira = await seed("jira");
+      await f.pool.query(
+        "INSERT INTO lux_jira_links(owner,finding_id,issue_key,issue_url) VALUES($1,$2,'OPS-12','https://fieldwork.atlassian.net/browse/OPS-12')",
+        [records, inJira.finding],
+      );
+      await see("linked-jira", inJira, [], "OPS-12");
+    } finally {
+      linear.restore();
     }
   }
 } finally {
