@@ -7,6 +7,7 @@ import { repairGithub, validateRepairRepository } from "./repair-github.ts";
 import { gh } from "./github-deployments.ts";
 import type { GithubRequest } from "./github-deployments.ts";
 import { log, withLogContext } from "./operational-logs.ts";
+import { allSettled } from "./settled.ts";
 
 // A fix that ended while publishing may or may not have reached GitHub. Lux
 // reads GitHub and settles it. It only reads: it never changes a branch or PR.
@@ -60,16 +61,16 @@ async function readPublication(api: GithubRequest, run: Run): Promise<Found> {
   await validateRepairRepository(api, plan.repository);
   const root = `/repos/${plan.repository}`;
   const owner = plan.repository.split("/")[0]!;
-  const refs = gh.matchingRefs.parse(
-    await api(`${root}/git/matching-refs/heads/${plan.branch}`),
-  );
+  const [refs, pulls] = await allSettled([
+    api(`${root}/git/matching-refs/heads/${plan.branch}`).then((value) =>
+      gh.matchingRefs.parse(value),
+    ),
+    api(
+      `${root}/pulls?state=all&per_page=100&head=${encodeURIComponent(`${owner}:${plan.branch}`)}`,
+    ).then((value) => gh.pulls.parse(value)),
+  ]);
   const head = refs.find((item) => item.ref === `refs/heads/${plan.branch}`)
     ?.object.sha;
-  const pulls = gh.pulls.parse(
-    await api(
-      `${root}/pulls?state=all&per_page=100&head=${encodeURIComponent(`${owner}:${plan.branch}`)}`,
-    ),
-  );
   if (!pulls.length) {
     if (!head && !plan.pullNumber) return { outcome: "cleared" };
     return review(
