@@ -80,6 +80,11 @@ export const manifest = z
     );
   });
 
+function checkIdentity(run: Run) {
+  if (run.nativeCheck && run.fixCheck) throw Error("Check identity mismatch");
+  return run.nativeCheck ?? run.fixCheck;
+}
+
 async function snapshot(store: PostgresStore, run: Run) {
   const cost = await runCost(store, run);
   const complete =
@@ -90,7 +95,7 @@ async function snapshot(store: PostgresStore, run: Run) {
     );
   return {
     project: run.snapshot.project.id,
-    finding: run.fixCheck?.findingId,
+    finding: checkIdentity(run)?.findingId,
     checkResult: run.fixResult?.status,
     commit: run.investigation?.commit,
     model: run.model,
@@ -154,7 +159,7 @@ export async function capture(
       const run: Run = record?.data;
       if (
         !run ||
-        run.fixCheck ||
+        checkIdentity(run) ||
         run.id !== row.run ||
         run.snapshot.project.id !== row.project ||
         run.investigation?.commit !== row.commit
@@ -188,12 +193,13 @@ export async function capture(
           [owner, check],
         );
         const child: Run = record?.data;
+        const identity = child && checkIdentity(child);
         if (
           !child ||
           child.id !== check ||
           child.snapshot.project.id !== row.project ||
-          child.fixCheck?.sourceRunId !== run.id ||
-          !found.rows.some((f) => f.id === child.fixCheck?.findingId)
+          identity?.sourceRunId !== run.id ||
+          !found.rows.some((f) => f.id === identity?.findingId)
         )
           throw Error("Check identity mismatch");
         const data = await snapshot(store, child);
