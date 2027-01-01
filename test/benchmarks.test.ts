@@ -250,10 +250,10 @@ test(
         id,
         record,
       ]);
-      t.mock.method(globalThis, "fetch", async () =>
+      t.mock.method(globalThis, "fetch", async (url: string) =>
         Response.json({
-          id: 1,
-          number: 1,
+          id: Number(url.split("/").pop()),
+          number: Number(url.split("/").pop()),
           title: pull.title,
           user: { login: pull.author },
           state: "open",
@@ -348,30 +348,49 @@ test(
         FROM generate_series(2,3) n RETURNING id
       ) INSERT INTO lux_benchmark_results(pull_id,result,title,author)
         SELECT id,'unchecked','Fix leap year','casey' FROM imported`,
-        [repository, randomUUID()],
+        [repository, findingId],
       );
       await pool.query(
         "UPDATE lux_outcome_pulls SET repository='studio/old-calendar',current_repository=$1 WHERE number=2",
         [repository],
       );
-      assert.equal(await decision(), "merge");
+      assert.equal(
+        (await readBenchmarks(store)).results.find((r) => !r.groupedUnder)
+          ?.decision,
+        "merge",
+      );
       await pool.query(
         "UPDATE lux_outcome_pulls SET state='merged',merged_at=now() WHERE number=3",
       );
       const imported = await readBenchmarks(store);
       assert.equal(benchmarkTotals(imported).confirmed, 1);
-      assert.equal(imported.results.length, 1);
+      assert.equal(imported.results.length, 2);
+      assert.equal(benchmarkTotals(imported).merged, 2);
       assert.equal(imported.results[0]?.decision, "merge");
-      await pool.query(
-        `UPDATE lux_benchmark_results SET result='confirmed'
-         WHERE pull_id=(SELECT id FROM lux_outcome_pulls WHERE number=2)`,
+      await call(owner, "PUT", [
+        { findingId, result: "confirmed", pull: repository + "#2" },
+      ]);
+      const attached = await readBenchmarks(store);
+      assert.equal(benchmarkTotals(attached).confirmed, 1);
+      assert.equal(benchmarkTotals(attached).reviewed, 1);
+      assert.equal(benchmarkTotals(attached).merged, 2);
+      const manual = attached.results.find((r) => r.runId === id);
+      assert.equal(
+        attached.results.find((r) => r.pull?.number === 3)?.groupedUnder,
+        manual?.id,
       );
-      assert.equal(await decision(), "human");
+      assert.equal(manual?.decision, "human");
       await pool.query(
-        "UPDATE lux_outcome_pulls SET current_repository='another/calendar' WHERE number=3",
+        "UPDATE lux_outcome_pulls SET external_investigation=$1 WHERE number=3",
+        [randomUUID()],
+      );
+      assert.equal(benchmarkTotals(await readBenchmarks(store)).confirmed, 2);
+      await pool.query(
+        "UPDATE lux_outcome_pulls SET external_investigation=NULL,current_repository='another/calendar' WHERE number=3",
       );
       assert.equal(benchmarkTotals(await readBenchmarks(store)).confirmed, 2);
 
+      await call(owner, "DELETE");
       // A native finding ID is scoped to its run, even in the same project.
       const otherRun = randomUUID();
       await pool.query(

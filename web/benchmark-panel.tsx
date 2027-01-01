@@ -102,7 +102,9 @@ function overview(data: Benchmarks) {
           ["Confirmed bugs", t.confirmed],
           [
             "Confirmed by merge",
-            data.results.filter((r) => r.decision === "merge").length,
+            data.results.filter(
+              (r) => !r.groupedUnder && r.decision === "merge",
+            ).length,
           ],
           [
             "False positive rate",

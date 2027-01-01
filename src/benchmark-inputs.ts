@@ -85,6 +85,8 @@ export type Benchmarks = {
     /** The saved review stays separate from GitHub evidence. */
     result: BenchmarkResult;
     decision: BenchmarkDecision;
+    /** Another result supplies the finding decision. Keep this PR in PR totals. */
+    groupedUnder?: string;
     pull: BenchmarkPull | null;
   }[];
 };
@@ -116,9 +118,10 @@ export function confirmedBug(row: Benchmarks["results"][number]) {
 
 /** Counts only confirmed bugs and marked runs. Each run's cost counts once. */
 export function benchmarkTotals({ runs, results }: Benchmarks) {
-  const checked = results.filter((r) => r.result !== "unchecked");
-  const confirmed = results.filter(confirmedBug);
-  const pulls = confirmed.flatMap((r) => r.pull ?? []);
+  const findings = results.filter((r) => !r.groupedUnder);
+  const checked = findings.filter((r) => r.result !== "unchecked");
+  const confirmed = findings.filter(confirmedBug);
+  const pulls = results.filter(confirmedBug).flatMap((r) => r.pull ?? []);
   const merged = pulls.filter((p) => p.state === "merged");
   const times = merged
     .flatMap((p) =>
@@ -143,7 +146,7 @@ export function benchmarkTotals({ runs, results }: Benchmarks) {
   return {
     runs: runs.length,
     findings: checked.length,
-    reviewTotal: results.filter((r) => r.runId || r.result !== "unchecked")
+    reviewTotal: findings.filter((r) => r.runId || r.result !== "unchecked")
       .length,
     confirmed: confirmed.length,
     falsePositives: reviewed.filter((r) => r.result === "false_positive")

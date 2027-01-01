@@ -59,7 +59,7 @@ export async function readBenchmarks(
           AND (b.run_id IS NULL OR m.repository=coalesce(p.current_repository,p.repository))
           THEN p.state END AS state,
         coalesce(b.finding_id,p.external_finding) AS finding,
-        p.github_id
+        p.github_id,p.external_finding,p.external_investigation
        FROM lux_benchmark_results b LEFT JOIN lux_outcome_pulls p ON p.id=b.pull_id
        LEFT JOIN lux_benchmark_runs m ON m.run_id=b.run_id
        ORDER BY p.opened_at DESC NULLS LAST,p.number DESC,b.id`,
@@ -74,17 +74,38 @@ export async function readBenchmarks(
     needs_review: 1,
     unchecked: 0,
   };
-  const selected = new Map<string, Benchmarks["results"][number]>();
+  // Only an attached catalog pull can connect an import to a native run.
+  // A matching UUID alone cannot establish which workspace owns it.
+  const aliases = new Map<string, string | null>();
   for (const row of results.rows) {
+    if (
+      !row.runId ||
+      !row.external_finding ||
+      row.external_finding !== row.finding ||
+      (row.external_investigation && row.external_investigation !== row.runId)
+    )
+      continue;
+    const alias = row.repository + ":" + row.finding;
+    if (!aliases.has(alias)) aliases.set(alias, row.runId);
+    else if (aliases.get(alias) !== row.runId) aliases.set(alias, null);
+  }
+  const selected = new Map<string, Benchmarks["results"][number]>();
+  const entries = results.rows.map((row) => {
+    const attached = aliases.get(row.repository + ":" + row.finding);
+    const scope =
+      row.runId ??
+      (attached &&
+      (!row.external_investigation || row.external_investigation === attached)
+        ? attached
+        : row.repository + ":" + (row.external_investigation ?? ""));
     const key = row.finding
-      ? "finding:" + (row.runId ?? row.repository) + ":" + row.finding
+      ? "finding:" + scope + ":" + row.finding
       : row.github_id
         ? "pull:" + row.github_id
         : "result:" + row.id;
     const decision = benchmarkDecision(row.result, row.state, !!row.merged_at);
     const prior = selected.get(key);
-    if (prior && priority[prior.decision] >= priority[decision]) continue;
-    selected.set(key, {
+    const result: Benchmarks["results"][number] = {
       decision,
       id: row.id,
       runId: row.runId,
@@ -103,9 +124,24 @@ export async function readBenchmarks(
             openedAt: row.opened_at?.toISOString() ?? null,
           }
         : null,
-    });
-  }
-  return { runs: runs.rows, results: [...selected.values()] };
+    };
+    if (
+      !prior ||
+      priority[decision] > priority[prior.decision] ||
+      (decision === prior.decision && row.runId && !prior.runId)
+    )
+      selected.set(key, result);
+    return { key, result };
+  });
+  return {
+    runs: runs.rows,
+    results: entries.map(({ key, result }) => {
+      const winner = selected.get(key)!;
+      return winner === result
+        ? result
+        : { ...result, groupedUnder: winner.id };
+    }),
+  };
 }
 
 // The signed-in person, when they may mark runs. Admin access belongs to them,
