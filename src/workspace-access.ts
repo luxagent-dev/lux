@@ -55,7 +55,8 @@ export function workspaceAccess(
 // GitHub, Linear, Slack and Discord connection starts, setup and callbacks
 // use the actor and workspace from the start of the connection:
 // administrators only, subject to the credentials policy. GitHub return IDs
-// do not grant access to an agent or finding. Connected chat operations use
+// select an existing workspace record for Automatic fixes and grant no access.
+// Connected chat operations use
 // the corresponding workspace role and policy below, bounded by chat and
 // automation scopes.
 

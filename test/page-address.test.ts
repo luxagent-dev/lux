@@ -444,6 +444,7 @@ test("removing a connection result keeps the Agents page and its filters", async
     ["linear", "restart"],
     ["github", "restart-repositories"],
     ["github", "connected"],
+    ["github", "fixes"],
     ["linear", "connected"],
     ["linear", "cancelled"],
     ["linear", "failed"],
@@ -455,8 +456,13 @@ test("removing a connection result keeps the Agents page and its filters", async
       "https://lux.example/northwind/agents?mode=dark&sort=name",
     );
     url.searchParams.set(provider, result);
-    const record = provider === "github" ? "agentId" : "findingId";
-    if (result === "connected")
+    const record =
+      result === "fixes"
+        ? "fixProjectId"
+        : provider === "github"
+          ? "agentId"
+          : "findingId";
+    if (result === "connected" || result === "fixes")
       url.searchParams.set(record, crypto.randomUUID());
     Object.assign(globalThis, { location: url });
     const remove = installPage({

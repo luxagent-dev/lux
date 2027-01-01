@@ -158,3 +158,27 @@ test("a profile edit is saved in the demo", async () => {
   assert.deepEqual((reply.body as { profile?: unknown }).profile, profile);
   assert.equal(saved, 1);
 });
+test("the demo returns to Automatic fixes for an existing record", async () => {
+  const { createServer } = await import("../app/demo/demo-server.ts");
+  const db = sample();
+  const server = createServer(db, () => {});
+  const url = new URL("https://lux.example/api/integrations/github/start");
+  for (const kind of ["agent", "finding", "project"] as const) {
+    const id = db[`${kind}s`][0]!.id;
+    url.search = new URLSearchParams({
+      fixesFrom: kind,
+      fixesId: id,
+    }).toString();
+    assert.deepEqual(
+      server.connect(url),
+      kind === "project"
+        ? {
+            search: "?github=fixes&fixProjectId=" + id,
+            hash: "workspace/general",
+          }
+        : { search: "?github=fixes", hash: kind + "/" + id },
+    );
+  }
+  url.searchParams.set("fixesId", crypto.randomUUID());
+  assert.deepEqual(server.connect(url), { search: "", hash: "agents" });
+});

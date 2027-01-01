@@ -96,7 +96,7 @@ Every browser request needs a matching scope rule, including scripts, styles, an
 
 ## Investigate a repository
 
-In **Findings**, enter a public GitHub address such as `https://github.com/owner/repository`, or choose a repository through **Connect GitHub** if available. Through the API or MCP, use the address as the project's `origin`.
+In **Findings**, enter a public GitHub address such as `https://github.com/owner/repository`, or choose a repository through **Choose repositories on GitHub** if available. Through the API or MCP, use the address as the project's `origin`.
 
 Review the branch, cost and time limits, then choose **Start investigation** or **Schedule investigation**. Connecting GitHub alone doesn't start a run. Pay for a single run or a schedule with Lux credits or your own key.
 
@@ -130,7 +130,7 @@ Agents create accounts and records only through scoped product operations. Lux m
 
 Lux can open a draft pull request that fixes a confirmed bug. Choose a project under **Settings** → **Automatic fixes**.
 
-1. Connect the Lux GitHub app with Contents and Pull requests write access.
+1. Connect the Lux GitHub app with Contents and Pull requests write access. Lux reopens **Automatic fixes** with your saved settings.
 2. Choose the repository. It must be public. Fixes branch from its default branch.
 3. Choose automatic drafts or manual requests. You can limit automatic drafts by severity, new or returning bugs, daily attempts and projected spending. **Fix preferences** and **Run now** can narrow those rules for one agent or run.
 4. In **Code and checks**, tell Lux how to run the app.

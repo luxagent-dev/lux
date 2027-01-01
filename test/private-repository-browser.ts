@@ -142,7 +142,7 @@ async function openForm(page: Page) {
     location.hash = "#agents";
   });
   await page
-    .locator("#new-agent, #first-investigation-title")
+    .locator("#new-agent, [data-first-investigation] h2")
     .first()
     .waitFor();
   await page.goto(
@@ -334,7 +334,9 @@ try {
         const banner = reader.locator("#repository-access-lost");
         await banner.waitFor();
         assert.equal(
-          await banner.getByRole("button", { name: "Connect GitHub" }).count(),
+          await banner
+            .getByRole("button", { name: "Change access on GitHub" })
+            .count(),
           reader === page ? 1 : 0,
         );
         assert.equal(await reader.getByText("Schedule disabled").count(), 0);

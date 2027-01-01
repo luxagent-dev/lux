@@ -178,7 +178,7 @@ const { outputFiles } = await build({
         if (!location.search) return;
         for (const key of ["agents","runs","findings","evidence","events","coverage","reviews","notifications","projects"])
           db[key] = [];
-        db.github.installations = [];
+        db.github.installations = []; db.github.rules=[];
       } });
     `,
   },
@@ -247,7 +247,7 @@ try {
         failed.push(file + " has other words");
         console.log(`${file} showed:\n${before}\nIt now shows:\n${text}`);
       }
-      const first = { x: 184, y: 56, width: 648, height: 319 };
+      const first = { x: 184, y: 56, width: 1088, height: 284 };
       await capture("choose-repository", first);
       if (!write) {
         const button = page.locator("#connect-github");
@@ -256,7 +256,7 @@ try {
         });
         await capture("choose-repository", first, true);
         await button.evaluate((el) => {
-          el.lastChild!.textContent = "Connect GitHub";
+          el.lastChild!.textContent = "Choose repositories on GitHub";
           el.style.transform = "translateX(2px)";
         });
         await capture("choose-repository", first, true);
@@ -318,6 +318,22 @@ try {
         .first()
         .waitFor();
       await capture("connections", { x: 328, y: 50, width: 800, height: 574 });
+      await page.goto(
+        app.origin + "/?empty#workspace/connections?detail=deployments",
+      );
+      const panel = page.locator(".deployment-settings .connect-room");
+      await panel.waitFor();
+      await panel.evaluate((element) =>
+        element.scrollIntoView({ block: "center" }),
+      );
+      const box = await panel.boundingBox();
+      assert(box);
+      await capture("github-access", {
+        x: Math.round(box.x),
+        y: Math.round(box.y) - 52,
+        width: Math.round(box.width),
+        height: Math.round(box.height) + 56,
+      });
       await page.close();
     }
   } finally {

@@ -1,3 +1,6 @@
+import { rolePermissions } from "../src/workspace-roles.ts";
+import { githubSuccess } from "../src/github-success.ts";
+import { fixesPageFromQuery } from "../src/github-fixes.ts";
 import { releaseCases } from "../scripts/test-cases.mjs";
 import { checkPage } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
@@ -144,6 +147,165 @@ const reports: any[] = [];
 // Lintapple is resolved from the installed CLI package without adding a dependency.
 const policy = JSON.parse(await readFile("ui-policy.json", "utf8"));
 try {
+  process.env.APP_ORIGIN = app.origin;
+  for (const width of [390, 1440]) {
+    const page = await browser.newPage({
+      viewport: { width, height: width === 390 ? 844 : 960 },
+      colorScheme: "dark",
+      reducedMotion: "reduce",
+    });
+    // Stand in for the provider exchange. Use the real start link, return
+    // decision and local records. This fixture serves dashboard hashes at /.
+    let connected = false;
+    await page.route("**/api/deployments/github", (route) =>
+      route.fulfill({
+        json: {
+          installations: connected
+            ? [{ installation_id: 42, account_login: "acme" }]
+            : [],
+        },
+      }),
+    );
+    await page.route("**/api/integrations/github/start**", async (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      const returnTo = query.get("returnTo") ?? "";
+      const destination = await githubSuccess(
+        app.store,
+        query.get("agentId") ?? undefined,
+        returnTo,
+        {
+          actor: "shop",
+          owner: "shop",
+          returnTo,
+          fixes: fixesPageFromQuery(query),
+        },
+      );
+      connected = true;
+      await route.fulfill({
+        status: 302,
+        headers: { location: destination.href },
+      });
+    });
+    const dialog = page.getByRole("dialog", { name: "Automatic fixes" });
+    for (const [kind, id, action, hash] of [
+      ["agent", agent.id, /^Automatic fixes/, "#agent/" + agent.id],
+      ["finding", finding.id, /^Set up draft fixes$/, "#finding/" + finding.id],
+    ] as const) {
+      connected = false;
+      await page.goto(app.origin + "/" + hash);
+      const button = page.getByRole("button", { name: action });
+      await button.click();
+      const link = dialog.getByRole("link", {
+        name: "Choose repositories on GitHub",
+      });
+      const start = new URL((await link.getAttribute("href"))!, app.origin);
+      assert.deepEqual(fixesPageFromQuery(start.searchParams), { kind, id });
+      await dialog.getByRole("switch", { name: "Draft fixes" }).click();
+      assert.equal(
+        await dialog.getByRole("switch", { name: "Draft fixes" }).isChecked(),
+        true,
+      );
+      await link.click();
+      await page.waitForURL(app.origin + "/" + hash);
+      await dialog
+        .locator('select[aria-label="Repository"] option[value="acme/shop"]')
+        .waitFor({ state: "attached" });
+      assert.equal(await link.count(), 0);
+      assert.equal(
+        await dialog.getByRole("switch", { name: "Draft fixes" }).isChecked(),
+        false,
+      );
+      await dialog
+        .getByRole("button", { name: "Close Automatic fixes", exact: true })
+        .click();
+      await dialog.waitFor({ state: "hidden" });
+      await button.waitFor();
+      await page.goto("about:blank");
+      await page.goBack();
+      await button.waitFor();
+      assert.equal(await page.getByRole("dialog").count(), 0);
+      await page.reload();
+      await button.waitFor();
+      assert.equal(await page.getByRole("dialog").count(), 0);
+    }
+    // The record disappeared while the installation was in progress.
+    const removed = app.store.insert(
+      "agent",
+      agentSchema.parse({
+        mode: "first",
+        projectId: project.id,
+        name: "Old checkout",
+      }),
+    );
+    connected = false;
+    await page.goto(app.origin + "/#agent/" + removed.id);
+    await page.getByRole("button", { name: /^Automatic fixes/ }).click();
+    const connect = dialog.getByRole("link", {
+      name: "Choose repositories on GitHub",
+    });
+    await connect.waitFor();
+    app.store.remove("agent", removed.id);
+    await connect.click();
+    await page.waitForURL(app.origin + "/#agents");
+    await page.locator(".agent-list-copy .name").first().waitFor();
+    assert.equal(await page.getByRole("dialog").count(), 0);
+
+    // Connecting from Reviews still opens Reviews.
+    connected = false;
+    await page.route("**/api/deployments/github", (route) =>
+      route.fulfill({
+        json: {
+          configured: true,
+          rules: [],
+          installations: connected
+            ? [{ installation_id: 42, account_login: "acme" }]
+            : [],
+        },
+      }),
+    );
+    await page.route("**/api/deployments/github/repositories?*", (route) =>
+      route.fulfill({
+        json: {
+          repositories: [{ id: 1, full_name: "acme/shop" }],
+          hasMore: false,
+        },
+      }),
+    );
+    await page.goto(app.origin + "/#reviews");
+    await page
+      .getByRole("button", { name: "Choose repositories on GitHub" })
+      .click();
+    await page.waitForURL(app.origin + "/#reviews");
+    await page.getByRole("button", { name: /Choose repository/ }).waitFor();
+    assert.equal(await page.getByRole("dialog").count(), 0);
+
+    // A company operator can still read the page after losing admin access.
+    await page.route("**/api/state", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: {
+          ...(await response.json()),
+          hosted: true,
+          role: "operator",
+          permissions: rolePermissions.operator,
+        },
+      });
+    });
+    for (const [hash, ready] of [
+      ["#agent/" + agent.id, page.locator(".agent-target")],
+      [
+        "#finding/" + finding.id,
+        page.getByRole("heading", { name: finding.title, exact: true }),
+      ],
+    ] as const) {
+      await page.goto(app.origin + "/?github=fixes" + hash);
+      await ready.waitFor();
+      await page.waitForURL(app.origin + "/" + hash);
+      assert.equal(await page.getByRole("dialog").count(), 0);
+    }
+    await page.close();
+  }
   for (const [width, theme] of releaseCases([390, 1440], ["dark"] as const)) {
     const context = await browser.newContext({
       viewport: { width, height: 900 },
@@ -158,11 +320,28 @@ try {
       }),
     );
     for (const [hash, line] of [
-      ["reviews", restart.locator(".review-empty h2")],
-      ["checks", restart.getByText("Test pull requests before they merge")],
+      ["reviews", restart.locator(".connect-room")],
+      ["checks", restart.locator(".connect-room")],
       ["agent/" + agent.id, restart.locator(".agent-target")],
     ] as const) {
       await restart.goto(app.origin + "/?github=restart#" + hash);
+      if (hash === "reviews" || hash === "checks") {
+        const panel = restart.locator(".connect-main");
+        const failure = panel.getByRole("alert");
+        await failure.getByText("GitHub didn’t connect. Try again.").waitFor();
+        const retry = panel.getByRole("button", {
+          name: "Choose repositories on GitHub",
+        });
+        await retry.waitFor();
+        const heading = panel.getByRole("heading");
+        const before = await heading.boundingBox();
+        assert.equal((await retry.boundingBox())!.x, before!.x);
+        await restart.goto(app.origin + "/?github=cancelled#" + hash);
+        await retry.waitFor();
+        assert.equal(await failure.count(), 0);
+        assert.equal((await heading.boundingBox())!.x, before!.x);
+        continue;
+      }
       const notice = restart.locator("[data-connection-restart]");
       const retry = notice.getByRole("button", { name: "Try again" });
       const title = restart.locator(".page-shell h1");
@@ -744,7 +923,7 @@ try {
     await page.getByRole("button", { name: action }).click();
     const link = page
       .getByRole("dialog")
-      .getByRole("link", { name: "Connect GitHub" });
+      .getByRole("link", { name: "Choose repositories on GitHub" });
     const start = new URL((await link.getAttribute("href"))!, app.origin);
     assert.equal(start.pathname, "/api/integrations/github/start");
     assert.equal(start.searchParams.has("agentId"), false);

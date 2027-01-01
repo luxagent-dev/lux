@@ -1,4 +1,7 @@
-import { fixSettingsProject } from "../../../../../src/integration-workspace";
+import {
+  githubPage,
+  fixesPageFromQuery,
+} from "../../../../../src/github-fixes";
 import { withIntegrationWorkspace } from "../../workspace-request";
 import { withWorkspaceRequest } from "../../../../../src/workspace-request";
 import { currentIdentity } from "../../../../identity";
@@ -22,7 +25,7 @@ async function execute(request: NextRequest) {
     );
     const page = request.nextUrl.searchParams.get("returnTo");
     const returnTo =
-      page && fixSettingsProject(page)
+      page && githubPage(page)
         ? page
         : [
             "reviews",
@@ -45,6 +48,7 @@ async function execute(request: NextRequest) {
         : restartFrom === "agents" && returnTo === "repositories"
           ? { kind: "agents" }
           : undefined,
+      fixesPageFromQuery(request.nextUrl.searchParams),
     );
     const response = NextResponse.redirect(url);
     response.cookies.set("lux_github_install", cookie, {

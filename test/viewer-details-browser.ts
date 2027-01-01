@@ -83,12 +83,15 @@ try {
               name: "Continue",
               exact: true,
             });
+            if (visible) await repository.waitFor();
             assert.equal(await repository.count(), visible ? 1 : 0);
             assert.equal(await next.count(), visible ? 1 : 0);
             if (user !== owner)
               assert.equal(
                 await main
-                  .getByRole("button", { name: "Connect GitHub" })
+                  .getByRole("button", {
+                    name: "Choose repositories on GitHub",
+                  })
                   .count(),
                 0,
               );
@@ -237,7 +240,11 @@ try {
                   .inputValue(),
                 project.id,
               );
-              for (const label of ["Repository", "Time limit", "Cost limit"])
+              for (const label of [
+                user === owner ? "Connect GitHub" : "Repository",
+                "Time limit",
+                "Cost limit",
+              ])
                 await settings
                   .getByText(label, { exact: true })
                   .waitFor({ timeout: 5000 });

@@ -41,7 +41,7 @@ const github = publicGithub({
   ],
 });
 const app = await enterpriseBrowser(f, "connect-repository");
-const HEADING = "Lux finds bugs in your code while you sleep";
+const HEADING = "Connect GitHub";
 const connection = {
   none: { configured: false, installations: [], rules: [] },
   offered: { configured: true, installations: [], rules: [] },
@@ -108,11 +108,15 @@ async function oneEdge(page: Page) {
       return range.getBoundingClientRect().left;
     };
     return [
-      text(document.querySelector(".finding-inbox h1")!),
-      text(document.querySelector(".first-investigation h2")!),
+      document.querySelector(".connect-main")!.getBoundingClientRect().left +
+        parseFloat(
+          getComputedStyle(document.querySelector(".connect-main")!)
+            .paddingLeft,
+        ),
+      text(document.querySelector("[data-first-investigation] h2")!),
       ...[
         ...document.querySelectorAll(
-          ".first-investigation > button, .first-investigation label, .first-investigation input, .first-investigation .form-error",
+          "[data-first-investigation] .connect-action button, [data-first-investigation] label, [data-first-investigation] input, [data-first-investigation] .form-error",
         ),
       ].map((element) => element.getBoundingClientRect().left),
     ];
@@ -164,11 +168,109 @@ try {
           path: `${app.output}/${name}-${who}-${width}-${scheme}.png`,
         });
       await withGithub(page, "offered");
+      // Running tests does not grant permission to connect GitHub.
+      const base = new URL(page.url());
+      await page.route("**/api/deployments/github", (route) =>
+        route.fulfill({ json: connection.offered }),
+      );
+      let position: number[] | undefined;
+      for (const tab of ["checks", "reviews"]) {
+        await page.goto(base.origin + base.pathname + "#" + tab);
+        const frame = page.locator(
+          tab === "checks"
+            ? ".checks > .connect-room .connect"
+            : ".review-workspace > .connect-room .connect",
+        );
+        const panel = frame.locator(".connect-main");
+        await panel
+          .getByRole("heading", {
+            name: role ? "GitHub isn’t connected" : "Connect GitHub",
+          })
+          .waitFor();
+        await page.evaluate(() => document.fonts.ready);
+        const box = await frame.boundingBox();
+        assert(box);
+        const dimensions = [box.x, box.y, box.width];
+        position ??= dimensions;
+        assert.deepEqual(dimensions, position);
+        const action = panel.getByRole("button", {
+          name: "Choose repositories on GitHub",
+        });
+        assert.equal(await action.count(), role ? 0 : 1);
+        if (!role) {
+          const colors = await action.evaluate((button) => {
+            const style = getComputedStyle(button);
+            return [style.color, style.backgroundColor].map((color) =>
+              color.match(/\d+/g)!.slice(0, 3).map(Number),
+            );
+          });
+          const luma = colors.map((rgb) =>
+            rgb.reduce(
+              (n, c, i) =>
+                n +
+                [0.2126, 0.7152, 0.0722][i]! *
+                  (c <= 10 ? c / 3294.6 : ((c / 255 + 0.055) / 1.055) ** 2.4),
+              0,
+            ),
+          );
+          assert(
+            (Math.max(...luma) + 0.05) / (Math.min(...luma) + 0.05) >= 4.5,
+          );
+        }
+        assert.equal(await sideways(page), 0);
+      }
+      await page.route("**/api/deployments/github", (route) =>
+        route.fulfill({ json: connection.connected }),
+      );
+      let left: number | undefined;
+      for (const [title, problem] of [
+        ["No repositories chosen", ""],
+        ["Reconnect GitHub", "Reconnect GitHub in Settings."],
+        [
+          "Lux needs more access",
+          "GitHub refused access. Check what Lux may use in your GitHub settings.",
+        ],
+      ] as const) {
+        await page.route("**/api/deployments/github/repositories?*", (route) =>
+          route.fulfill(
+            problem
+              ? { status: 409, json: { error: problem } }
+              : { json: { repositories: [], hasMore: false } },
+          ),
+        );
+        await page.reload();
+        const frame = page.locator(".connect-main");
+        const heading = frame.getByRole("heading", {
+          name: title,
+          exact: true,
+        });
+        await heading.waitFor();
+        const box = await heading.boundingBox();
+        assert(box);
+        left ??= box.x;
+        assert.equal(box.x, left);
+        assert.equal(await frame.getByRole("button").count(), role ? 0 : 1);
+        if (role)
+          await frame
+            .getByText(
+              "Ask a workspace administrator to change the connection.",
+            )
+            .waitFor();
+        await page.unroute("**/api/deployments/github/repositories?*");
+      }
+      await page.unroute("**/api/deployments/github");
+      await page.goto(base.href);
       await page.reload();
 
       // The first screen: GitHub, or a public address. No running app.
-      await page.getByRole("heading", { name: HEADING }).waitFor();
-      const connect = page.getByRole("button", { name: "Connect GitHub" });
+      await page
+        .getByRole("heading", {
+          name: role ? "GitHub isn’t connected" : HEADING,
+        })
+        .waitFor();
+      const connect = page.getByRole("button", {
+        name: "Choose repositories on GitHub",
+      });
       if (role)
         await page.getByLabel("Public repository", { exact: true }).waitFor();
       else {
@@ -249,7 +351,7 @@ try {
           route.fulfill({ status: 204 }),
         );
         await connect.click();
-        assert.match((await leaving).url(), /returnTo=repositories/);
+        assert.match((await leaving).url(), /returnTo=first-findings/);
       }
       await withGithub(page, "connected");
       await page.goto(
@@ -352,7 +454,7 @@ try {
       if (!role) {
         await page.goto(new URL("/#agents", page.url()).href);
         for (const [state, name] of [
-          ["offered", "Connect GitHub"],
+          ["offered", "Choose repositories on GitHub"],
           ["connected", "Change access"],
         ] as const) {
           await withGithub(page, state);
@@ -744,15 +846,16 @@ try {
     await withGithub(page, "offered");
     const { origin } = new URL(page.url());
     for (const [outcome, message] of [
-      ["failed", "Could not connect GitHub. Try again."],
-      [
-        "cancelled",
-        "GitHub is not connected, because the request was cancelled.",
-      ],
+      ["failed", "GitHub didn’t connect. Try again."],
+      ["cancelled", ""],
     ]) {
       await page.goto(`${origin}/?github=${outcome}#findings`);
-      await page.getByText(message!).waitFor();
-      await page.getByRole("button", { name: "Connect GitHub" }).waitFor();
+      if (message) await page.getByText(message).waitFor();
+      else
+        assert.equal(await page.getByText(/request was cancelled/).count(), 0);
+      await page
+        .getByRole("button", { name: "Choose repositories on GitHub" })
+        .waitFor();
       assert.doesNotMatch(page.url(), /github=/);
     }
     await page.screenshot({ path: `${app.output}/cancelled-390.png` });
@@ -785,7 +888,9 @@ try {
     await page.reload();
     await page.getByLabel("Public repository", { exact: true }).waitFor();
     assert.equal(
-      await page.getByRole("button", { name: "Connect GitHub" }).count(),
+      await page
+        .getByRole("button", { name: "Choose repositories on GitHub" })
+        .count(),
       0,
     );
     assert.equal(await sideways(page), 0);

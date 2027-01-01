@@ -1,3 +1,6 @@
+import { fixesPageFromQuery } from "../src/github-fixes.ts";
+import { githubSuccess } from "../src/github-success.ts";
+import { UserError } from "../src/user-error.ts";
 import {
   ConnectionRestart,
   connectionReturn,
@@ -712,6 +715,79 @@ test("only the original person and workspace get the GitHub restart page", () =>
   }
 });
 
+test("a GitHub success uses only the fixes destination in the current workspace", async () => {
+  const owner = "workspace:" + randomUUID();
+  const actor = "clerk:first";
+  const restart = { kind: "agent", id: randomUUID() } as const;
+  const fixes = { kind: "finding", id: randomUUID() } as const;
+  const store = {
+    get(kind: string, id: string) {
+      assert.deepEqual({ kind, id }, fixes);
+      return { id };
+    },
+  };
+  for (const page of [undefined, fixes]) {
+    const start = installationStart(
+      owner,
+      undefined,
+      actor,
+      undefined,
+      restart,
+      page,
+    );
+    const state = new URL(start.url).searchParams.get("state");
+    const attempt = connectionReturn("github", state, { actor, owner });
+    assert.deepEqual(attempt?.restart, restart);
+    assert.deepEqual(attempt?.fixes, page);
+    assert.equal(
+      connectionReturn("github", state, { actor, owner: actor }),
+      undefined,
+    );
+    const destination = await githubSuccess(
+      store,
+      undefined,
+      attempt?.returnTo,
+      attempt,
+    );
+    assert.equal(
+      connectionDestination(destination, "shop").href,
+      "https://luxagent.dev/shop/agents?github=" +
+        (page ? "fixes#finding/" + fixes.id : "connected"),
+    );
+    assert.equal(
+      connectionDestination(
+        githubReturnDestination(undefined, undefined, "restart"),
+        "shop",
+        attempt,
+      ).hash,
+      "#agent/" + restart.id,
+    );
+    if (page) {
+      for (const status of [403, 404]) {
+        const missing = await githubSuccess(
+          {
+            get() {
+              throw new UserError("Unavailable", status);
+            },
+          },
+          undefined,
+          undefined,
+          attempt,
+        );
+        assert.equal(
+          connectionDestination(missing, "shop").href,
+          "https://luxagent.dev/shop/agents",
+        );
+      }
+    }
+  }
+  for (const query of [
+    { fixesFrom: "https://example.com", fixesId: fixes.id },
+    { fixesFrom: "agent", fixesId: "https://example.com" },
+  ])
+    assert.equal(fixesPageFromQuery(new URLSearchParams(query)), undefined);
+});
+
 test("each GitHub tab keeps its own return page", async () => {
   const { integrationRequest } =
     await import("../src/integration-workspace.ts");
@@ -764,6 +840,32 @@ test("each GitHub tab keeps its own return page", async () => {
           ConnectionRestart,
         );
       }
+    }
+  }
+});
+
+test("connecting from a dashboard page returns to that page", () => {
+  const id = randomUUID();
+  for (const [start, page] of [
+    ["first-findings", "findings"],
+    ["first-agents", "agents"],
+    ["connections", "workspace/connections?detail=deployments"],
+    ["issues-" + id, "workspace/issue-tracking?detail=" + id],
+    ["access-" + id, "agent/" + id],
+    ["fixes-" + id, "workspace/automatic-fixes?detail=" + id],
+  ] as const) {
+    for (const result of [
+      "connected",
+      "failed",
+      "cancelled",
+      "restart",
+    ] as const) {
+      const url = githubReturnDestination(undefined, start, result);
+      assert.equal(url.hash, "#" + page);
+      assert.equal(
+        url.searchParams.get("github"),
+        result === "connected" ? null : result,
+      );
     }
   }
 });

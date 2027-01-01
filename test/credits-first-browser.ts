@@ -707,7 +707,7 @@ try {
           await page.locator("#new-agent").click();
         }
         const picker = first
-          ? page.locator(".first-investigation")
+          ? page.locator("[data-first-investigation]")
           : page.locator("#new-investigation");
         await picker.getByRole("textbox").fill(REPOSITORY);
         await picker.getByRole("button", { name: "Continue" }).click();

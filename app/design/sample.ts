@@ -12,6 +12,10 @@ export function prepareSample(db: Db, screen: Screen, state: SampleState) {
           !item.duplicateOf && item.fingerprint === "checkout-saved-address",
       )!.id,
     );
+  if (screen.id === "connect-github") {
+    db.github.installations = [];
+    db.github.rules = [];
+  }
   if (state === "empty") {
     db.agents = [];
     db.runs = [];

@@ -62,6 +62,14 @@ export const screens: readonly Screen[] = [
     ready: "[data-review-ready]",
   },
   {
+    id: "connect-github",
+    title: "Connect GitHub",
+    group: "Workspace",
+    route: "reviews",
+    states: ["populated"],
+    ready: ".connect-access",
+  },
+  {
     id: "usage",
     title: "Usage and billing",
     group: "Workspace",

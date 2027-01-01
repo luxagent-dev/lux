@@ -323,6 +323,13 @@ try {
       .frameLocator("iframe")
       .locator('[data-design-ready="true"]')
       .waitFor();
+    const openName = () =>
+      page
+        .frameLocator("iframe")
+        .locator("#editor")
+        .getByRole("button", { name: /^Agent name: / })
+        .click();
+    await openName();
     const originalName = await page
       .frameLocator("iframe")
       .locator("#f-name")
@@ -331,6 +338,7 @@ try {
       .frameLocator("iframe")
       .locator("#f-name")
       .fill("Renamed sample agent");
+    await page.frameLocator("iframe").locator("#f-name").press("Escape");
     await page.frameLocator("iframe").locator("#save-editor").click();
     await page
       .frameLocator("iframe")
@@ -341,6 +349,7 @@ try {
       .frameLocator("iframe")
       .locator('[data-design-ready="true"]')
       .waitFor();
+    await openName();
     assert.equal(
       await page.frameLocator("iframe").locator("#f-name").inputValue(),
       originalName,

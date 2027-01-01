@@ -1,6 +1,7 @@
 "use client";
 
-import { ReadError, useRead } from "./read-error.tsx";
+import { ConnectGithub, failedState } from "./github-connect.tsx";
+import { useRead } from "./read-error.tsx";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Select } from "@cloudflare/kumo/components/select";
@@ -90,12 +91,19 @@ export function GitHubDeployments({
           : { state: "loading" }
         : !settings.configured
           ? { state: "off", detail: "Not available" }
-          : on
+          : settings.installations.length && !on
             ? {
                 state: "connected",
-                detail: on === 1 ? "1 repository" : `${on} repositories`,
+                detail: settings.installations
+                  .map((i) => i.account_login)
+                  .join(", "),
               }
-            : { state: "off", detail: "Not set up" },
+            : on
+              ? {
+                  state: "connected",
+                  detail: on === 1 ? "1 repository" : `${on} repositories`,
+                }
+              : { state: "off", detail: "Not connected" },
     );
   }, [settings, unavailable, onSummary]);
   useEffect(() => {
@@ -171,20 +179,22 @@ export function GitHubDeployments({
   const connect = () =>
     leaveFor(
       workspaceApi(
-        `/api/integrations/github/start${agent ? `?agentId=${encodeURIComponent(agent)}` : ""}`,
+        `/api/integrations/github/start${agentId ? `?agentId=${encodeURIComponent(agentId)}` : "?returnTo=connections"}`,
       ),
     );
   return (
     <section className="connection-panel-body deployment-settings">
-      <div className="deployment-heading">
-        <p>
-          Start a saved agent after a successful production deployment on
-          GitHub.
-        </p>
-        <p className="hint">
-          Your host must report deployment status to GitHub.
-        </p>
-      </div>
+      {(!settings ||
+        readError ||
+        (settings.configured && !settings.installations.length)) && (
+        <ConnectGithub
+          place="settings"
+          canConnect
+          state={readError ? "error" : settings ? "off" : "loading"}
+          retry={readError?.retry}
+          connect={connect}
+        />
+      )}
       {settings && !settings.configured ? (
         <p className="form-error">
           GitHub deployment connection is not configured for Lux.
@@ -192,11 +202,49 @@ export function GitHubDeployments({
       ) : null}
       {settings?.configured ? (
         <>
-          {!settings.installations.length ? (
-            <Button variant="secondary" onClick={connect}>
-              Connect GitHub
-            </Button>
+          {settings.installations.length ? (
+            <div className="connect-accounts">
+              {settings.installations.map((item) => (
+                <div key={item.installation_id}>
+                  <strong>{item.account_login}</strong>
+                  <Button variant="secondary" onClick={connect}>
+                    Change access
+                  </Button>
+                  <Disclosure label="Disconnect">
+                    <p className="hint">
+                      Disconnecting this account removes its deployment rules
+                      from Lux. You can also remove the Lux app in GitHub.
+                    </p>
+                    <Button
+                      variant="secondary-destructive"
+                      disabled={busy}
+                      onClick={() =>
+                        void act(async () => {
+                          await request(
+                            `/api/deployments/github/installations/${item.installation_id}`,
+                            "DELETE",
+                          );
+                        })
+                      }
+                    >
+                      Disconnect {item.account_login}
+                    </Button>
+                  </Disclosure>
+                </div>
+              ))}
+            </div>
           ) : null}
+          {settings.installations.length > 0 && (
+            <div className="deployment-heading">
+              <p>
+                Start a saved agent after a successful production deployment on
+                GitHub.
+              </p>
+              <p className="hint">
+                Your host must report deployment status to GitHub.
+              </p>
+            </div>
+          )}
           {settings.installations.length ? (
             <form onSubmit={save} className="deployment-form">
               {settings.installations.length > 1 ? (
@@ -227,11 +275,19 @@ export function GitHubDeployments({
                   )}
                 />
               ) : null}
-              {repositories?.length === 0 ? (
-                <p className="hint">
-                  No repositories are available for this GitHub account.
-                </p>
-              ) : null}
+              {repositories?.length === 0 && !hasMore && !repositoryError && (
+                <ConnectGithub
+                  place="settings"
+                  state="empty"
+                  account={
+                    settings.installations.find(
+                      (i) => String(i.installation_id) === installation,
+                    )?.account_login
+                  }
+                  canConnect
+                  connect={connect}
+                />
+              )}
               {hasMore ? (
                 <Button
                   type="button"
@@ -357,42 +413,22 @@ export function GitHubDeployments({
               </div>
             </div>
           ))}
-          {settings.installations.length ? (
-            <div className="deployment-access">
-              <Button variant="secondary" onClick={connect}>
-                Add GitHub repository access
-              </Button>
-              {settings.installations.map((item) => (
-                <Disclosure
-                  key={item.installation_id}
-                  label={`Manage ${item.account_login} access`}
-                >
-                  <p className="hint">
-                    Disconnecting this account removes its deployment rules from
-                    Lux. You can also remove the Lux app in GitHub.
-                  </p>
-                  <Button
-                    variant="secondary-destructive"
-                    disabled={busy}
-                    onClick={() =>
-                      void act(async () => {
-                        await request(
-                          `/api/deployments/github/installations/${item.installation_id}`,
-                          "DELETE",
-                        );
-                      })
-                    }
-                  >
-                    Disconnect {item.account_login}
-                  </Button>
-                </Disclosure>
-              ))}
-            </div>
-          ) : null}
         </>
       ) : null}
-      {readError && <ReadError {...readError} />}
-      {repositoryError && <ReadError {...repositoryError} />}
+      {repositoryError && (
+        <ConnectGithub
+          place="settings"
+          state={failedState(repositoryError.message)}
+          account={
+            settings?.installations.find(
+              (i) => String(i.installation_id) === installation,
+            )?.account_login
+          }
+          canConnect
+          connect={connect}
+          retry={repositoryError.retry}
+        />
+      )}
       {error ? (
         <p className="form-error" role="alert">
           {error}

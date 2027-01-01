@@ -1,3 +1,5 @@
+import { ConnectGithub, failedState } from "./github-connect.tsx";
+import { leaveFor } from "./leave.ts";
 import { useUnsavedChanges } from "./use-unsaved-changes.ts";
 import { FixReview, UnsentComments, useReviewDrafts } from "./fix-review.tsx";
 import { ExpiredReview } from "./expired-review.tsx";
@@ -98,6 +100,7 @@ function QueuePreview({ kind, src }: { kind: "image" | "video"; src: string }) {
 export function Reviews({
   reviewer,
   restartNotice,
+  canConnect,
   canDecide,
   request,
   location,
@@ -106,15 +109,12 @@ export function Reviews({
   request: RequestFn;
   location: ReviewLocation;
   reviewer?: { name: string; photo?: string | null };
+  canConnect: boolean;
   canDecide: boolean;
 }) {
   const source = useFixSource(request, location.repository);
   const { connection, installation, repository, choose } = source;
   const owner = location.repository?.split("/")[0];
-  const routeError =
-    connection && owner && !installation
-      ? `Connect GitHub access for ${owner}.`
-      : "";
   const [sourceOpen, setSourceOpen] = useState(false);
   const [sourceMenu, setSourceMenu] = useState<HTMLDivElement | null>(null);
   useInertBackground(sourceMenu);
@@ -169,6 +169,20 @@ export function Reviews({
   const accounts = [
     ...new Set(filtered.map((item) => item.full_name.split("/")[0]!)),
   ];
+  const failure = source.connectionError ?? source.repositoryError;
+  const state = failure
+    ? failedState(failure.message)
+    : !connection
+      ? "loading"
+      : !connection.installations.length
+        ? "off"
+        : !installation
+          ? "refused"
+          : !repositories
+            ? "loading"
+            : !repositories.length && !more
+              ? "empty"
+              : undefined;
   // Its name takes the place of this once it is known.
   const arriving =
     (!connection && !source.connectionError) || (waiting && !repository);
@@ -185,7 +199,8 @@ export function Reviews({
           <Placeholder width={72} />
         </Pending>
       </Button>
-    ) : connection?.installations.length ? (
+    ) : connection?.installations.length &&
+      (!state || location.number || connection.installations.length > 1) ? (
       <Popover
         modal
         open={sourceOpen}
@@ -304,20 +319,22 @@ export function Reviews({
                 </Button>
               )}
             </div>
-            <div className="review-source-actions">
-              <ControlTooltip label="Manage GitHub access">
-                <LinkButton
-                  variant="ghost"
-                  shape="square"
-                  href={workspaceApi(
-                    "/api/integrations/github/start?returnTo=reviews",
-                  )}
-                  aria-label="Manage GitHub access"
-                >
-                  <Gear aria-hidden="true" />
-                </LinkButton>
-              </ControlTooltip>
-            </div>
+            {canConnect && (
+              <div className="review-source-actions">
+                <ControlTooltip label="Manage GitHub access">
+                  <LinkButton
+                    variant="ghost"
+                    shape="square"
+                    href={workspaceApi(
+                      "/api/integrations/github/start?returnTo=reviews",
+                    )}
+                    aria-label="Manage GitHub access"
+                  >
+                    <Gear aria-hidden="true" />
+                  </LinkButton>
+                </ControlTooltip>
+              </div>
+            )}
           </div>
         </Popover.Content>
       </Popover>
@@ -339,38 +356,36 @@ export function Reviews({
               </FixToolbar>
             )}
       </header>
-      {restartNotice}
-      {connection && !connection.installations.length ? (
-        <div className="review-empty">
-          <h2>Connect a repository</h2>
-          <p>Choose the repositories Lux can access on GitHub.</p>
-          {connection.configured ? (
-            <a
-              href={workspaceApi(
-                "/api/integrations/github/start?returnTo=reviews",
-              )}
-            >
-              Connect GitHub
-            </a>
-          ) : (
-            <p>
-              GitHub repository access is not configured for this Lux server.
-            </p>
-          )}
-        </div>
-      ) : null}
-      {source.connectionError && <ReadError {...source.connectionError} />}
-      {source.repositoryError && <ReadError {...source.repositoryError} />}
+      {state !== "off" && restartNotice}
+      {!arriving &&
+        state &&
+        (connection?.configured === false ? (
+          <p>GitHub repository access is not configured for this Lux server.</p>
+        ) : (
+          <ConnectGithub
+            place="fixes"
+            failed={state === "off" && !!restartNotice}
+            state={state}
+            canConnect={canConnect}
+            account={
+              connection?.installations.find(
+                (i) => i.installation_id === installation,
+              )?.account_login ?? owner
+            }
+            retry={failure?.retry}
+            connect={() =>
+              leaveFor(
+                workspaceApi("/api/integrations/github/start?returnTo=reviews"),
+              )
+            }
+          />
+        ))}
       {error ? (
         <ReadError
           {...error}
           pending={busy}
           retry={() => void nextRepositories()}
         />
-      ) : routeError ? (
-        <p role="alert" className="form-error">
-          {routeError}
-        </p>
       ) : null}
       {arriving ? (
         <Waiting retry={source.retry}>

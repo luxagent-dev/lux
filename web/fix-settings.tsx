@@ -1,3 +1,6 @@
+import { ConnectGithub } from "./github-connect.tsx";
+import { LinkButton } from "./arc/button.tsx";
+import { ServiceLogo } from "./icons.tsx";
 import {
   AutomaticRules,
   ReviewRules,
@@ -441,65 +444,92 @@ export function FixSettingsDialog({
                     </p>
                   </div>
                   <div className="fix-settings-group">
-                    <SettingsList label="Repository">
-                      {installations && installations.length > 1 ? (
-                        <ControlRow label="GitHub account">
-                          <NativeSelect
-                            aria-label="GitHub account"
-                            value={String(installationId || "")}
-                            onChange={(event) =>
-                              update({
-                                installationId: Number(event.target.value),
-                                repository: undefined,
-                              })
-                            }
+                    {!readOnly && installations && !installations.length ? (
+                      <ConnectGithub
+                        place="automatic"
+                        state="off"
+                        canConnect
+                        action={
+                          <LinkButton
+                            variant="primary"
+                            href={githubStart}
+                            icon={<ServiceLogo service="github" />}
                           >
-                            {installations.map((item) => (
-                              <option
-                                key={item.installation_id}
-                                value={String(item.installation_id)}
+                            Choose repositories on GitHub
+                          </LinkButton>
+                        }
+                      />
+                    ) : null}
+                    {(readOnly ||
+                      !installations ||
+                      !!installations.length ||
+                      !section) && (
+                      <SettingsList label="Repository">
+                        {installations && installations.length > 1 ? (
+                          <ControlRow label="GitHub account">
+                            <NativeSelect
+                              aria-label="GitHub account"
+                              value={String(installationId || "")}
+                              onChange={(event) =>
+                                update({
+                                  installationId: Number(event.target.value),
+                                  repository: undefined,
+                                })
+                              }
+                            >
+                              {installations.map((item) => (
+                                <option
+                                  key={item.installation_id}
+                                  value={String(item.installation_id)}
+                                >
+                                  {item.account_login}
+                                </option>
+                              ))}
+                            </NativeSelect>
+                          </ControlRow>
+                        ) : null}
+                        {(readOnly ||
+                          !installations ||
+                          !!installations.length) && (
+                          <ControlRow label="Repository">
+                            {readOnly ? (
+                              settings.repository || "None"
+                            ) : (
+                              <NativeSelect
+                                aria-label="Repository"
+                                value={settings.repository || ""}
+                                onChange={(event) =>
+                                  update({
+                                    repository: event.target.value || undefined,
+                                  })
+                                }
                               >
-                                {item.account_login}
-                              </option>
-                            ))}
-                          </NativeSelect>
-                        </ControlRow>
-                      ) : null}
-                      <ControlRow label="Repository">
-                        {readOnly ? (
-                          settings.repository || "None"
-                        ) : installations && !installations.length ? (
-                          <a href={githubStart}>Connect GitHub</a>
-                        ) : (
-                          <NativeSelect
-                            aria-label="Repository"
-                            value={settings.repository || ""}
-                            onChange={(event) =>
-                              update({
-                                repository: event.target.value || undefined,
-                              })
-                            }
-                          >
-                            <option value="">Choose a repository</option>
-                            {repositoryOptions.map((name) => (
-                              <option key={name} value={name}>
-                                {name}
-                              </option>
-                            ))}
-                          </NativeSelect>
+                                <option value="">Choose a repository</option>
+                                {repositoryOptions.map((name) => (
+                                  <option key={name} value={name}>
+                                    {name}
+                                  </option>
+                                ))}
+                              </NativeSelect>
+                            )}
+                          </ControlRow>
                         )}
-                      </ControlRow>
-                      {!section && (
-                        <SettingsRow
-                          label="Build and checks"
-                          value={usesDefaults(settings) ? "Defaults" : "Custom"}
-                          onClick={() => setPage("build")}
-                        />
-                      )}
-                    </SettingsList>
+                        {!section && (
+                          <SettingsRow
+                            label="Build and checks"
+                            value={
+                              usesDefaults(settings) ? "Defaults" : "Custom"
+                            }
+                            onClick={() => setPage("build")}
+                          />
+                        )}
+                      </SettingsList>
+                    )}
                     <p className="settings-list-note">
-                      Public repositories only. Fixes run in a hosted sandbox
-                      with no saved credentials.
+                      {readOnly || !installations || installations.length
+                        ? "Public repositories only. "
+                        : null}
+                      Fixes run in a hosted sandbox with no saved credentials.
                     </p>
                   </div>
                   {section && settings.enabled && (

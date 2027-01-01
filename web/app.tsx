@@ -29,6 +29,7 @@ import {
   takeConnectionRestart,
 } from "../src/page-address.ts";
 import { followPagePaths } from "./page-paths.ts";
+import { fixesStart, useFixesReturn } from "./fixes-return.ts";
 import {
   dashboardAddress,
   dashboardHash,
@@ -297,7 +298,7 @@ import { DialogFrame } from "./dialog/dialog.tsx";
 
 import { QuickStart } from "./quickstart.tsx";
 import { FirstInvestigation } from "./first-investigation.tsx";
-import { connectGithub } from "./connect-github.ts";
+import { ConnectGithub } from "./github-connect.tsx";
 import type { RepositoryChoice } from "./repository-picker.tsx";
 
 import { DeferredContent, lazy, loadOnce } from "./deferred.tsx";
@@ -728,6 +729,7 @@ export function Dashboard({
     if (route.name === "reviews")
       void loadCheckList().then(CheckList.ready, () => undefined);
   }, [route.name]);
+  const [githubFailed, setGithubFailed] = useState(false);
   const [restartProvider, setRestartProvider] =
     useState<ReturnType<typeof takeConnectionRestart>>();
   const [notice, setNoticeState] = useState({
@@ -848,6 +850,12 @@ export function Dashboard({
     setFixProjectId(projectId);
     setDialog("fixes");
   };
+  const setFixesReturn = useFixesReturn(
+    route,
+    state,
+    queueFinding,
+    openProjectFixSettings,
+  );
   const [resumeLinearFindingId, setResumeLinearFindingId] = useState<string>();
   const [preflightAgent, setPreflightAgent] = useState("");
   const [reviewBillingKey, setReviewBillingKey] = useState(false);
@@ -1336,6 +1344,8 @@ export function Dashboard({
       else setDialog("integrations");
       notify("Linear connected.");
     }
+    if (callbackParams.get("github") === "fixes")
+      setFixesReturn({ projectId: callbackParams.get("fixProjectId") ?? "" });
     if (callbackParams.get("github") === "connected") {
       const agentId = callbackParams.get("agentId");
       if (agentId) setDeploymentAgentId(agentId);
@@ -1345,13 +1355,9 @@ export function Dashboard({
     if (callbackParams.get("github") === "repositories") {
       setInvestigation({});
     }
-    if (["cancelled", "failed"].includes(callbackParams.get("github") ?? "")) {
-      setNotice(
-        callbackParams.get("github") === "cancelled"
-          ? "GitHub is not connected, because the request was cancelled."
-          : "Could not connect GitHub. Try again.",
-      );
-    }
+    if (callbackParams.get("github") === "requested")
+      notify("A GitHub organization owner needs to approve access.");
+    if (callbackParams.get("github") === "failed") setGithubFailed(true);
     clearConnectionResult(callbackParams);
     if (callback.href !== window.location.href) replaceAddress(callback);
     // The path the current route was read from. Back from /reviews to /#runs
@@ -1381,6 +1387,8 @@ export function Dashboard({
         );
       // A window belongs to the page it was opened on.
       if (syncedPage !== currentPage()) {
+        setGithubFailed(false);
+        setFixesReturn(undefined);
         setInvestigation(undefined);
         if (syncedPage !== "#agents/create" || currentPage() !== "#agents")
           setQuickStartOpen(false);
@@ -2066,8 +2074,17 @@ export function Dashboard({
       source === "fixes" &&
       (route.name === "agent" || route.name === "finding")
     ) {
-      params.set("restartFrom", route.name);
-      params.set("restartId", route.id);
+      fixesStart(params, route);
+    } else if (
+      source === "fixes" &&
+      route.name === "workspace" &&
+      route.section === "general"
+    ) {
+      fixesStart(
+        params,
+        route,
+        projectId ?? route.detail?.split(":")[1] ?? fixProjectId,
+      );
     } else if (
       (source === "fixes" || source === "github") &&
       route.name === "workspace" &&
@@ -2108,7 +2125,9 @@ export function Dashboard({
         <div className="repository-picker-heading settings-heading-row">
           {can("credentials") ? (
             <p className="form-error read-error-message" role="alert">
-              Couldn’t connect to {service}.
+              {service === "GitHub"
+                ? "GitHub didn’t connect. Try again."
+                : "Couldn’t connect to Linear."}
             </p>
           ) : (
             <span role="status" className="muted">
@@ -2149,8 +2168,14 @@ export function Dashboard({
         />
       </DeferredContent>
     ) : null;
+  const inReviews = route.name === "reviews" || route.name === "checks";
   const viewProps: Parameters<typeof WorkspaceView>[0] = {
-    restartNotice,
+    restartNotice:
+      inReviews && githubFailed ? (
+        <Banner variant="error" title="GitHub didn’t connect. Try again." />
+      ) : (
+        restartNotice
+      ),
     route,
     reviewer:
       workspaces?.profile ||
@@ -2243,6 +2268,12 @@ export function Dashboard({
   const noticeBanner =
     session === "expired" ? (
       <SessionNotice />
+    ) : githubFailed && !inReviews ? (
+      <Banner
+        id="notice"
+        variant="error"
+        title="GitHub didn’t connect. Try again."
+      />
     ) : notice.message ? (
       <Banner id="notice" variant={notice.variant} title={notice.message} />
     ) : queueJoin ? (
@@ -2475,7 +2506,7 @@ export function Dashboard({
                               : inline(
                                   "project-fix-settings",
                                   <FixSettingsDialog
-                                    githubStart={connectionStart("fixes")}
+                                    githubStart={connectionStart("fixes", pid)}
                                     projectName={project.name}
                                     projectId={pid}
                                     request={request}
@@ -4337,6 +4368,9 @@ function WorkspaceView(props: {
   if (props.route.name === "reviews")
     return (
       <Reviews
+        canConnect={
+          allowed(props.state, "admin") && allowed(props.state, "credentials")
+        }
         restartNotice={props.restartNotice}
         request={props.request}
         location={props.route}
@@ -4351,6 +4385,9 @@ function WorkspaceView(props: {
   if (props.route.name === "checks")
     return (
       <CheckList
+        canConnect={
+          allowed(props.state, "admin") && allowed(props.state, "credentials")
+        }
         restartNotice={props.restartNotice}
         agents={props.state.agents}
         request={props.request}
@@ -5697,23 +5734,23 @@ function AgentView({
         />
       ) : null}
       {accessLost ? (
-        <Banner
-          id="repository-access-lost"
-          className="agent-detail-banner"
-          variant="alert"
-          title={accessLost}
-          action={
-            allowed(state, "credentials") ? (
-              <Button
-                variant="secondary"
-                icon={<ServiceLogo service="github" />}
-                onClick={() => connectGithub()}
-              >
-                Connect GitHub
-              </Button>
-            ) : undefined
-          }
-        />
+        <div id="repository-access-lost">
+          <ConnectGithub
+            place="settings"
+            state="lost"
+            canConnect={
+              allowed(state, "credentials") && allowed(state, "admin")
+            }
+            lostAccess={accessLost}
+            connect={() =>
+              leaveFor(
+                workspaceApi(
+                  "/api/integrations/github/start?returnTo=access-" + id,
+                ),
+              )
+            }
+          />
+        </div>
       ) : agent.scheduleDisabledReason ? (
         <Banner
           className="agent-detail-banner"

@@ -63,6 +63,16 @@ export async function onPage<T>(page: Page, policy: T): Promise<T> {
     ...given,
     fontSizes: grown(given.fontSizes),
     typeRules: [
+      { selector: ".connect h2", sizes: [values["--text-answer"]!] },
+      { selector: ".connect h3", sizes: [values["--text-console"]!] },
+      {
+        selector: ".connect-address input",
+        sizes: [
+          (page.viewportSize()?.width ?? 1024) < 1024
+            ? 16
+            : values["--text-console"]!,
+        ],
+      },
       { selector: ".finding-page h1", sizes: [values["--text-title"]!] },
       {
         selector: ".finding-page .finding-comparison p",

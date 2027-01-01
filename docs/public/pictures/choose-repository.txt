@@ -1,9 +1,13 @@
-Lux finds bugs in your code while you sleep
-Choose a repository, and Lux will:
-Read the code
-Look for bugs and double-check each one
-Show you the lines that are wrong and how to fix them
 Connect GitHub
+Lux reads the repository you choose and shows you the bugs it finds.
+Choose repositories on GitHub
 Or enter a public repository
-[https://github.com/owner/repository]
+[owner/repository]
 Continue
+Lux’s access
+Read
+Code, pull requests, checks and deployments
+Write
+Branches, draft pull requests and comments
+Merge
+Only after a person confirms

@@ -261,25 +261,27 @@ async function failures(width: number) {
   await page.getByRole("heading", { name: "Runs" }).first().waitFor();
   server.failing = CONNECTION;
   await page.evaluate(() => (location.hash = "checks"));
-  await page.getByText("GitHub did not answer.").waitFor();
+  await page.getByText("Could not load GitHub").waitFor();
   await show(page, "12", "");
   await tab(page, "Fixes").click();
-  await page.getByText("GitHub did not answer.").waitFor();
+  await page.getByText("Could not load GitHub").waitFor();
   server.failing = "";
   await page.getByRole("button", { name: "Try again" }).click();
   await page.getByText("Lux fix 9").waitFor();
   await show(page, "12", "3");
-  assert.equal(await page.getByText("GitHub did not answer.").count(), 0);
+  assert.equal(await page.getByText("Could not load GitHub").count(), 0);
   assert.deepEqual(errors, []);
   await page.close();
 }
 
 async function disconnected(width: number) {
   const { page, server, errors } = await open(width, "reviews", false);
-  await page.getByRole("heading", { name: "Connect a repository" }).waitFor();
+  await page.getByRole("heading", { name: "Connect GitHub" }).waitFor();
   await show(page, "12", "");
   await tab(page, "Tests").click();
-  await page.getByRole("button", { name: "Connect GitHub" }).waitFor();
+  await page
+    .getByRole("button", { name: "Choose repositories on GitHub" })
+    .waitFor();
   await show(page, "12", "");
   assert(!server.calls.includes(SEARCH));
   assert.deepEqual(errors, []);
