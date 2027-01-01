@@ -1,6 +1,7 @@
 // Failures: an update from Linear is applied to one account after another, so a
 // slow answer runs into Linear's five seconds; bugs of one account on the same
-// issue each read it again; an account gets another account's answer; one
+// issue each read it again; an account gets another account's answer, or a bug
+// gets the state of its original's issue; one
 // account's failure stops the others; a bug keeps the old state.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -13,7 +14,8 @@ import { workTogether } from "./work-together.ts";
 test("one read per account applies a Linear issue update", async (t) => {
   const f = await pageFixture();
   t.mock.method(console, "error", () => {});
-  const issueId = randomUUID();
+  const issueId = randomUUID(),
+    rootIssue = randomUUID();
   const answers = workTogether();
   const reads: string[] = [];
   let failing = "",
@@ -26,11 +28,20 @@ test("one read per account applies a Linear issue update", async (t) => {
       assert.equal(request.url, "https://api.linear.app/graphql");
       const owner = request.headers.get("authorization")!.slice(7);
       const { variables } = await request.json();
-      assert.equal(variables.id, issueId);
+      assert([issueId, rootIssue].includes(variables.id));
       reads.push(owner);
       await answers.work();
       if (owner === failing) return new Response("{}", { status: 503 });
-      return Response.json({ data: { issue: { state } } });
+      return Response.json({
+        data: {
+          issue: {
+            state:
+              variables.id === issueId
+                ? state
+                : { name: "Canceled", type: "canceled" },
+          },
+        },
+      });
     },
   );
 
@@ -46,7 +57,7 @@ test("one read per account applies a Linear issue update", async (t) => {
       ],
     );
 
-  const link = async (owner: string) => {
+  const link = async (owner: string, issue = issueId) => {
     const id = await f.save(
       "finding",
       { projectId: randomUUID(), status: "confirmed", title: "Broken cart" },
@@ -55,7 +66,7 @@ test("one read per account applies a Linear issue update", async (t) => {
     await f.pool.query(
       `INSERT INTO lux_linear_links(owner,finding_id,issue_id,issue_identifier,issue_url,issue_state_name,issue_state_type)
        VALUES($1,$2,$3,'SHOP-1','https://linear.app/acme/issue/SHOP-1','Todo','unstarted')`,
-      [owner, id, issueId],
+      [owner, id, issue],
     );
     return id;
   };
@@ -78,9 +89,9 @@ test("one read per account applies a Linear issue update", async (t) => {
     const owners = [person(), person(), person()];
     for (const owner of owners) await connect(owner);
     const shared = [await link(owners[0]!), await link(owners[0]!)];
-    shared.push(await link(owners[0]!));
     await link(owners[1]!);
-    await link(owners[2]!);
+    const grouped = await link(owners[2]!);
+    const other = await link(owners[2]!);
     answers.expect(3);
     assert.equal(await update(), 5);
     assert.equal(answers.most, 3);
@@ -103,6 +114,24 @@ test("one read per account applies a Linear issue update", async (t) => {
         )
       ).rows[0].by;
     assert.equal(await marked(shared[0]!), "linear");
+
+    // A duplicate follows the issue of its original, which is another one.
+    failing = "";
+    state = { name: "Todo", type: "unstarted" };
+    const original = await link(owners[2]!, rootIssue);
+    await f.pool.query(
+      "UPDATE lux_records SET data=data||jsonb_build_object('duplicateOf',$2::text) WHERE id=$1",
+      [grouped, original],
+    );
+    assert.equal(await update(), 5);
+    const names = await f.pool.query(
+      "SELECT finding_id AS id,issue_state_name AS name FROM lux_linear_links WHERE owner=$1",
+      [owners[2]],
+    );
+    assert.deepEqual(
+      Object.fromEntries(names.rows.map(({ id, name }) => [id, name])),
+      { [grouped]: "Todo", [other]: "Todo", [original]: "Canceled" },
+    );
 
     reads.length = 0;
     assert.equal(await update({ organizationId: "other" }), 0);

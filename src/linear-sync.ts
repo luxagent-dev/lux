@@ -68,7 +68,7 @@ export async function receiveLinearWebhook(payload: unknown, now = Date.now()) {
       [event.data.id, event.organizationId ?? null, MAX_LINKS_PER_EVENT],
     )
   ).rows as { owner: string; finding_id: string }[];
-  // Findings of one account share one read of the issue.
+  // Findings of one account on the same issue share one read.
   const reads = new Map<string, ReturnType<typeof readIssueState>>();
   await eachOwnerTogether(links, Infinity, (link) =>
     withLogContext({ owner: link.owner }, () =>
@@ -94,8 +94,8 @@ async function readIssueState(store: PostgresStore, issueId: string) {
 }
 
 // Reads the issue's current state from Linear instead of trusting the
-// webhook body, then applies the change to the finding. Every finding in
-// reads belongs to the same issue, so reads are kept by account.
+// webhook body, then applies the change to the finding. A duplicate follows its
+// original's issue, which can be another one than the event's.
 async function refreshLinearIssueState(
   store: PostgresStore,
   findingId: string,
@@ -103,8 +103,9 @@ async function refreshLinearIssueState(
 ) {
   const link = await linearLink(store, findingId);
   if (!link) return;
-  const reading = reads.get(store.owner) ?? readIssueState(store, link.id);
-  reads.set(store.owner, reading);
+  const key = `${store.owner} ${link.id}`;
+  const reading = reads.get(key) ?? readIssueState(store, link.id);
+  reads.set(key, reading);
   const next = await reading;
   if (!next) return;
   await saveIssueState(store, link.id, next);
