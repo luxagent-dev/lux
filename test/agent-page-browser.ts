@@ -226,7 +226,7 @@ try {
         await dialog
           .getByRole("link", { name: "Choose repositories on GitHub" })
           .waitFor();
-        for (const label of ["Repository", "Time limit", "Cost limit"])
+        for (const label of ["Connect GitHub", "Time limit", "Cost limit"])
           await dialog.getByText(label, { exact: true }).waitFor();
         const save = dialog.getByRole("button", { name: "Save", exact: true });
         await save.waitFor();

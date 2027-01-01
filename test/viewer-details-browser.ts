@@ -239,7 +239,11 @@ try {
                   .inputValue(),
                 project.id,
               );
-              for (const label of ["Repository", "Time limit", "Cost limit"])
+              for (const label of [
+                user === owner ? "Connect GitHub" : "Repository",
+                "Time limit",
+                "Cost limit",
+              ])
                 await settings
                   .getByText(label, { exact: true })
                   .waitFor({ timeout: 5000 });

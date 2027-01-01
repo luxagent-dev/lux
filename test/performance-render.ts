@@ -110,7 +110,7 @@ try {
     await page.reload();
     await page
       .getByRole("heading", {
-        name: "Connect GitHub",
+        name: "Choose a repository",
         exact: true,
       })
       .waitFor();

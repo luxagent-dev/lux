@@ -125,7 +125,7 @@ try {
                     exact: true,
                   })
                 : page.getByRole("heading", {
-                    name: "Connect GitHub",
+                    name: "Choose a repository",
                     exact: true,
                   })
               : page.getByRole("button", { name: "Run example", exact: true })
