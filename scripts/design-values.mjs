@@ -11,9 +11,9 @@ import { join } from "node:path";
 import { transformStyleAttribute } from "lightningcss";
 import {
   DIALOG,
+  dialogParts,
   dialogStyles,
   files,
-  windowIds,
 } from "./component-folders.mjs";
 
 const LIST = "scripts/old-styles.json";
@@ -447,7 +447,7 @@ function unapproved(root) {
       values.map((value) => `${kind} ${spell(value)}`),
     );
   const allowed = new Set(keys(APPROVED));
-  const windows = windowIds(root);
+  const parts = dialogParts(root);
   const checked = [
     ...files(root, "app", /\.(tsx?|css|woff2?|ttf|otf)$/),
     ...files(root, "web", /\.css$/),
@@ -457,7 +457,7 @@ function unapproved(root) {
     const uses = new Map();
     const own = new Set(keys(ONLY[file] ?? {}));
     const found = file.startsWith("app/") ? [...usesIn(file, source)] : [];
-    if (file.endsWith(".css")) found.push(...dialogStyles(source, windows));
+    if (file.endsWith(".css")) found.push(...dialogStyles(source, parts));
     for (const use of found) {
       const key = `${use.kind} ${use.value}`;
       if (!allowed.has(key) && !own.has(key))

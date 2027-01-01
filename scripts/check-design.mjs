@@ -8,10 +8,9 @@ import { join, resolve } from "node:path";
 import {
   componentProblems,
   DIALOG,
-  DIALOG_CLASS,
+  dialogParts,
   files,
   selectors,
-  windowIds,
 } from "./component-folders.mjs";
 import { checkValues } from "./design-values.mjs";
 
@@ -42,7 +41,7 @@ const ICON_PACKAGES =
 const COLOR =
   /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|light-dark)\(|(?<![-\w])(?:white|black|Canvas|CanvasText|GrayText)(?![-\w])/i;
 
-const WINDOWS = windowIds(root);
+const { windows: WINDOWS, className: DIALOG_CLASS } = dialogParts(root);
 // Two windows draw their own heading: search has only its field, and the
 // Settings sheet on phones closes with a word.
 const OWN_HEADING =
@@ -212,7 +211,8 @@ function checkCss(file) {
 function checkWindows(file, source) {
   for (const match of source.matchAll(
     new RegExp(
-      `["\\s\`](${DIALOG_CLASS})(?=["\\s\`])|<\\w+\\s(?:[^<]*?\\s)?role="(dialog)"`,
+      // A name without "dialog" in it can be an ordinary word outside className.
+      `["\\s\`](?=[\\w-]*dialog)(${DIALOG_CLASS})(?=["\\s\`])|className=(?:"[^"]*?|\\{[^}]*?["\`][^"\`}]*?)(?<![\\w-])(${DIALOG_CLASS})|<\\w+\\s(?:[^<]*?\\s)?role="(dialog)"`,
       "g",
     ),
   ))
@@ -220,7 +220,7 @@ function checkWindows(file, source) {
       file,
       source,
       match.index,
-      `${match[1] ?? match[2]}: use DialogFrame from web/dialog/dialog.tsx, which has the title and the close button.`,
+      `${match[1] ?? match[2] ?? match[3]}: use DialogFrame from web/dialog/dialog.tsx, which has the title and the close button.`,
     );
   const kumo =
     /import\s*\{([^}]*)\}\s*from\s+"@cloudflare\/kumo(?:\/components\/dialog)?"/;
