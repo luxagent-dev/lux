@@ -435,6 +435,12 @@ async function checkTurns(t: TestContext, f: Fixture) {
   };
   // Two rounds of 20 give all 40 workspaces exactly one start.
   await next();
+  // Nobody shares a turn, so the next round keeps the order of this one.
+  const { rows } = await f.pool.query(
+    "SELECT count(DISTINCT owner)::int AS owners,count(DISTINCT turn_at)::int AS turns FROM lux_schedule_waits WHERE turn_at IS NOT NULL",
+  );
+  assert.ok(rows[0].owners > 1);
+  assert.equal(rows[0].turns, rows[0].owners);
   await next();
   assert.deepEqual(await counts(all), Array(40).fill(1));
   // Those already waiting go before workspaces that join now, then after them.
