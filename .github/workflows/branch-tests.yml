@@ -1,0 +1,119 @@
+name: Branch browser tests
+on:
+  push:
+    branches: [ci/tests-b-queue-be16526c]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        lane: [browser-1, browser-2, browser-3, hosted-1, hosted-2]
+    env:
+      SOURCE: "be16526c310acb1484e1f9296e5f5181c703b619"
+      FILES: "all"
+      REPEAT: "1"
+      LANE: ${{ matrix.lane }}
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_live_Y2xlcmsubHV4LnRlc3Qk
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "$SOURCE"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+          no-cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+      - run: bun install --frozen-lockfile
+      - run: bash scripts/ci-browser-tools.sh "$([[ "$FILES" == *repair.test.ts* ]] && echo full || echo services)"
+      - run: node node_modules/playwright/cli.js install-deps chromium
+      - run: bun run build
+      - run: bun scripts/build-web.mjs
+      - name: Record the production build for browser fixtures
+        run: |
+          node --input-type=module <<'JS'
+          import { saveProductionBuild } from "./scripts/ci-production-build.mjs";
+          await saveProductionBuild({
+            clerkPublishableKey: process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY,
+            browserAssets: true,
+          });
+          JS
+      - name: Run selected tests
+        env:
+          LUX_CI_PRODUCTION_BUILD: "true"
+          CANDIDATE: ${{ env.SOURCE }}
+        run: |
+          node --input-type=module <<'JS'
+          import { spawnSync } from "node:child_process";
+          import { existsSync } from "node:fs";
+          import { testInventory } from "./scripts/ci-plan.mjs";
+          import { config, localEnvironment, services } from "./scripts/local.ts";
+          const browserEnv = { ...process.env };
+          process.env.LUX_RUNTIME = "local";
+          const saved = await config();
+          Object.assign(process.env, localEnvironment(saved));
+          await services(saved);
+          process.env.LUX_RUNTIME = "hosted";
+          process.env.LUX_MONTHLY_CENTS = "10000";
+          const { FILES, REPEAT, LANE } = process.env;
+          const inventory = testInventory();
+          const browser = [...new Set([...inventory.browser, ...inventory.ui])];
+          const all = FILES === "all";
+          const files = all
+            ? LANE.startsWith("browser")
+              ? browser
+              : inventory.hosted
+            : FILES.trim().split(/\s+/);
+          if (
+            !files.length ||
+            !/^[1-9][0-9]*$/.test(REPEAT) ||
+            !Number.isSafeInteger(Number(REPEAT))
+          )
+            throw Error("Invalid test selection");
+          const groups = new Map();
+          for (const path of files) {
+            if (!/^test\/[\w-]+(?:\.test)?\.ts$/.test(path) || !existsSync(path))
+              throw Error("Invalid test file: " + path);
+            const kind = browser.includes(path) || path === "test/traces-browser.ts" ||
+              (path.endsWith("-browser.ts") && !inventory.hosted.includes(path))
+              ? "browser"
+              : path.endsWith(".test.ts")
+                ? "unit"
+                : "hosted";
+            if (!groups.has(kind)) groups.set(kind, []);
+            groups.get(kind).push(path);
+          }
+          const run = (args, env) => {
+            const result = spawnSync(process.execPath, args, { env, stdio: "inherit" });
+            if (result.error) throw result.error;
+            if (result.status !== 0) process.exitCode = 1;
+          };
+          for (let n = 1; n <= Number(REPEAT); n++) {
+            if (all && LANE === "browser-1") {
+              run(["test/traces-browser.ts"], browserEnv);
+              run(["test/review-browser.ts", "--cli-only"], browserEnv);
+            }
+            for (const [kind, paths] of groups) {
+              console.log("Run", n, "of", REPEAT, kind, paths);
+              const env = { ...(kind === "browser" ? browserEnv : process.env) };
+              if (all) env.LUX_CI_CASES = "true";
+              if (all && LANE.startsWith(kind)) {
+                const [name, shard] = LANE.split("-");
+                env.LUX_TEST_SHARDS = name === "browser" ? "3" : "2";
+                env.LUX_TEST_SHARD = shard;
+              }
+              run(["scripts/test-suite.mjs", kind, "--concurrency=4", ...paths], env);
+            }
+          }
+          JS
+      - name: Stop the disposable services
+        if: always()
+        run: bun run local:stop
