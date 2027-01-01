@@ -11,14 +11,12 @@ import { dispatchTick, queuedSchedules } from "../src/dispatch.ts";
 import { agentSchema } from "../src/domain.ts";
 import { enqueueScheduled } from "../src/hosted-runs.ts";
 import { PostgresStore } from "../src/postgres.ts";
-import {
-  captureScheduleWaits,
-  scheduleRevisionSql,
-} from "../src/schedule-waits.ts";
+import { captureScheduleWaits } from "../src/schedule-waits.ts";
 import { noHostedWorkers } from "../src/worker-host.ts";
 import { person } from "./page-fixture.ts";
 import {
   clock,
+  delegate,
   MINUTE,
   queueFixture,
   tick,
@@ -35,7 +33,6 @@ test("the schedule queue starts each recorded time at most once", async (t) => {
   await t.test("a crash between any two steps", (t) => checkCrashes(t, f));
   await t.test("reasons that block a start", (t) => checkBlocked(t, f));
   await t.test("late, missing and stale records", (t) => checkRecords(t, f));
-  await t.test("a release is not an edit", (t) => checkRelease(t, f));
   await t.test("turns between workspaces", (t) => checkTurns(t, f));
   await t.test("branch waits", (t) => checkBranches(t, f));
 });
@@ -191,15 +188,6 @@ async function checkBlocked(t: TestContext, f: Fixture) {
       (w, id) => w.store.update("agent", id, { nextRunAt: at.due + 120000 }),
     ],
     [
-      "another payment method at the same time",
-      (w, id) =>
-        w.store.update("agent", id, { schedulePaymentMethod: "prepaid" }),
-    ],
-    [
-      "another task at the same time",
-      (w, id) => w.store.update("agent", id, { task: "Check the cart" }),
-    ],
-    [
       "disabled",
       (w, id) => w.store.update("agent", id, { cronExpression: undefined }),
     ],
@@ -248,24 +236,12 @@ async function checkBlocked(t: TestContext, f: Fixture) {
   for (const deleted of [false, true]) {
     const w = await workspace(f, true);
     const id = await w.agent(at);
-    const account = randomUUID();
     const boss = person();
     await f.pool.query(
       "INSERT INTO lux_workspace_members(id,owner,actor,role) VALUES(gen_random_uuid(),$1,$2,'admin')",
       [w.owner, boss],
     );
-    await f.pool.query(
-      "INSERT INTO lux_workspace_service_accounts(id,owner,name,role,created_by) VALUES($1,$2,'Checks','operator',$3)",
-      [account, w.owner, boss],
-    );
-    await f.pool.query(
-      "INSERT INTO lux_automation_grants(owner,agent_id,service_account_id,actor) VALUES($1,$2,$3,$4)",
-      [w.owner, id, account, boss],
-    );
-    await f.pool.query(
-      "UPDATE lux_records SET data=data||jsonb_build_object('automationId',$3::text) WHERE owner=$1 AND id=$2",
-      [w.owner, id, account],
-    );
+    await delegate(w, id, boss);
     await captureScheduleWaits(f.pool, at.now);
     if (deleted)
       await f.pool.query(
@@ -377,8 +353,9 @@ async function checkRecords(t: TestContext, f: Fixture) {
     await captureScheduleWaits(f.pool, at.now);
     await seen(10);
     await tick(f);
-    assert.equal(await w.runs(), 0);
-    assert.equal((await w.read(id)).lastScheduleSkipReason, missed);
+    // The first time is skipped and the next one, due now, starts.
+    assert.equal(await w.runs(), 1);
+    assert.equal((await w.read(id)).skippedScheduledRuns, 1);
     await w.clear();
   }
   {
@@ -432,58 +409,6 @@ async function checkRecords(t: TestContext, f: Fixture) {
     await w.clear();
     await other.clear();
   }
-}
-
-// Two server versions share these rows during a release.
-async function checkRelease(t: TestContext, f: Fixture) {
-  const at = clock(t);
-  const w = await workspace(f);
-  t.after(w.clear);
-  const id = await w.agent(at);
-  await captureScheduleWaits(f.pool, at.now);
-  const rewrite = (data: object) =>
-    f.pool.query("UPDATE lux_records SET data=$3 WHERE owner=$1 AND id=$2", [
-      w.owner,
-      id,
-      JSON.stringify(data),
-    ]);
-  const saved = Object.entries(await w.read(id));
-  // Another key order, a null for an absent field and the server's own fields.
-  await rewrite({
-    ...Object.fromEntries(saved.toReversed()),
-    branch: null,
-    updatedAt: new Date(at.now).toISOString(),
-    listOrder: 7,
-    lastRunAt: at.now,
-  });
-  for (let i = 0; i < 5; i++) {
-    at.now += MINUTE;
-    await captureScheduleWaits(f.pool, at.now);
-  }
-  await tick(f);
-  assert.equal(await w.runs(), 1);
-
-  // A changed expression makes every open wait look edited in that release.
-  // Only change this value together with a plan for those waits.
-  const { rows } = await f.pool.query(
-    `SELECT encode(${scheduleRevisionSql},'hex') AS revision
-     FROM (SELECT $1::jsonb AS data) a`,
-    [
-      {
-        name: "Shop",
-        cronExpression: "0 9 * * *",
-        maxCostCents: 100,
-        branch: null,
-        scheduleWindow: { days: [1, 2], start: "00:00" },
-        nextRunAt: 1,
-        updatedAt: "2026-01-01T00:00:00.000Z",
-      },
-    ],
-  );
-  assert.equal(
-    rows[0].revision,
-    "fb481a0106d45089ffc1c89700c15d14a76a8051d884fb00b2c6b7c8521002e2",
-  );
 }
 
 async function checkTurns(t: TestContext, f: Fixture) {

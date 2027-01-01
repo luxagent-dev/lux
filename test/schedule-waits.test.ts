@@ -83,7 +83,7 @@ async function checkObservations(f: Awaited<ReturnType<typeof pageFixture>>) {
   const waits = async () =>
     (
       await pool.query(
-        "SELECT owner, agent_id, due_at, observed_since, checked_at, deadline, revision FROM lux_schedule_waits ORDER BY owner",
+        "SELECT owner, agent_id, due_at, observed_since, checked_at FROM lux_schedule_waits ORDER BY owner",
       )
     ).rows;
   const original = await store.get("agent", id);
@@ -96,7 +96,7 @@ async function checkObservations(f: Awaited<ReturnType<typeof pageFixture>>) {
   );
   for (const row of first) {
     assert.equal(row.agent_id, id);
-    assert.equal(Number(row.deadline), due + 3600000);
+    assert.equal(Number(row.due_at), due);
     assert.equal(Number(row.observed_since), due);
   }
   assert.deepEqual(await store.get("agent", id), original);
@@ -131,18 +131,47 @@ async function checkObservations(f: Awaited<ReturnType<typeof pageFixture>>) {
   await captureScheduleWaits(pool, due + 120000);
   const retry = (await waits())[1]!;
   assert.equal(Number(retry.observed_since), due);
-  assert.equal(Number(retry.deadline), due + 25 * 3600000);
+  assert.equal(Number(retry.due_at), due);
   await store.update("agent", id, { schedulePaymentMethod: "prepaid" });
   await captureScheduleWaits(pool, due + 180000);
-  const edited = await waits();
-  assert.equal(Number(edited[0]!.observed_since), due);
-  assert.equal(Number(edited[1]!.observed_since), due + 180000);
-  assert.notDeepEqual(edited[1]!.revision, retry.revision);
+  // An edit at the same time keeps the wait.
+  for (const row of await waits()) {
+    assert.equal(Number(row.observed_since), due);
+    assert.equal(Number(row.checked_at), due + 180000);
+  }
+  // A writer that holds a record holds up only that record.
+  const keeper = await pool.connect();
+  try {
+    await keeper.query("BEGIN");
+    await keeper.query(
+      "SELECT FROM lux_schedule_waits WHERE owner=$1 FOR UPDATE",
+      [workspace],
+    );
+    await captureScheduleWaits(pool, due + 240000);
+  } finally {
+    await keeper.query("ROLLBACK");
+    keeper.release();
+  }
+  assert.deepEqual(
+    (await waits()).map((row) => Number(row.checked_at)),
+    [due + 240000, due + 180000],
+  );
   // One missed dispatch keeps the wait. A longer gap does not.
-  await captureScheduleWaits(pool, due + 330000);
+  await captureScheduleWaits(pool, due + 390000);
   assert.equal(Number((await waits())[0]!.observed_since), due);
-  await captureScheduleWaits(pool, due + 480001);
-  assert.equal(Number((await waits())[0]!.observed_since), due + 480001);
+  await captureScheduleWaits(pool, due + 540001);
+  assert.equal(Number((await waits())[0]!.observed_since), due + 540001);
+  // An older release could move the time and leave its wait behind. The wait
+  // does not count for the new time, a day later or an hour later.
+  for (const age of [86400000, 3600000]) {
+    const next = due + 540001;
+    await store.update("agent", id, {
+      nextRunAt: next,
+      scheduleWaitingSince: next - age,
+    });
+    await captureScheduleWaits(pool, next);
+    assert.equal(Number((await waits())[1]!.due_at), next);
+  }
   await requestAccountDeletion(new PostgresStore(owner, pool));
   assert.deepEqual(
     (await waits()).map((row) => row.owner),
@@ -150,16 +179,16 @@ async function checkObservations(f: Awaited<ReturnType<typeof pageFixture>>) {
   );
 
   await store.update("agent", id, { archivedAt: new Date().toISOString() });
-  await captureScheduleWaits(pool, due + 540000);
+  await captureScheduleWaits(pool, due + 600000);
   assert.deepEqual(await waits(), []);
   const disabled = await f.save("agent", schedule);
-  await captureScheduleWaits(pool, due + 600000);
+  await captureScheduleWaits(pool, due + 660000);
   assert.equal((await waits())[0]!.agent_id, disabled);
   await store.update("agent", disabled, {
     cronExpression: undefined,
     intervalMinutes: 0,
   });
-  await captureScheduleWaits(pool, due + 660000);
+  await captureScheduleWaits(pool, due + 720000);
   assert.deepEqual(await waits(), []);
   await captureScheduleWaits(pool, due + 3600000);
   assert.equal((await waits())[0]!.agent_id, future);

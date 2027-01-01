@@ -40,6 +40,7 @@ import { removeOldRequestCounts } from "./request-rates.ts";
 import { runCostLimit } from "./run-limits.ts";
 import {
   captureScheduleWaits,
+  recentMissSql,
   scheduleQueueEnabled,
 } from "./schedule-waits.ts";
 import { settleReservation } from "./account-allowances.ts";
@@ -51,12 +52,17 @@ import { ConnectorHost } from "./connector-host.ts";
 import type { WorkerHost, WorkerMachine } from "./worker-host.ts";
 import { modelProvider } from "./models.ts";
 import { AgentsAPI } from "./provider.ts";
-import { activeRunCountSql, enqueueScheduled } from "./hosted-runs.ts";
+import {
+  activeRunCountSql,
+  endScheduleWait,
+  enqueueScheduled,
+  scheduleWaitEnded,
+} from "./hosted-runs.ts";
 import { DEFAULT_ACCOUNT_LIMITS, DEFAULT_PLATFORM_LIMITS } from "./pricing.ts";
 import { PLATFORM_OWNER } from "./platform-limits.ts";
 import { HOSTED_RUN_COUNT_SQL } from "./hosted-capacity.ts";
 import { processRunAdmissions } from "./run-admission.ts";
-import { ACTIVE, ensure, UserError, type Run } from "./domain.ts";
+import { ACTIVE, ensure, UserError, type Agent, type Run } from "./domain.ts";
 import { APIError } from "openai";
 import { cleanupTest } from "./customer-lifecycle.ts";
 import { removeOldRequestReceipts } from "./customer-requests.ts";
@@ -278,32 +284,108 @@ const scheduleQueuesSql = (ready: string) => `WITH due AS (
    WINDOW queue AS (PARTITION BY owner ORDER BY blocked,coalesce(waiting,due),sequence)
  )`;
 
+// What decides when a schedule runs. The rest of an agent can be large.
+const SCHEDULE_FIELDS = [
+  "intervalMinutes",
+  "cronExpression",
+  "scheduleTimeZone",
+  "scheduleWindow",
+  "scheduleStartAt",
+  "scheduleEndAt",
+  "maxScheduledRuns",
+  "maxScheduledMinutes",
+  "maxScheduledCostCents",
+  "maxMinutes",
+  "maxCostCents",
+  "nextRunAt",
+  "scheduleWaitingSince",
+  "scheduleBranchRetryAt",
+  "lastScheduledRunAt",
+  "scheduledMonth",
+  "scheduledRuns",
+  "scheduledRunsTotal",
+  "scheduledReservedMinutes",
+  "scheduledCostCapacityCents",
+];
+// Skip the times whose wait is over before they use up turns. A short schedule
+// then has its next time on record while that one can still start.
+async function endScheduleWaits(captured: number, deadline: number) {
+  const { rows } = await database().query<{
+    owner: string;
+    id: string;
+    observed: string;
+    agent: Agent;
+  }>(
+    `SELECT w.owner,w.agent_id AS id,w.observed_since AS observed,
+       (SELECT jsonb_object_agg(key,value) FROM jsonb_each(a.data) WHERE key=ANY($2)) AS agent
+     FROM lux_schedule_waits w JOIN lux_records a
+       ON a.owner=w.owner AND a.kind='agent' AND a.id=w.agent_id
+     WHERE w.checked_at=$1`,
+    [captured, SCHEDULE_FIELDS],
+  );
+  await runFollowUpBatch(
+    rows.filter((row) =>
+      scheduleWaitEnded(row.agent, Number(row.observed), captured),
+    ),
+    deadline,
+    async ({ owner, id }) => {
+      if (Date.now() > deadline) return;
+      await endScheduleWait(new PostgresStore(owner), id, captured).catch(
+        (error) =>
+          withLogContext({ owner }, () =>
+            log.error("An ended wait needs another attempt.", id, error),
+          ),
+      );
+    },
+  );
+}
+
+// The schedules that this tick checks, in order.
+export async function queueTurns(captured: number, deadline: number) {
+  await endScheduleWaits(captured, deadline).catch((error) =>
+    log.error("Ended waits need another attempt.", error),
+  );
+  return queuedSchedules(captured);
+}
+
 // Give every workspace a turn before any gets a second. The one waiting longest
 // since its last turn, or since it joined the queue, goes first. Only schedules
 // that this tick recorded take part. Spare checks go to branches whose conflict
-// is not confirmed yet and to waits that ended, then to those known to be stuck.
+// is not confirmed yet, then to those known to be stuck. A few checks are kept
+// for the former, as companies whose directory fails can fill every turn.
 export async function queuedSchedules(captured: number) {
   const result = await database().query<{ owner: string; id: string }>(
     `${scheduleQueuesSql(`(data->>'nextRunAt')::bigint<=$1 AND EXISTS (
        SELECT FROM lux_schedule_waits w
        WHERE w.owner=lux_records.owner AND w.agent_id=lux_records.id AND w.checked_at=$1)`)}, turns AS (
-       SELECT owner,max(turn_at) AS last,coalesce(max(turn_at),min(observed_since)) AS since
+       SELECT owner,max(turn_at) AS last,
+         coalesce(max(turn_at),min(observed_since) FILTER (WHERE checked_at=$1)) AS since
        FROM lux_schedule_waits GROUP BY owner
+     ), ranked AS (
+       SELECT owner,id,place,CASE WHEN NOT (blocked OR uncertain OR slot>slots) THEN 0
+         WHEN (branch_busy OR uncertain) AND branch_wait IS NOT TRUE THEN 1 ELSE 2 END AS kind
+       FROM queues
+     ), lined AS (
+       SELECT r.owner,r.id,kind,row_number() OVER (PARTITION BY kind ORDER BY
+         -- A turn that found no slot leaves many workspaces with the same turn.
+         -- The oldest time goes first among them. Checks are drawn by lot, or
+         -- the same failing directories would take them every time.
+         CASE WHEN kind=0 THEN place END,CASE WHEN kind=0 THEN since END,
+         CASE WHEN kind=0 THEN last END NULLS FIRST,CASE WHEN kind=0 THEN due_at END,
+         md5(r.id||$1::text)) AS line
+       FROM ranked r JOIN turns t ON t.owner=r.owner
+       JOIN lux_schedule_waits w ON w.owner=r.owner AND w.agent_id=r.id
      ), picks AS MATERIALIZED (
-       SELECT q.owner,q.id,row_number() OVER (ORDER BY
-         CASE WHEN NOT (blocked OR uncertain OR slot>slots) THEN 0
-           WHEN w.deadline<=$1 OR ((branch_busy OR uncertain) AND branch_wait IS NOT TRUE) THEN 1
-           ELSE 2 END,
-         -- Vary ties, or the same failing directories would always go first.
-         place,since,last NULLS FIRST,md5(q.owner||$1::bigint)) AS position
-       FROM queues q JOIN turns t ON t.owner=q.owner
-       JOIN lux_schedule_waits w ON w.owner=q.owner AND w.agent_id=q.id
-       ORDER BY position LIMIT $2
+       SELECT * FROM lined ORDER BY kind=1 AND line<=$7 DESC,kind,line LIMIT $2
      ), taken AS (
        -- Mark all its waits, because the one that starts now leaves the queue.
-       UPDATE lux_schedule_waits SET turn_at=$1 WHERE owner IN (SELECT owner FROM picks)
+       UPDATE lux_schedule_waits w SET turn_at=$1 FROM (
+         SELECT owner,agent_id FROM lux_schedule_waits
+         WHERE owner IN (SELECT owner FROM picks WHERE kind=0)
+         FOR UPDATE SKIP LOCKED) free
+       WHERE w.owner=free.owner AND w.agent_id=free.agent_id
      )
-     SELECT owner,id FROM picks ORDER BY position`,
+     SELECT owner,id FROM picks ORDER BY kind,line`,
     [
       captured,
       20,
@@ -311,6 +393,7 @@ export async function queuedSchedules(captured: number) {
       DEFAULT_ACCOUNT_LIMITS.concurrentRuns,
       PLATFORM_OWNER,
       ACTIVE,
+      5,
     ],
   );
   return result.rows;
@@ -491,6 +574,9 @@ export async function nextDispatchDue(changedSince: Date | null) {
       -- An alert about failed runs clears when its oldest run is an hour old.
       UNION ALL SELECT min((r.data->>'completedAt')::timestamptz)+interval '${RUN_PROBLEM_ALERT.seconds} seconds' FROM lux_records r
         WHERE ${recentRunProblemSql("r")} HAVING count(*)>=${RUN_PROBLEM_ALERT.runs}
+      -- So does one about a schedule that Lux let pass.
+      UNION ALL SELECT to_timestamp(min(missed_at)/1000.0)+interval '${RUN_PROBLEM_ALERT.seconds} seconds'
+        FROM lux_schedule_waits WHERE missed_at>${recentMissSql}
       -- Change requests on a fix PR are read from GitHub every five minutes.
       UNION ALL SELECT min(to_timestamp(COALESCE((data->>'repairFeedbackCheckedAt')::bigint,0)/1000.0)+interval '5 minutes') FROM (
         SELECT DISTINCT ON (owner,data#>>'{repair,findingId}') data FROM lux_records
@@ -681,7 +767,7 @@ async function dispatchCurrent(
     }[] = !queue
       ? await dueSchedules(Math.floor(started / 60000))
       : captured
-        ? await queuedSchedules(captured)
+        ? await queueTurns(captured, started + 3000)
         : [];
     // A slow GitHub response can cost this batch at most one second.
     const signal = AbortSignal.timeout(1000);

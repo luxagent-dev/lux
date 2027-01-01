@@ -107,7 +107,7 @@ import {
   scheduleEnabled,
   scheduleStopReason,
 } from "./schedule.ts";
-import { observedSchedule } from "./schedule-waits.ts";
+import { observedSchedule, recordSkippedSchedule } from "./schedule-waits.ts";
 import { queueScheduleCompletion } from "./outgoing-webhook.ts";
 import { activeLuxTest } from "./self-test.ts";
 import { queueLocalWorker } from "./local-worker.ts";
@@ -189,10 +189,11 @@ function scheduleRetry(
     : undefined;
 }
 const scheduleMissed = "The scheduled time was missed.";
+const scheduleConflict = "A matching run was still active.";
+const scheduleFull = "No run slot opened in time.";
 // Keep internal errors out of the schedule history.
 function scheduleFailure(error: unknown) {
-  if (error instanceof AdmissionCapacityError)
-    return "No run slot opened in time.";
+  if (error instanceof AdmissionCapacityError) return scheduleFull;
   if (error instanceof ProviderKeyRequiredError)
     return error.refused ? scheduleKeyRefused : scheduleKeyRequired;
   if (error instanceof OpenAIKeyError && error.code.endsWith("_key_invalid"))
@@ -202,6 +203,205 @@ function scheduleFailure(error: unknown) {
   return error instanceof UserError
     ? redact(error.message)
     : scheduleStartFailed;
+}
+
+// A time that the schedule queue saw, read under the workspace lock.
+interface ScheduleWait {
+  observed: number;
+  captured: number;
+  // When the time was first due, and whether a check has delayed it since.
+  due: number;
+  checked: boolean;
+  branch: boolean;
+}
+function scheduleWait(
+  agent: Agent,
+  observed: number,
+  captured: number,
+): ScheduleWait {
+  const next = agent.nextRunAt!;
+  const since = agent.scheduleWaitingSince;
+  const branch = agent.scheduleBranchRetryAt === next;
+  // A retry always comes before its wait ends. A later time comes from an edit
+  // that left an older wait behind.
+  const checked =
+    since !== undefined &&
+    since <= next &&
+    next <
+      waitDeadline(agent, since, branch ? MAX_RUN_WAIT_MS : SCHEDULE_WAIT_MS);
+  return {
+    observed,
+    captured,
+    due: checked ? since : next,
+    checked,
+    branch: checked && branch,
+  };
+}
+// Why a time can no longer start. Every time has two minutes, as the next one
+// of a schedule that runs each minute comes sooner than a turn can.
+function endedWait(agent: Agent, wait: ScheduleWait) {
+  const { due, observed } = wait;
+  const now = Date.now();
+  if (wait.branch)
+    return now >= waitDeadline(agent, due, MAX_RUN_WAIT_MS)
+      ? scheduleConflict
+      : undefined;
+  // A plain interval has no fixed time to miss.
+  if (!agent.cronExpression && !agent.maxScheduledRuns && !agent.scheduleEndAt)
+    return;
+  if (observed - due > SCHEDULE_LATE_MS) return scheduleMissed;
+  if (
+    now - due > SCHEDULE_LATE_MS &&
+    now >= waitDeadline(agent, due, SCHEDULE_WAIT_MS)
+  )
+    return wait.checked ? scheduleFull : scheduleMissed;
+}
+// A hint for which waits to end. endScheduleWait reads each one again.
+export const scheduleWaitEnded = (
+  agent: Agent,
+  observed: number,
+  captured: number,
+) =>
+  !scheduleDue(agent) ||
+  Boolean(endedWait(agent, scheduleWait(agent, observed, captured)));
+
+async function ownLimitReached(store: PostgresStore, agent: Agent) {
+  try {
+    await requireWorkspaceCapacity(store);
+    await requireProjectAllowance(
+      store,
+      agent.projectId,
+      agent.maxMinutes + 10,
+    );
+    return false;
+  } catch (error) {
+    if (error instanceof UserError) return true;
+    throw error;
+  }
+}
+
+async function advanceSchedule(
+  store: PostgresStore,
+  agent: Agent,
+  from: number,
+  reason?: string,
+) {
+  const nextRunAt = nextEligibleScheduleTime(agent, from);
+  const updated = await store.update("agent", agent.id, {
+    ...(nextRunAt
+      ? { nextRunAt }
+      : {
+          intervalMinutes: 0,
+          cronExpression: undefined,
+          nextRunAt: undefined,
+          scheduleDisabledReason: "Schedule end reached.",
+        }),
+    scheduleWaitingSince: undefined,
+    scheduleBranchRetryAt: undefined,
+    ...skipped(agent, reason),
+  });
+  if (!nextRunAt) await queueScheduleCompletion(store, updated);
+}
+const skipped = (agent: Agent, reason?: string) =>
+  reason
+    ? {
+        skippedScheduledRuns: (agent.skippedScheduledRuns ?? 0) + 1,
+        lastScheduleSkipReason: reason,
+      }
+    : {};
+
+// Skip one time. A cron time that came due during the wait is next, unless it
+// is too old to start on time as well.
+async function skipSchedule(
+  store: PostgresStore,
+  agent: Agent,
+  reason: string,
+  wait?: ScheduleWait,
+  missed = false,
+) {
+  const now = Date.now();
+  await advanceSchedule(
+    store,
+    agent,
+    wait && agent.cronExpression
+      ? Math.max(wait.due, now - SCHEDULE_LATE_MS)
+      : now,
+    reason,
+  );
+  if (wait) await recordSkippedSchedule(store, agent.id, wait.captured, missed);
+}
+
+// Settle a time that its own settings or its wait no longer allow. Returns
+// whether it did. None of this needs to know who may start the run.
+async function settleSchedule(
+  store: PostgresStore,
+  agent: Agent,
+  wait?: ScheduleWait,
+) {
+  // A time that was lost while it waited is on record as skipped.
+  const lost =
+    wait && (wait.checked || wait.observed < wait.captured)
+      ? scheduleMissed
+      : undefined;
+  const stopReason = scheduleStopReason(agent);
+  if (stopReason) {
+    const completed = await store.update("agent", agent.id, {
+      intervalMinutes: 0,
+      cronExpression: undefined,
+      nextRunAt: undefined,
+      scheduleWaitingSince: undefined,
+      scheduleBranchRetryAt: undefined,
+      scheduleDisabledReason: stopReason,
+      ...skipped(agent, lost),
+    });
+    await queueScheduleCompletion(store, completed);
+    return true;
+  }
+  const now = new Date();
+  if (
+    agent.scheduledMonth === now.toISOString().slice(0, 7) &&
+    (agent.scheduledRuns ?? 0) >= agent.scheduleWindow.maxRunsPerMonth
+  ) {
+    const nextMonth = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
+    await advanceSchedule(store, agent, nextMonth - 1, lost);
+    return true;
+  }
+  if (!scheduleDue(agent)) {
+    const from = Math.max(
+      agent.lastScheduledRunAt ?? 0,
+      Date.now() - agent.intervalMinutes * 60000,
+    );
+    await advanceSchedule(store, agent, from, lost);
+    return true;
+  }
+  const ended = wait && endedWait(agent, wait);
+  if (!ended) return false;
+  const missed = !wait.branch && !(await ownLimitReached(store, agent));
+  await skipSchedule(store, agent, ended, wait, missed);
+  return true;
+}
+
+async function waitingSchedule(
+  store: PostgresStore,
+  agentId: string,
+  captured: number,
+) {
+  const agent = await store.get("agent", agentId);
+  if (!scheduleEnabled(agent) || !agent.nextRunAt) return;
+  const observed = await observedSchedule(store, agentId, captured);
+  if (observed) return { agent, wait: scheduleWait(agent, observed, captured) };
+}
+
+// Skip a time whose wait is over. This starts nothing, so it needs no turn.
+export function endScheduleWait(
+  store: PostgresStore,
+  agentId: string,
+  captured: number,
+) {
+  return store.transaction(async () => {
+    const found = await waitingSchedule(store, agentId, captured);
+    if (found) await settleSchedule(store, found.agent, found.wait);
+  });
 }
 
 export async function enqueueScheduled(
@@ -214,17 +414,30 @@ export async function enqueueScheduled(
 ) {
   const lookup = { agentId: defer ? undefined : agentId, signal };
   return admissionTransaction(store, lookup, async () => {
-    const agent = await store.get("agent", agentId);
-    if (!scheduleEnabled(agent)) {
-      if (agent.nextRunAt)
+    const saved = await store.get("agent", agentId);
+    if (!scheduleEnabled(saved)) {
+      if (saved.nextRunAt)
         await store.update("agent", agentId, { nextRunAt: undefined });
       return;
     }
-    if (!agent.nextRunAt || agent.nextRunAt > Date.now()) return;
+    const next = saved.nextRunAt;
+    if (!next || next > Date.now()) return;
     // Without a matching record the time stays due for the next dispatch.
     const observed =
       captured && (await observedSchedule(store, agentId, captured));
     if (captured && !observed) return;
+    const wait =
+      captured && observed
+        ? scheduleWait(saved, observed, captured)
+        : undefined;
+    const agent =
+      wait && !wait.checked
+        ? {
+            ...saved,
+            scheduleWaitingSince: undefined,
+            scheduleBranchRetryAt: undefined,
+          }
+        : saved;
     const disable = async (error: AutomationDenied) => {
       logFailure("A schedule was turned off", error, {
         owner: store.owner,
@@ -245,75 +458,7 @@ export async function enqueueScheduled(
       // Roll back and leave the run due for the next dispatch.
       throw error;
     }
-    const advance = async (from: number, reason?: string) => {
-      const nextRunAt = nextEligibleScheduleTime(agent, from);
-      const updated = await store.update(
-        "agent",
-        agentId,
-        nextRunAt
-          ? {
-              nextRunAt,
-              scheduleWaitingSince: undefined,
-              scheduleBranchRetryAt: undefined,
-              ...(reason
-                ? {
-                    skippedScheduledRuns: (agent.skippedScheduledRuns ?? 0) + 1,
-                    lastScheduleSkipReason: reason,
-                  }
-                : {}),
-            }
-          : {
-              intervalMinutes: 0,
-              cronExpression: undefined,
-              nextRunAt: undefined,
-              scheduleWaitingSince: undefined,
-              scheduleBranchRetryAt: undefined,
-              scheduleDisabledReason: "Schedule end reached.",
-              ...(reason
-                ? {
-                    skippedScheduledRuns: (agent.skippedScheduledRuns ?? 0) + 1,
-                    lastScheduleSkipReason: reason,
-                  }
-                : {}),
-            },
-      );
-      if (!nextRunAt) await queueScheduleCompletion(store, updated);
-    };
-    const stopReason = scheduleStopReason(agent);
-    if (stopReason) {
-      const completed = await store.update("agent", agentId, {
-        intervalMinutes: 0,
-        cronExpression: undefined,
-        nextRunAt: undefined,
-        scheduleWaitingSince: undefined,
-        scheduleBranchRetryAt: undefined,
-        scheduleDisabledReason: stopReason,
-      });
-      await queueScheduleCompletion(store, completed);
-      return;
-    }
-    const now = new Date();
-    if (
-      agent.scheduledMonth === now.toISOString().slice(0, 7) &&
-      (agent.scheduledRuns ?? 0) >= agent.scheduleWindow.maxRunsPerMonth
-    ) {
-      const nextMonth = Date.UTC(
-        now.getUTCFullYear(),
-        now.getUTCMonth() + 1,
-        1,
-      );
-      await advance(nextMonth - 1);
-      return;
-    }
-    if (!scheduleDue(agent)) {
-      await advance(
-        Math.max(
-          agent.lastScheduledRunAt ?? 0,
-          Date.now() - agent.intervalMinutes * 60000,
-        ),
-      );
-      return;
-    }
+    if (await settleSchedule(store, agent, wait)) return;
     const active = await store.active();
     const project = await store.get("project", agent.projectId);
     const investigation = defaultInvestigation(agent, project);
@@ -325,18 +470,14 @@ export async function enqueueScheduled(
     // Capacity retries and new times still have the usual lateness check.
     const since = agent.scheduleWaitingSince;
     const branchWait =
-      agent.scheduleBranchRetryAt === agent.nextRunAt &&
+      agent.scheduleBranchRetryAt === next &&
       since !== undefined &&
-      since <= agent.nextRunAt;
-    // The queue vouches for a time it saw soon enough. That time then has the
-    // same hour as any wait, however late its first turn is.
-    const due = since ?? agent.nextRunAt;
+      since <= next;
+    // The queue has ended a late wait above.
     const late =
+      !wait &&
       (agent.cronExpression || agent.maxScheduledRuns || agent.scheduleEndAt) &&
-      (observed
-        ? observed - due > SCHEDULE_LATE_MS ||
-          Date.now() >= waitDeadline(agent, due, SCHEDULE_WAIT_MS)
-        : Date.now() - agent.nextRunAt > SCHEDULE_LATE_MS);
+      Date.now() - next > SCHEDULE_LATE_MS;
     if (
       !own &&
       overlap &&
@@ -345,7 +486,7 @@ export async function enqueueScheduled(
     ) {
       const retry = scheduleRetry(agent, Date.now(), "branch");
       if (retry) await store.update("agent", agentId, retry);
-      else await advance(Date.now(), "A matching run was still active.");
+      else await skipSchedule(store, agent, scheduleConflict, wait);
       return;
     }
     const conflict = own || (overlap && !projectRepository(project));
@@ -353,9 +494,11 @@ export async function enqueueScheduled(
       ? Date.now() >= waitDeadline(agent, since, MAX_RUN_WAIT_MS)
       : late;
     if (conflict || missed) {
-      await advance(
-        Date.now(),
-        conflict ? "A matching run was still active." : scheduleMissed,
+      await skipSchedule(
+        store,
+        agent,
+        conflict ? scheduleConflict : scheduleMissed,
+        wait,
       );
       return;
     }
@@ -367,7 +510,7 @@ export async function enqueueScheduled(
       const retry = scheduleRetry(agent, Date.now(), "capacity");
       if (retry) await store.update("agent", agentId, retry);
       // No reservation was attempted, so we don't know that capacity ran out.
-      else await advance(Date.now(), scheduleMissed);
+      else await skipSchedule(store, agent, scheduleMissed, wait);
       return;
     }
     // Keep the account lock while rolling back a rejected reservation.
@@ -420,7 +563,14 @@ export async function enqueueScheduled(
           nextRunAt: undefined,
           scheduleDisabledReason: error.message,
         });
-      else await advance(Date.now(), scheduleFailure(error));
+      else
+        await skipSchedule(
+          store,
+          agent,
+          scheduleFailure(error),
+          wait,
+          full && error.reason === "hosted_capacity",
+        );
     }
   });
 }

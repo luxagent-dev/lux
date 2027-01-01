@@ -7,12 +7,13 @@ import {
   runScheduleBatch,
   withAutomationDispatch,
 } from "../src/automation-grants.ts";
-import { queuedSchedules } from "../src/dispatch.ts";
+import { queueTurns } from "../src/dispatch.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { enqueueScheduled } from "../src/hosted-runs.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { captureScheduleWaits } from "../src/schedule-waits.ts";
 import { seal } from "../src/secrets.ts";
+import { directoryGrant } from "./directory-company.ts";
 import { enterpriseStorage } from "./enterprise-storage.ts";
 import { pageFixture, person } from "./page-fixture.ts";
 import { publicGithub } from "./public-github.ts";
@@ -98,7 +99,7 @@ export async function workspace(f: Fixture, company: boolean | string = false) {
     [owner, seal("offline", `${owner}:openai`)],
   );
   await f.pool.query(
-    "INSERT INTO lux_limits(owner,concurrent_runs,monthly_cents) VALUES($1,1,100000)",
+    "INSERT INTO lux_limits(owner,concurrent_runs,monthly_cents) VALUES($1,1,100000) ON CONFLICT DO NOTHING",
     [owner],
   );
   const agent = async (
@@ -145,11 +146,21 @@ export async function workspace(f: Fixture, company: boolean | string = false) {
   return { owner, store, agent, read, runs, reserved, finish, clear };
 }
 
+// Let an administrator's service account start this company agent.
+export async function delegate(w: Workspace, id: string, actor: string) {
+  const account = randomUUID();
+  await w.store.query(
+    "INSERT INTO lux_workspace_service_accounts(id,owner,name,role,created_by) VALUES($1,$2,'Checks','operator',$3)",
+    [account, w.owner, actor],
+  );
+  await directoryGrant(w.store, actor, id, account);
+}
+
 // One dispatch of the queue, as the dispatcher runs it.
 export async function tick(f: Fixture) {
   const captured = Date.now();
   await captureScheduleWaits(f.pool, captured);
-  const rows = await queuedSchedules(captured);
+  const rows = await queueTurns(captured, captured + 3000);
   await withAutomationDispatch(() =>
     runScheduleBatch(rows, captured + 9000, (row) =>
       enqueueScheduled(
