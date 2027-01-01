@@ -1012,7 +1012,7 @@ export async function receiveGithubWebhook(
   const event = eventInput.parse(payload);
   if (event.deployment_status.state !== "success") return;
   const environment = event.deployment.environment.toLowerCase();
-  const rules = await store.query(
+  const rules: { rows: { id: string; owner: string }[] } = await store.query(
     "SELECT id,owner FROM lux_deployment_rules WHERE installation_id=$1 AND repository_id=$2 AND environment=$3 AND enabled ORDER BY id",
     [
       event.installation.id,
@@ -1021,7 +1021,8 @@ export async function receiveGithubWebhook(
       environment.startsWith("preview ") ? "preview" : environment,
     ],
   );
-  for (const rule of rules.rows) {
+  // Each rule waits for GitHub, so one customer doesn't hold up the others.
+  await eachOwnerTogether(rules.rows, Infinity, async (rule) => {
     const account = new PostgresStore(rule.owner, store.pool);
     if (environment.startsWith("preview")) {
       await receivePreviewDeployment(account, rule.id, {
@@ -1033,7 +1034,7 @@ export async function receiveGithubWebhook(
           event.deployment_status.environment_url ||
           event.deployment_status.target_url,
       });
-      continue;
+      return;
     }
     await startProductionDeployment(account, rule.id, event.deployment.id, {
       statusId: event.deployment_status.id,
@@ -1043,7 +1044,7 @@ export async function receiveGithubWebhook(
       repository: event.repository.full_name,
       installationId: event.installation.id,
     });
-  }
+  });
 }
 
 // Dispatch retries have the deployment ID but no webhook body. Fetch its
