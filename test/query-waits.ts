@@ -9,7 +9,9 @@ const QUIET_TURNS = 20;
 // Runs the work in steps. Each step lets the work go on until it can only wait
 // for answers, sends every question it asked, and gives it all the answers at
 // the same moment. So waits is the number of answers that had to come one after
-// another, whatever the speed of this machine or of one answer.
+// another, whatever the speed of this machine or of one answer. It follows only
+// database work: a question asked after a slow web request, while others wait for
+// their answers, can still land in a later step.
 export async function queryWaits<T>(
   t: TestContext,
   work: () => Promise<T>,
