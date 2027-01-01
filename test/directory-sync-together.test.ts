@@ -261,6 +261,15 @@ test("directory members are synced together without holding a company", async (t
     await event("org_0", "user_ana", failed);
     assert.equal((await access(first, "user_ana")).role, "viewer");
 
+    // After a failure no other company is asked. The event comes again.
+    quiet();
+    down = "user_maya";
+    await assert.rejects(
+      directoryNotification("user.updated", { id: "user_maya" }, randomUUID()),
+    );
+    down = "";
+    assert.equal(asked.length, 6);
+
     // The settings change while the directory answers.
     roles.set("user_ana", "org:admin");
     meanwhile = async () => {
