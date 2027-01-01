@@ -22,7 +22,8 @@ const evidence = {
 test("a link to a fix reads its pull request once", async () => {
   const f = await pageFixture();
   const answers = workTogether();
-  let asked: string[] = [];
+  let asked: string[] = [],
+    first = 0;
   const listed = {
     number: 7,
     id: 700,
@@ -46,6 +47,8 @@ test("a link to a fix reads its pull request once", async () => {
   const api = async (path: string, method = "GET"): Promise<unknown> => {
     assert.equal(method, "GET");
     const name = path.replace("/repos/owner/repo", "") || "/";
+    // How many were open together before anything else was asked.
+    if (asked.length === 2) first = answers.most;
     asked.push(name.replace(/\?.*/, "").replace(sha, "SHA"));
     await answers.work();
     if (name === "/") return repository();
@@ -104,6 +107,7 @@ test("a link to a fix reads its pull request once", async () => {
       answers.expect(2);
       const { bugs } = await look({ number: 7 });
       assert.deepEqual(asked.slice(0, 2).toSorted(), ["/", "/pulls/7"]);
+      assert.equal(first, 2);
       assert.equal(asked[2], "/pulls");
       assert.deepEqual(reads(), ["/pulls/7"]);
       assert.deepEqual(
