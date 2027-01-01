@@ -6,6 +6,7 @@
 // access meanwhile, gets a token; a deleted account reaches Linear.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { setTimeout as pause } from "node:timers/promises";
 import { accountFree } from "./account-free.ts";
 import { pageFixture, person } from "./page-fixture.ts";
 import { accessToken } from "../src/linear.ts";
@@ -160,11 +161,25 @@ test("a Linear token is renewed without holding the account", async (t) => {
       ).rows[0].refresh_box;
     const before = await saved();
     used.length = 0;
-    meanwhile = async () =>
-      void (await f.pool.query(
+    const waiting = async () =>
+      (
+        await f.pool.query(
+          `SELECT FROM pg_locks WHERE locktype='advisory' AND NOT granted
+             AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+             AND ((classid::bigint<<32)|objid::bigint)=hashtext($1)::bigint`,
+          [`linear-token:${owner}`],
+        )
+      ).rowCount === 1;
+    meanwhile = async () => {
+      // The other request passed its first check and waits for its turn.
+      const end = Date.now() + 5000;
+      while (!(await waiting()) && Date.now() < end) await pause(10);
+      assert(await waiting());
+      await f.pool.query(
         "INSERT INTO lux_openai_keys(owner,value,validated,deleted_at) VALUES($1,'',false,now()) ON CONFLICT DO NOTHING",
         [owner],
-      ));
+      );
+    };
     const both = await Promise.allSettled([read(), read()]);
     for (const one of both) {
       assert.equal(one.status, "rejected");
