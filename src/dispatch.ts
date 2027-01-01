@@ -64,7 +64,7 @@ import {
   eraseDeletedAccountKey,
 } from "./account-openai.ts";
 import { deliverPrepaidUsage, settlePrepaid } from "./prepaid.ts";
-import { deliverProjectIssue } from "./issue-dispatch.ts";
+import { deliverProjectIssues } from "./issue-dispatch.ts";
 import { deliverPendingWebhooks } from "./outgoing-webhook.ts";
 import { checkCostAlerts } from "./cost-alerts.ts";
 import { deliverDiscordRunThreads } from "./discord-run-threads.ts";
@@ -1195,7 +1195,7 @@ async function dispatchCurrent(
   }
   if (startWork && Date.now() - started < 20000)
     try {
-      await deliverProjectIssue(pool);
+      await deliverProjectIssues(10, pool, started + 30000);
     } catch (error) {
       log.error("Issue delivery needs another attempt.", error);
     }

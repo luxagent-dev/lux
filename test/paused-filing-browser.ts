@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { chromium } from "playwright";
-import { deliverProjectIssue } from "../src/issue-dispatch.ts";
+import { deliverProjectIssues } from "../src/issue-dispatch.ts";
 import { seal } from "../src/secrets.ts";
 import { createLux } from "./local-server.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
@@ -189,7 +189,7 @@ try {
       [owner, "clerk:" + user, session, revision],
     );
   const skipped = await confirm("Second charge after retry");
-  assert.equal(await deliverProjectIssue(f.pool), true);
+  assert.equal(await deliverProjectIssues(1, f.pool), 1);
   assert.equal(linear.created.length, 0);
 
   for (const [role, user] of [
