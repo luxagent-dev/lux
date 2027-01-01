@@ -350,10 +350,49 @@ test(
         SELECT id,'unchecked','Fix leap year','casey' FROM imported`,
         [repository, randomUUID()],
       );
+      await pool.query(
+        "UPDATE lux_outcome_pulls SET repository='studio/old-calendar',current_repository=$1 WHERE number=2",
+        [repository],
+      );
+      assert.equal(await decision(), "merge");
+      await pool.query(
+        "UPDATE lux_outcome_pulls SET state='merged',merged_at=now() WHERE number=3",
+      );
       const imported = await readBenchmarks(store);
+      assert.equal(benchmarkTotals(imported).confirmed, 1);
       assert.equal(imported.results.length, 1);
       assert.equal(imported.results[0]?.decision, "merge");
-      assert.equal(benchmarkTotals(imported).confirmed, 1);
+      await pool.query(
+        `UPDATE lux_benchmark_results SET result='confirmed'
+         WHERE pull_id=(SELECT id FROM lux_outcome_pulls WHERE number=2)`,
+      );
+      assert.equal(await decision(), "human");
+      await pool.query(
+        "UPDATE lux_outcome_pulls SET current_repository='another/calendar' WHERE number=3",
+      );
+      assert.equal(benchmarkTotals(await readBenchmarks(store)).confirmed, 2);
+
+      // A native finding ID is scoped to its run, even in the same project.
+      const otherRun = randomUUID();
+      await pool.query(
+        "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'run',$2,$3)",
+        [viewer, otherRun, { ...record, id: otherRun }],
+      );
+      await pool.query(
+        "INSERT INTO lux_benchmark_runs(run_id,owner,repository) VALUES($1,$2,$5),($3,$4,$5)",
+        [id, owner, otherRun, viewer, repository],
+      );
+      await pool.query(
+        "INSERT INTO lux_benchmark_results(run_id,finding_id,result) VALUES($1,$3,'confirmed'),($2,$3,'false_positive')",
+        [id, otherRun, findingId],
+      );
+      const tenants = benchmarkTotals(await readBenchmarks(store));
+      assert.equal(tenants.reviewed, 2);
+      assert.equal(tenants.falsePositives, 1);
+      await pool.query(
+        "DELETE FROM lux_benchmark_runs WHERE run_id IN ($1,$2)",
+        [id, otherRun],
+      );
       const company = "workspace:" + randomUUID();
       await pool.query(
         "INSERT INTO lux_workspaces(owner,name,owner_actor) VALUES($1,'Studio',$2)",

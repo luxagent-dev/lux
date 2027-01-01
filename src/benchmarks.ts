@@ -59,7 +59,6 @@ export async function readBenchmarks(
           AND (b.run_id IS NULL OR m.repository=coalesce(p.current_repository,p.repository))
           THEN p.state END AS state,
         coalesce(b.finding_id,p.external_finding) AS finding,
-        coalesce(m.repository,p.repository) AS project,
         p.github_id
        FROM lux_benchmark_results b LEFT JOIN lux_outcome_pulls p ON p.id=b.pull_id
        LEFT JOIN lux_benchmark_runs m ON m.run_id=b.run_id
@@ -78,7 +77,7 @@ export async function readBenchmarks(
   const selected = new Map<string, Benchmarks["results"][number]>();
   for (const row of results.rows) {
     const key = row.finding
-      ? "finding:" + row.project + ":" + row.finding
+      ? "finding:" + (row.runId ?? row.repository) + ":" + row.finding
       : row.github_id
         ? "pull:" + row.github_id
         : "result:" + row.id;
