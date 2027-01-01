@@ -42,9 +42,9 @@ test("fix settings read every repository together", async (t) => {
       "acme/site",
       "acme/docs",
     ].entries()) {
-      shown.push(await fix(repository, 7, true));
-      // The same number in another repository isn't published.
-      if (index) await fix(repository, 8 + index, false);
+      shown.push(await fix(repository, 7 + index, true));
+      // The same number is published in the repository before.
+      if (index) await fix(repository, 6 + index, false);
     }
     const path = `/projects/${projectId}/repairs`;
     const { result, waits } = await f.waits(t, path);
