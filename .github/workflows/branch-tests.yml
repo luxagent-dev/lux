@@ -1,0 +1,23 @@
+name: Branch release page checks
+on:
+  push:
+    branches: [ci/tests-pages-focus2160dev]
+permissions:
+  contents: read
+jobs:
+  pages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e7c16cd5fe9b0a416d2efab9697833fc4f2b401d
+          persist-credentials: false
+      - run: test "$(git rev-parse HEAD)" = "e7c16cd5fe9b0a416d2efab9697833fc4f2b401d"
+      - uses: ./.github/actions/dependencies
+      - uses: ./.github/actions/browser-tools
+        with:
+          mode: browser
+      - run: node node_modules/playwright/cli.js install-deps chromium
+      - run: bun scripts/build-web.mjs
+      - run: bun run --parallel --no-exit-on-error ci:review ci:traces
