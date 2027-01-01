@@ -349,8 +349,9 @@ export async function runScheduleQueue(captured: number, started = Date.now()) {
   // A slow GitHub response can cost this batch at most one second.
   const signal = AbortSignal.timeout(1000);
   const served = new Set<string>();
-  // Leave the last second before the admission deadline for waiting starts.
-  await runScheduleBatch(rows, started + 9000, async ({ owner, id, turn }) => {
+  let platformFull = false;
+  let hostedTurns: Promise<unknown> = Promise.resolve();
+  const start = async ({ owner, id, turn }: (typeof rows)[number]) => {
     const store = new PostgresStore(owner);
     const result = await enqueueScheduled(
       store,
@@ -364,7 +365,21 @@ export async function runScheduleQueue(captured: number, started = Date.now()) {
         log.error("A scheduled start needs another attempt.", id, error),
       );
     });
-    if (turn && result !== "full") served.add(owner);
+    if (result === "full") platformFull = true;
+    else if (turn) served.add(owner);
+  };
+  // Leave the last second before the admission deadline for waiting starts.
+  await runScheduleBatch(rows, started + 9000, (row) => {
+    if (!row.hosted) return start(row);
+    // Starts run side by side. One that counts on a place left over by an
+    // earlier schedule lets those go first, or it could pass them every minute.
+    const attempt = row.spare
+      ? hostedTurns.then(() =>
+          row.turn && platformFull ? undefined : start(row),
+        )
+      : start(row);
+    if (row.turn) hostedTurns = Promise.all([hostedTurns, attempt]);
+    return attempt;
   });
   // Mark all waits of a workspace, because the one that started leaves the
   // queue. Without a hosted place there was no turn, so its place stays.
@@ -388,6 +403,8 @@ export async function queuedSchedules(captured: number) {
     owner: string;
     id: string;
     turn: boolean;
+    hosted: boolean;
+    spare: boolean;
   }>(
     `${scheduleQueuesSql(`(data->>'nextRunAt')::bigint<=$1 AND EXISTS (
        SELECT FROM lux_schedule_waits w
@@ -411,15 +428,16 @@ export async function queuedSchedules(captured: number) {
      ), fitted AS (
        -- Hosted schedules keep their place while the platform is full. Try a few
        -- more than fit, in case some fail, and leave turns for other workers.
-       SELECT owner,id,line,CASE WHEN kind=0 AND hosted AND count(*) FILTER (WHERE hosted)
-         OVER (PARTITION BY kind ORDER BY line)>hosted_free+10 THEN 2 ELSE kind END AS kind
-       FROM lined CROSS JOIN platform
+       SELECT owner,id,line,hosted,kind<>0 OR ahead>hosted_free AS spare,
+         CASE WHEN kind=0 AND hosted AND ahead>hosted_free+10 THEN 2 ELSE kind END AS kind
+       FROM (SELECT *,count(*) FILTER (WHERE hosted)
+         OVER (PARTITION BY kind ORDER BY line) AS ahead FROM lined) counted CROSS JOIN platform
      ), picks AS (
        SELECT * FROM fitted WHERE kind=1 AND line<=$7
        UNION ALL
        (SELECT * FROM fitted WHERE kind<>1 OR line>$7 ORDER BY kind,line LIMIT $2)
      )
-     SELECT owner,id,kind=0 AS turn FROM picks ORDER BY kind,line`,
+     SELECT owner,id,kind=0 AS turn,hosted,spare FROM picks ORDER BY kind,line`,
     [
       captured,
       20,
