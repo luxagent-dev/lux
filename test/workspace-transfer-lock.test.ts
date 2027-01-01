@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { accountFree } from "./account-free.ts";
 import { clerkReply } from "./enterprise-identity.ts";
-import { workTogether } from "./work-together.ts";
+import { waitUntil, workTogether } from "./work-together.ts";
 
 test("a workspace is transferred without waiting for its directory", async (t) => {
   process.env.CLERK_SECRET_KEY = "sk_test_offline_fixture";
@@ -185,6 +185,7 @@ test("a workspace is transferred without waiting for its directory", async (t) =
     // The owner is still active, so nobody else can give the workspace away.
     // The first request also reads the person's own role, which Lux remembers.
     await assert.rejects(transfer("user_maya", maya), refused);
+    await waitUntil(() => answers.open === 0);
     answers.expect(4);
     await assert.rejects(transfer("user_maya", maya), refused);
     assert.equal(answers.most, 4);
@@ -203,6 +204,8 @@ test("a workspace is transferred without waiting for its directory", async (t) =
     down = "";
     assert.equal(await owner(), "clerk:user_boss");
 
+    // A question of the failed transfer may still be open.
+    await waitUntil(() => answers.open === 0);
     free.length = 0;
     answers.expect(2);
     await transfer("user_boss", maya);
