@@ -440,6 +440,8 @@ export function createServer(db: Db, onChange: () => void) {
         const state = item.queueState || "triage";
         if (item.status === "duplicate") return false;
         if (query.projectId && item.projectId !== query.projectId) return false;
+        if (query.projectIds && !query.projectIds.includes(item.projectId))
+          return false;
         if (
           query.search &&
           !`${item.title} ${item.surface} ${item.actual} ${item.code ?? ""} ${(item.tags ?? []).join(" ")}`
@@ -513,6 +515,12 @@ export function createServer(db: Db, onChange: () => void) {
       (query.page - 1) * query.pageSize,
       query.page * query.pageSize,
     );
+    const waiting = db.findings.filter(
+      (item) =>
+        item.status !== "duplicate" &&
+        !closed.has(item.queueState || "triage") &&
+        !isFindingSnoozed(item),
+    );
     return {
       items: page.map((item) => ({
         ...present(item),
@@ -527,11 +535,14 @@ export function createServer(db: Db, onChange: () => void) {
       page: query.page,
       pageSize: query.pageSize,
       total: items.length,
+      unread: items.filter((item) => !item.readBy?.[userId]).length,
+      openCount: waiting.length,
       workflow: db.workflow,
       projects: newest(db.projects).map(({ id, name, origin }) => ({
         id,
         name,
         origin,
+        openCount: waiting.filter((item) => item.projectId === id).length,
       })),
       tags: normalizeFindingTags(db.findings.flatMap((item) => item.tags || []))
         .sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))

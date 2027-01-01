@@ -2,6 +2,9 @@ import * as z from "zod";
 import { findingDateFields, validFindingDates } from "./finding-dates.ts";
 import { findingTagSchema } from "./finding-tags.ts";
 
+/** How many projects one list of findings can be narrowed to. */
+export const MAX_PROJECTS = 100;
+
 export const findingQueueQueryBaseSchema = z
   .object({
     ...findingDateFields,
@@ -13,6 +16,7 @@ export const findingQueueQueryBaseSchema = z
     priority: z.enum(["urgent", "high", "normal", "low"]).optional(),
     severity: z.enum(["low", "medium", "high", "critical"]).optional(),
     projectId: z.string().uuid().optional(),
+    projectIds: z.array(z.string().uuid()).min(1).max(MAX_PROJECTS).optional(),
     site: z.string().trim().min(1).max(300).optional(),
     assigneeId: z.string().max(200).optional(),
     tag: findingTagSchema.optional(),

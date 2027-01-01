@@ -457,6 +457,7 @@ export async function createLux(
               feedStatus: z.enum(["needs_review", "reviewed"]).optional(),
               search: z.string().default(""),
               projectId: z.string().optional(),
+              projectIds: z.array(z.string()).optional(),
               site: z.string().optional(),
             })
             .passthrough()
@@ -495,8 +496,8 @@ export async function createLux(
             .filter(
               (finding) =>
                 (!query.projectId || finding.projectId === query.projectId) &&
-                (typeof query.repositoryIds !== "string" ||
-                  query.repositoryIds.split(",").includes(finding.projectId)) &&
+                (!query.projectIds ||
+                  query.projectIds.includes(finding.projectId)) &&
                 (!query.site || siteProjects.has(finding.projectId)),
             )
             .filter(
@@ -531,6 +532,13 @@ export async function createLux(
               queueState: finding.queueState || "triage",
               priority: finding.priority || "normal",
             }));
+          const open = findings.filter(
+            (finding) =>
+              finding.status !== "duplicate" &&
+              !["fixed", "invalid", "duplicate"].includes(
+                finding.queueState || "",
+              ),
+          );
           return send(response, 200, {
             items: items.slice(
               (query.page - 1) * query.pageSize,
@@ -539,17 +547,14 @@ export async function createLux(
             page: query.page,
             pageSize: query.pageSize,
             total: items.length,
+            unread: items.filter((item) => !item.readAt).length,
+            openCount: open.length,
             workflow: defaultWorkflow,
             tags: [],
-            projects: projects.map((p) => ({
-              ...p,
-              openCount: findings.filter(
-                (f) =>
-                  f.projectId === p.id &&
-                  !["fixed", "invalid", "duplicate"].includes(
-                    f.queueState || "",
-                  ),
-              ).length,
+            projects: projects.map((project) => ({
+              ...project,
+              openCount: open.filter((item) => item.projectId === project.id)
+                .length,
             })),
           });
         }

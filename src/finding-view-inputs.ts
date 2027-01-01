@@ -10,10 +10,7 @@ export const findingViewQuerySchema = findingQueueQueryBaseSchema
     includeClosed: true,
     site: true,
   })
-  .extend({
-    repositoryIds: z.string().optional(),
-    snooze: z.enum(["active", "snoozed", "all"]).optional(),
-  })
+  .extend({ snooze: z.enum(["active", "snoozed", "all"]).optional() })
   .strict()
   .refine(validFindingDates, "Choose a valid created date range.")
   .refine(
@@ -66,7 +63,7 @@ export function findingViewLocation(
       if (!["true", "false"].includes(value))
         throw new Error("This finding view link has invalid filters.");
       raw[key] = value === "true";
-    } else raw[key] = value;
+    } else raw[key] = key === "projectIds" ? value.split(",") : value;
   }
   const result = findingViewQuerySchema.safeParse(raw);
   if (!result.success)

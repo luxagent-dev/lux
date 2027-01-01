@@ -222,16 +222,17 @@ export async function listFindingQueue(
       SELECT id::text FROM lux_records WHERE owner=$1 AND kind='project'
         AND data->>'origin'=ANY($${index}::text[])
     ))`;
-  const [listed, projects, tags] = await Promise.all([
+  const [listed, projects, openCounts, tags] = await Promise.all([
     // Filter the workspace's findings once. The total and the selection cover
     // the entire filtered list; the page is one part of it.
     store.query(
       `WITH matching AS MATERIALIZED (
-         SELECT id,${order.map(([sql], key) => `${sql} AS k${key}`).join(",")}
+         SELECT id,data#>>ARRAY['readBy',$11::text] IS NULL AS unread,${order.map(([sql], key) => `${sql} AS k${key}`).join(",")}
          FROM lux_records
          WHERE owner=$1 AND kind='finding'
            AND coalesce(data->>'status','') <> 'duplicate'
            AND ($2='' OR data->>'projectId'=$2)
+           AND ($24::text[] IS NULL OR data->>'projectId'=ANY($24::text[]))
            AND ($3='' OR ${matchesText})
            AND ($4::text IS NULL OR coalesce(data->>'queueState','triage')=$4)
            AND ($5::text IS NULL OR coalesce(data->>'priority','normal')=$5)
@@ -242,6 +243,7 @@ export async function listFindingQueue(
            AND (NOT $20::boolean OR coalesce(data->>'assigneeId','')=$11)
        )
        SELECT count(*)::int AS total,
+         count(*) FILTER (WHERE unread)::int AS unread,
          coalesce(array_agg(id) FILTER (WHERE id=ANY($21::uuid[])),'{}') AS selected,
          (SELECT coalesce(jsonb_agg(f.data ORDER BY ${orderBy}),'[]') FROM (
              SELECT * FROM matching ORDER BY ${orderBy} LIMIT $23 OFFSET $22) page
@@ -271,16 +273,32 @@ export async function listFindingQueue(
         query.selectedIds ?? [],
         (query.page - 1) * query.pageSize,
         limit ?? query.pageSize,
+        query.projectIds ?? null,
       ],
     ),
     store
       .query(
-        "SELECT data->>'id' id,data->>'name' name,data->>'origin' origin FROM lux_records WHERE owner=$1 AND kind='project' ORDER BY sequence DESC LIMIT 100",
+        "SELECT data->>'id' id,data->>'name' name,data->>'origin' origin FROM lux_records WHERE owner=$1 AND kind='project' ORDER BY sequence DESC LIMIT 1000",
         [store.owner],
       )
       .then(
         (result) =>
           result.rows as { id: string; name: string; origin: string }[],
+      ),
+    // What the list without filters would show for each project.
+    store
+      .query(
+        `SELECT data->>'projectId' AS id,count(*)::int AS open FROM lux_records
+         WHERE owner=$1 AND kind='finding'
+           AND coalesce(data->>'status','') <> 'duplicate'
+           AND NOT (coalesce(data->>'queueState','triage')=ANY($2::text[]))
+           AND coalesce(data->>'snoozedUntil','') <= $3
+         GROUP BY 1`,
+        [store.owner, closedKeys, now],
+      )
+      .then(
+        (result) =>
+          new Map(result.rows.map((row) => [String(row.id), Number(row.open)])),
       ),
     // Every tag in the workspace, for filters and suggestions.
     store
@@ -295,7 +313,7 @@ export async function listFindingQueue(
   const projectNames = new Map(
     projects.map((project) => [project.id, project.name]),
   );
-  const [{ total, selected, page }] = listed.rows;
+  const [{ total, unread, selected, page }] = listed.rows;
   const pageFindings = page as Finding[];
   const missingProjectIds = [
     ...new Set(pageFindings.map((f) => f.projectId)),
@@ -383,9 +401,17 @@ export async function listFindingQueue(
     page: query.page,
     pageSize: query.pageSize,
     total,
+    unread,
+    // Findings of a removed project count here, under no project.
+    openCount: [...openCounts.values()].reduce((sum, open) => sum + open, 0),
     ...(query.selectedIds?.length ? { matchingSelectedIds: selected } : {}),
     workflow: states,
-    projects: projects.map(({ id, name, origin }) => ({ id, name, origin })),
+    projects: projects.map(({ id, name, origin }) => ({
+      id,
+      name,
+      origin,
+      openCount: openCounts.get(id) ?? 0,
+    })),
     tags,
   };
 }
