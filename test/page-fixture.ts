@@ -82,14 +82,21 @@ export async function pageFixture() {
       );
       return id;
     },
-    // Opens the page once first, so connections and modules are ready.
+    // Opens the page first, so connections and modules are ready. The clock
+    // stands still, because the first request of a new minute also deletes old
+    // request counts, and that is one more question.
     waits: async (
       t: TestContext,
       path: string,
       options?: Parameters<typeof open>[1],
     ) => {
-      await Promise.all(Array.from({ length: 4 }, () => open(path, options)));
-      return queryWaits(t, () => open(path, options));
+      t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+      try {
+        await Promise.all(Array.from({ length: 4 }, () => open(path, options)));
+        return await queryWaits(t, () => open(path, options));
+      } finally {
+        t.mock.timers.reset();
+      }
     },
     close: async () => {
       await pool.end();
