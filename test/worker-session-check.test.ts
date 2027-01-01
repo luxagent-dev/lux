@@ -73,7 +73,7 @@ test(
         explorerSessionId: "one",
         verifierSessionIds: ["two", "three", "four"],
       };
-      const read = await queryWaits(t, () => save(progress), 0);
+      const read = await queryWaits(t, () => save(progress));
       assert.deepEqual(read.result.verifierSessionIds, [
         "two",
         "three",
@@ -96,7 +96,7 @@ test(
             { status: 403, message: "Session is outside this run." },
             JSON.stringify(changes),
           );
-      const plain = await queryWaits(t, () => save({ toolCalls: 3 }), 0);
+      const plain = await queryWaits(t, () => save({ toolCalls: 3 }));
       assert.equal(plain.result.toolCalls, 3);
       assert(
         !plain.statements.some((sql) => /FROM lux_sessions WHERE/.test(sql)),
