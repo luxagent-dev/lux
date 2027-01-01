@@ -658,11 +658,13 @@ async function advanceRunning(store: PostgresStore, check: Check) {
 
 async function publish(store: PostgresStore, check: Check) {
   const rule = await readRule(store, check);
-  const token = await userAccessToken(store, Number(rule.installation_id));
-  const run = await store.get("run", check.run_id!).catch((error: unknown) => {
-    if (error instanceof UserError && error.status === 404) return undefined;
-    throw error;
-  });
+  const [token, run] = await Promise.all([
+    userAccessToken(store, Number(rule.installation_id)),
+    store.get("run", check.run_id!).catch((error: unknown) => {
+      if (error instanceof UserError && error.status === 404) return undefined;
+      throw error;
+    }),
+  ]);
   const comment = withPublicReason(check.reason!, run);
   const path = `/repos/${check.repository}/issues`;
   const write = (target: string, method: "POST" | "PATCH") =>
@@ -674,13 +676,18 @@ async function publish(store: PostgresStore, check: Check) {
   // Look for the marker each time instead of trusting a saved ID. This also
   // finds a comment whose creation response was lost.
   const marker = previewMarker(check.rule_id);
-  const user = await github(gh.user, "/user", token);
-  for (let page = 1; page <= 5; page++) {
-    const comments = await github(
+  const readComments = (page: number) =>
+    github(
       gh.comments,
       `${path}/${check.pull_number}/comments?per_page=100&page=${page}`,
       token,
     );
+  const [user, first] = await Promise.all([
+    github(gh.user, "/user", token),
+    readComments(1),
+  ]);
+  for (let page = 1; page <= 5; page++) {
+    const comments = page === 1 ? first : await readComments(page);
     const mine = comments.find(
       (comment) =>
         comment.id &&
