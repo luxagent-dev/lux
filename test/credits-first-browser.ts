@@ -124,12 +124,18 @@ const agentRow = async (owner: string, id: string) =>
       [owner, id],
     )
   ).rows[0].data;
-/** What the dispatcher does when a schedule is due. */
-async function due(owner: string, id: string) {
-  await f.pool.query(
-    "UPDATE lux_records SET data=data || jsonb_build_object('nextRunAt',$3::bigint) WHERE owner=$1 AND id=$2",
-    [owner, id, Date.now() - 1000],
+const makeDue = (owner: string, ...ids: string[]) =>
+  f.pool.query(
+    "UPDATE lux_records SET data=data || jsonb_build_object('nextRunAt',$3::bigint) WHERE owner=$1 AND id=ANY($2)",
+    [owner, ids, Date.now() - 1000],
   );
+/** What the dispatcher does when a schedule is due. */
+async function due(
+  owner: string,
+  id: string,
+  ready: Promise<unknown> = makeDue(owner, id),
+) {
+  await ready;
   await startScheduled(new PostgresStore(owner), id);
   const runs = await f.pool.query(
     "SELECT data FROM lux_records WHERE owner=$1 AND kind='run' AND data->>'agentId'=$2",
@@ -411,7 +417,11 @@ try {
     const first = await create("First", "main");
     const second = await create("Second", "next");
     await setBalance(owner, 250);
-    const results = await Promise.all([due(owner, first), due(owner, second)]);
+    const ready = makeDue(owner, first, second);
+    const results = await Promise.all([
+      due(owner, first, ready),
+      due(owner, second, ready),
+    ]);
     const runs = results.flatMap((result) => result.runs);
     assert.equal(runs.length, 1);
     assert.equal(runs[0].scheduled, true);
