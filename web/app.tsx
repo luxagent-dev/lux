@@ -138,6 +138,7 @@ import { Button as ArcButton } from "./arc/button.tsx";
 import { EmptyState as ArcEmptyState } from "./arc/empty-state.tsx";
 import { Input as ArcInput } from "./arc/field.tsx";
 import { Menu } from "./arc/menu.tsx";
+import { Popover } from "./arc/popover.tsx";
 import { Select as ArcSelect } from "./arc/select.tsx";
 import {
   Suspense,
@@ -8557,7 +8558,6 @@ function RunCostSummary({ cost, final }: { cost: CostReport; final: boolean }) {
   const label = unknown
     ? "Cost unknown"
     : `${settled ? "Charged" : "Estimated cost"} ${amount}`;
-  const [open, setOpen] = useState(false);
   const spent = settled
     ? cost.prepaid!.chargedMicros || 0
     : cost.totalEstimatedMicros;
@@ -8574,16 +8574,12 @@ function RunCostSummary({ cost, final }: { cost: CostReport; final: boolean }) {
     ),
   ];
   return (
-    <Dialog.Root open={open} onOpenChange={setOpen}>
-      <Dialog.Trigger type="button" className="run-cost-trigger">
+    <Popover preview>
+      <Popover.Trigger className="run-cost-trigger">
         {label}
         {pending ? " (Billing pending)" : ""} <InfoIcon size={16} />
-      </Dialog.Trigger>
-      <DialogFrame
-        id="run-cost-dialog"
-        title="Run cost"
-        onClose={() => setOpen(false)}
-      >
+      </Popover.Trigger>
+      <Popover.Content label="Run cost" title="Run cost">
         <div className="run-cost">
           {metered ? (
             <SpendMeter
@@ -8629,6 +8625,18 @@ function RunCostSummary({ cost, final }: { cost: CostReport; final: boolean }) {
                 value={exactDollars(cost.sandbox.estimatedMicros)}
               />
             ) : null}
+          </dl>
+          {cost.externalWorker ? (
+            <p className="hint">Customer host compute is billed separately.</p>
+          ) : null}
+          {notes.map((note) => (
+            <p className="hint" key={note}>
+              {note}
+            </p>
+          ))}
+        </div>
+        <Popover.More>
+          <dl className="run-cost-facts">
             <CostFact
               label="Input tokens"
               value={cost.tokens.input.toLocaleString()}
@@ -8642,17 +8650,9 @@ function RunCostSummary({ cost, final }: { cost: CostReport; final: boolean }) {
               value={cost.tokens.output.toLocaleString()}
             />
           </dl>
-          {cost.externalWorker ? (
-            <p className="hint">Customer host compute is billed separately.</p>
-          ) : null}
-          {notes.map((note) => (
-            <p className="hint" key={note}>
-              {note}
-            </p>
-          ))}
-        </div>
-      </DialogFrame>
-    </Dialog.Root>
+        </Popover.More>
+      </Popover.Content>
+    </Popover>
   );
 }
 

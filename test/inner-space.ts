@@ -1,6 +1,7 @@
 import type { Locator } from "playwright";
 
-/** The least space between a window's edges and the text and controls in it. */
+/** The least space between a window's edges and the text and controls in it.
+ * The X is level with the text, and the square around it reaches past that. */
 export const innerSpace = (window: Locator) =>
   window.evaluate((element) => {
     const edge = element.getBoundingClientRect();
@@ -12,7 +13,9 @@ export const innerSpace = (window: Locator) =>
       range.selectNodeContents(texts.currentNode);
       boxes.push(...range.getClientRects());
     }
-    for (const control of element.querySelectorAll("button, [role=checkbox]"))
+    for (const control of element.querySelectorAll(
+      "button:not(.dialog-close), [role=checkbox]",
+    ))
       boxes.push(control.getBoundingClientRect());
     return Math.min(
       ...boxes

@@ -14,6 +14,11 @@ import { createLux } from "./local-server.ts";
 import { seedRunState } from "./run-fixture.ts";
 import { checkPage } from "./ui-audit.ts";
 import { innerSpace } from "./inner-space.ts";
+import {
+  checkCostPreview,
+  checkCostTap,
+  previewText,
+} from "./run-cost-preview.ts";
 
 const directory = await mkdtemp(join(tmpdir(), "lux-run-review-"));
 const output = "test-results/run-review";
@@ -47,6 +52,7 @@ const withCost = async (
   page: Awaited<ReturnType<typeof newPage>>,
   runId: string,
   spentMicros: number,
+  state: Record<string, unknown> = {},
 ) =>
   page.route(`**/api/runs/${runId}`, async (route) => {
     const response = await route.fetch();
@@ -67,6 +73,7 @@ const withCost = async (
           unknown: [],
           meteringUnknown: false,
           budgetMicros: 2_000_000,
+          ...state,
         },
       },
     });
@@ -198,6 +205,49 @@ try {
     await page.getByRole("button", { name: /Estimated cost/ }).click();
     await costs.getByRole("button", { name: "Close Run cost" }).click();
     await spend.waitFor({ state: "hidden" });
+    await checkCostPreview(page);
+    for (const [state, says] of [
+      [
+        { status: "pending" },
+        ["Estimated cost", "Run or billing data is still pending."],
+      ],
+      [
+        {
+          status: "incomplete",
+          meteringUnknown: true,
+          unknown: ["Some model usage is unavailable."],
+        },
+        ["Unknown", "Some model usage is unavailable."],
+      ],
+      [
+        {
+          prepaid: {
+            reservedMicros: 2_000_000,
+            chargedMicros: 167_500,
+            uncoveredMicros: 0,
+            settledAt: "2026-12-31T10:00:00.000Z",
+          },
+        },
+        ["Charged", "Paid from prepaid credits."],
+      ],
+    ] as const) {
+      const other = await newPage({ viewport: { width, height: 960 } });
+      await withCost(other, run.id, 167_500, state);
+      await other.goto(`${app.origin}/#run/${run.id}`);
+      const text = await previewText(other);
+      for (const line of says)
+        assert(text.includes(line), `${line}: ${text.join(" | ")}`);
+      await other.close();
+    }
+    const phone = await newPage({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    });
+    await withCost(phone, run.id, 167_500);
+    await phone.goto(`${app.origin}/#run/${run.id}`);
+    await checkCostTap(phone);
+    await phone.close();
     assert.equal(await page.getByText("Awaiting verification").count(), 0);
     assert.equal(await page.getByText("Review finding").count(), 0);
     assert.equal(
