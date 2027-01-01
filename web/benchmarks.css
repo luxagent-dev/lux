@@ -252,3 +252,6 @@
 .admin-benchmarks h2 {
   overflow-wrap: anywhere;
 }
+.benchmark-fact > .pull-state {
+  flex: none;
+}
