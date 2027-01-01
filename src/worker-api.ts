@@ -1310,7 +1310,7 @@ async function handleWorkerOperation(
       operation === "repair"
         ? await (async () => {
             ensure(
-              run.repair && input.method === "publish",
+              run.repair && !run.repair.fork && input.method === "publish",
               "Invalid repair operation.",
               403,
             );

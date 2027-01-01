@@ -1,3 +1,5 @@
+import { forkRequest, reviewFork } from "./repair-approval.ts";
+import { forkApprover } from "./repair-fork.ts";
 import { effectiveFixRule } from "./repair-rules.ts";
 import { repairRevision } from "./repair.ts";
 import { findingCodePattern, findingIdForCode } from "./finding-code.ts";
@@ -2256,7 +2258,24 @@ async function handleHostedAPI(
     /^\/api\/findings\/([a-f0-9-]{36})\/repair$/,
   )?.[1];
   if (createRepair && method === "POST") {
-    const input = repairRequestSchema.parse(await jsonBody(request));
+    const body = await jsonBody(request);
+    const fork = forkRequest.safeParse(body);
+    if (fork.success) {
+      ensure(!access, "Sign in to review this fix.", 403);
+      if (fork.data.action !== "prepare") {
+        ensure(
+          !request.headers.has("idempotency-key"),
+          "Open the fix to review it.",
+          409,
+        );
+        return send(await reviewFork(store, createRepair, fork.data));
+      }
+      await forkApprover(store);
+    }
+    const input =
+      fork.success && fork.data.action === "prepare"
+        ? { publisher: fork.data.publisher, retry: fork.data.retry }
+        : repairRequestSchema.parse(body);
     if (input.retry) {
       const settled = await settleRepairForRetry(store, createRepair);
       if (settled?.outcome === "published")

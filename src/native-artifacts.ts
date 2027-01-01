@@ -1,3 +1,4 @@
+import { stageRepair } from "./repair-approval.ts";
 import { createHmac } from "node:crypto";
 import {
   LEGACY_SCREENSHOT_BYTES,
@@ -368,8 +369,11 @@ async function retainArtifactPass(
           },
         });
       }
-      const github = await repairPublisher(store, run);
-      await publishRepair(store, run, raw, github);
+      if (run.repair.fork) await stageRepair(store, run, raw);
+      else {
+        const github = await repairPublisher(store, run);
+        await publishRepair(store, run, raw, github);
+      }
     }
   }
   await store.update("run", run.id, { nativeArtifactsSaved: turnId });

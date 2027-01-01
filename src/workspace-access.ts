@@ -282,6 +282,8 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   // The open project owns agent restrictions. Editing any of them requires the same credentials policy as changing the repository.
   "GET /projects/{id}/repairs": { roles: ["admin", "operator", "viewer"] },
   "PUT /projects/{id}/repairs": { roles: ["admin"], policy: "credentials" },
+  // Publishing from the shared fork also requires export policy, a live
+  // allowlisted browser session and personal approval of the checked bytes.
   "POST /findings/{id}/repair": {
     roles: ["admin", "operator"],
     policy: "spending",

@@ -608,7 +608,9 @@ export async function enqueue(
         ? await repairRequesterId(
             store,
             currentWorkspaceRequest(),
-            project.repairSettings?.installationId,
+            repairRequest.publisher
+              ? undefined
+              : project.repairSettings?.installationId,
           )
         : undefined;
     await runApiTokens(store, project, agent);
