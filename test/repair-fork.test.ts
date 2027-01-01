@@ -5,6 +5,7 @@ import "./clerk-accounts.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { randomUUID, randomBytes } from "node:crypto";
+import { migrate } from "../scripts/migrate.ts";
 import { performanceDatabase } from "./performance-database.ts";
 import { localStorage } from "./enterprise-storage.ts";
 import { clerkDirectory } from "../src/clerk-identity.ts";
@@ -145,6 +146,22 @@ test("only the two signed-in people can approve the exact public fix once", asyn
       fingerprint: "a".repeat(64),
       assertion: { field: "body", operator: "contains", value: "green" },
     });
+    await store.query(
+      "INSERT INTO lux_benchmark_runs(owner,run_id,repository) VALUES($1,$2,'acme/shop')",
+      [owner, source.id],
+    );
+    await store.query(
+      "INSERT INTO lux_benchmark_results(run_id,finding_id,result) VALUES($1,$2,'confirmed')",
+      [source.id, finding.id],
+    );
+    if (!index) {
+      // Upgrade an existing benchmark without replaying its migration.
+      await db.pool.query(
+        "DROP TABLE lux_repair_approvals; DELETE FROM lux_migrations WHERE version=120",
+      );
+      assert.deepEqual((await migrate(db.pool)).applied, [120]);
+      assert.deepEqual((await migrate(db.pool)).applied, []);
+    }
     const call = async (
       body: unknown,
       who = actor,
@@ -512,10 +529,21 @@ test("only the two signed-in people can approve the exact public fix once", asyn
           });
       await tick();
       const tracked = await store.query(
-        "SELECT state FROM lux_outcome_pulls WHERE owner=$1",
-        [owner],
+        `SELECT p.state,p.github_id,b.result,b.author,b.title
+         FROM lux_outcome_pulls p LEFT JOIN lux_benchmark_results b
+           ON b.pull_id=p.id AND b.run_id=$2 AND b.finding_id=$3
+         WHERE p.owner=$1`,
+        [owner, source.id, finding.id],
       );
-      assert.deepEqual(tracked.rows, [{ state }]);
+      assert.deepEqual(tracked.rows, [
+        {
+          state,
+          github_id: String(pr.id),
+          result: "confirmed",
+          author: publisher,
+          title: pr.title,
+        },
+      ]);
     }
     api.mock.restore();
   }
