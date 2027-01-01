@@ -135,10 +135,8 @@ async function checkFullPlatform(t: TestContext, f: Fixture) {
     "SELECT count(*)::int AS n FROM lux_records WHERE kind='agent' AND data ? 'lastScheduleSkipReason' AND data->>'execution'='openai_hosted'",
   );
   assert.equal(rows[0].n, 0, "nobody was skipped");
-  // Three are admitted side by side, so the next ones can overtake by a minute.
   for (const [i, w] of all.entries())
-    if (i < 156 || i > 163)
-      assert.equal(await w.runs(), i < 156 ? 1 : 0, `schedule ${i}`);
+    assert.equal(await w.runs(), i < 160 ? 1 : 0, `schedule ${i}`);
 }
 
 async function checkNext(t: TestContext, f: Fixture) {
