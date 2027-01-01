@@ -154,7 +154,6 @@ export function RepositoryFilter({
             size="sm"
             variant="ghost"
             shape="square"
-            className="repository-filter-clear"
             aria-label="Show all repositories"
             icon={<CloseIcon />}
             onClick={() => {

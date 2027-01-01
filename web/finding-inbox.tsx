@@ -508,7 +508,11 @@ export function FindingInbox({
   const selectedRow = useRef(cursor);
   selectedRow.current = cursor;
   const rows = useRef<HTMLDivElement>(null);
-  const shown = useRef<{ ids: string[]; total: number }>({ ids: [], total: 0 });
+  const shown = useRef<{
+    ids: string[];
+    total: number;
+    unreadOnly?: boolean;
+  }>({ ids: [], total: 0 });
   const saveView = useRef<() => void>(undefined);
   const openRow = useRef(openId);
   openRow.current = openId;
@@ -642,8 +646,10 @@ export function FindingInbox({
     if (!read) return;
     readTimes.current.set(read.id, Date.now());
     setQueue((current) => current && markRead(current, new Set([read.id])));
-    // On another page of the list, where only the count can show it.
-    if (!shown.current.ids.includes(read.id)) setRevision((v) => v + 1);
+    // On another page of the list, or opened from elsewhere, only the count
+    // can show it. A list of unread findings follows it by itself.
+    const { ids, unreadOnly } = shown.current;
+    if (!unreadOnly && !ids.includes(read.id)) setRevision((v) => v + 1);
   }, [read]);
   const unreadHere = queue?.unread;
   useEffect(() => setUnread?.(unreadHere), [setUnread, unreadHere]);
@@ -920,6 +926,7 @@ export function FindingInbox({
   shown.current = {
     ids: items.map(({ id }) => id),
     total: (queue?.total ?? 0) + items.length - (queue?.items.length ?? 0),
+    unreadOnly: filters.unreadOnly,
   };
   // A row can still match after it moves to a different page. A submitted
   // change keeps its own failures even when they no longer match.
@@ -1220,15 +1227,18 @@ export function FindingInbox({
           <RepositoryFilter
             queue={queue}
             picked={picked}
-            // A page of its own, as from the sidebar, so Back undoes it.
-            pick={(next) =>
-              navigate(
-                findingViewHash(
-                  { ...viewQuery, ...pickedQuery(next) },
-                  workspaceOwner,
-                ).slice(1),
-              )
-            }
+            pick={(next) => {
+              // An open finding stays open, as with any other filter.
+              if (openId) setPicked(next);
+              // A page of its own, as from the sidebar, so Back undoes it.
+              else
+                navigate(
+                  findingViewHash(
+                    { ...viewQuery, ...pickedQuery(next) },
+                    workspaceOwner,
+                  ).slice(1),
+                );
+            }}
           />
         ) : null}
         {selecting ? (

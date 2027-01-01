@@ -228,7 +228,7 @@ export function FindingList({
               <SeverityMark level={item.severity} />
               {match ? null : (
                 <span
-                  className="finding-list-area finding-list-repository"
+                  className="finding-list-repository"
                   title={repositoryName(item.projectName)}
                 >
                   {repositoryName(item.projectName)}

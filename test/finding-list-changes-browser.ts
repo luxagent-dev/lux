@@ -225,17 +225,17 @@ try {
       for (const surface of [
         "workspace menu",
         "preferences submenu",
-        "project select",
+        "severity select",
       ])
         await check(
           `${at}: the ${surface} stays when a scrolled page gets shorter`,
           async () => {
             await list(page);
-            const select = surface === "project select";
+            const select = surface === "severity select";
             if (select) {
               await pickInFindingsMenu(page, "More filters");
               await page
-                .getByRole("combobox", { name: "Filter by project" })
+                .getByRole("combobox", { name: "Filter by severity" })
                 .waitFor();
             }
             const top = await page.evaluate(() => {
@@ -251,9 +251,9 @@ try {
             let item: Locator;
             if (select) {
               await page
-                .getByRole("combobox", { name: "Filter by project" })
+                .getByRole("combobox", { name: "Filter by severity" })
                 .click();
-              item = page.getByRole("option", { name: "Shop", exact: true });
+              item = page.getByRole("option", { name: "High", exact: true });
             } else {
               await page.locator(".lux-sidebar .workspace-switcher").click();
               item = page

@@ -35,6 +35,8 @@ type Frame = {
   width: number;
   labelOpacity: number;
   ellipsis: boolean;
+  /** The width of each project's name, which ends in an ellipsis if it must. */
+  names: number[];
   navTop: number;
   switcher?: {
     height: number;
@@ -57,6 +59,7 @@ const frame = (page: Page, time: number): Promise<Frame> =>
     const truncated = (element: Element) =>
       [element, ...element.querySelectorAll("*")].some(
         (node) =>
+          !node.matches(".project-name") &&
           getComputedStyle(node).textOverflow === "ellipsis" &&
           node.scrollWidth > node.clientWidth,
       );
@@ -83,6 +86,9 @@ const frame = (page: Page, time: number): Promise<Frame> =>
       width: sidebar.getBoundingClientRect().width,
       labelOpacity: Number(getComputedStyle(labels[0]!).opacity),
       ellipsis: labels.some(truncated),
+      names: [
+        ...document.querySelectorAll<HTMLElement>(".lux-sidebar .project-name"),
+      ].map((name) => name.offsetWidth),
     };
   }, time);
 // The [ key folds and opens the sidebar.
@@ -447,6 +453,19 @@ try {
     assert((await long.boundingBox())!.y >= 180);
     await tooltip.waitFor({ state: "hidden", timeout: 2000 });
     await page.setViewportSize({ width: 1440, height: 900 });
+    assert.equal(
+      await long
+        .locator(".project-name")
+        .evaluate(
+          (name) =>
+            getComputedStyle(name).textOverflow === "ellipsis" &&
+            name.scrollWidth > name.clientWidth &&
+            name.getBoundingClientRect().right <=
+              name.parentElement!.getBoundingClientRect().right,
+        ),
+      true,
+      "A long name ends in an ellipsis",
+    );
     // Use names that fit for the motion audit, which checks for any clipping.
     app.store.update("project", storefront.id, { name: "Storefront" });
     await page.reload();
@@ -523,10 +542,11 @@ try {
 
     // The switcher is one nav-height row whose tile sits on the icon column
     // in every frame, so the nav below it never moves.
-    const navTop = (await frame(page, 0)).navTop;
+    const { navTop, names } = await frame(page, 0);
     const steady = (step: Frame & { time: number }) => {
       const where = `${label} at ${step.time}ms, ${step.width}px: ${JSON.stringify(step)}`;
       assert.equal(step.navTop, navTop, `Nav moved, ${where}`);
+      assert.deepEqual(step.names, names, `A name was squeezed, ${where}`);
       assert.ok(step.switcher, `Switcher missing, ${where}`);
       assert.equal(step.switcher.height, geometry.itemHeight, where);
       assert.equal(step.switcher.nameLines, 1, `Name wraps, ${where}`);
