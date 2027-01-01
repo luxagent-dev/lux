@@ -259,6 +259,7 @@ export const workspaceAccessContract: Record<string, WorkspaceAccess> = {
   "GET /files/{id}": { roles: ["admin", "operator", "viewer"] },
   "GET /operator/overview": { roles: [] },
   "GET /operator/ci": { roles: [] },
+  "GET /operator/benchmarks": { roles: [] },
   "GET /operator/health": { roles: [] },
   "GET /projects/{id}/api-tokens": { roles: ["admin", "operator", "viewer"] },
   "PUT /projects/{id}/api-tokens": { roles: ["admin"], policy: "credentials" },

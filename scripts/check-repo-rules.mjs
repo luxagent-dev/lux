@@ -156,6 +156,8 @@ const DASHBOARD_ONLY = {
   "/operator/admins/{id}": "Published as /operator/admins/{userId}.",
   "/operator/accounts/{id}/allowance":
     "Published as /operator/accounts/{userId}/allowance.",
+  "/operator/benchmarks/{id}":
+    "Only a signed-in platform admin may review and mark a run.",
   "/operator/logs/open": "Operator console, not a customer operation.",
   "/account/billing/checkout":
     "A person pays in Stripe checkout. Agents can read the balance and spend credits.",

@@ -25,7 +25,7 @@ export const customerGuide = {
   version: 1,
   documentation: `Product docs: ${DOCS_INDEX} lists every page as Markdown, with a line on what each covers. Read a page there for setup steps, payment, limits, integrations, and API examples. This guide has the exact operations and schemas.`,
   administration:
-    "Platform admins use /admin after signing in with their normal Clerk account. Owners and admins manage who has access at /admin/admins, or with /operator/admins; changes apply on the next request. Limits that all accounts share are at /admin/limits, or with /operator/limits; limits, sign-in and billing for one account are at /admin/accounts. Viewers can read everything here and change nothing. Admins can do everything except change an owner or make someone an owner. Log status and search use /operator/logs and /operator/logs/search with an observe-scoped token or OAuth grant. Read /operator/health for stage backlogs and successful reconciliation times. POST /operator/cleanup/acknowledge requires an operator with observe and cleanup scopes, a deleted customer account, closed compute and sessions, and independent confirmation of target cleanup. Reuse the same idempotency key and body after a lost response. The same operator authorization applies to every request.",
+    "Platform admins use /admin after signing in with their normal Clerk account. Owners and admins manage who has access at /admin/admins, or with /operator/admins; changes apply on the next request. Limits that all accounts share are at /admin/limits, or with /operator/limits; limits, sign-in and billing for one account are at /admin/accounts. Benchmark runs and their pull requests are at /admin/benchmarks, or with /operator/benchmarks. Viewers can read everything here and change nothing. Admins can do everything except change an owner or make someone an owner. Log status and search use /operator/logs and /operator/logs/search with an observe-scoped token or OAuth grant. Read /operator/health for stage backlogs and successful reconciliation times. POST /operator/cleanup/acknowledge requires an operator with observe and cleanup scopes, a deleted customer account, closed compute and sessions, and independent confirmation of target cleanup. Reuse the same idempotency key and body after a lost response. The same operator authorization applies to every request.",
   basePath: "/api/v1",
   model: MODEL,
   models: MODELS,
@@ -828,6 +828,12 @@ export const customerGuide = {
       "/operator/ci",
       "observe",
       "Read how long Lux's own release checks on GitHub take, oldest first: time from the first job's start to the last job's end, the time of all jobs together, lines of code, and minutes per million lines. summary compares the median of the newest runs with the oldest ones returned; change is a percentage. lines is null when nobody counted them, as for a version that was not released. limit is 200, up to 500. New runs are read from GitHub at most every 5 minutes; error says when GitHub did not answer. Requires a platform operator and observe scope. Not available on a self-hosted server.",
+    ],
+    [
+      "GET",
+      "/operator/benchmarks",
+      "observe",
+      "Read the runs that platform admins marked as benchmarks, and the public pull requests that came from them. result says what a person decided: confirmed, false_positive or unchecked. An unchecked pull request is not in any total. usdMicros is a run's estimated cost and checkUsdMicros the cost of checking its findings; a cost counts once for each run, and null means it is unknown. Lux refreshes each pull request's state from GitHub. Mark a run on its page in the dashboard. Requires a platform operator and observe scope. Not available on a self-hosted server.",
     ],
     [
       "GET",

@@ -15,7 +15,7 @@ Give each script its own token, with only the access it needs:
 | --- | --- |
 | **Read only** | `read` |
 | **Run tests** | `read`, `write`, `run` |
-| **Full access** | All of them |
+| **Full access** | All available permissions except `observe` |
 
 A token works for up to 90 days. Lux shows it once.
 
@@ -112,3 +112,15 @@ with urlopen(request) as response:
 </Samples>
 
 These pages explain the ones you need first: [agents and projects](/api/agents), [runs](/api/runs) and [findings](/api/findings).
+
+## Benchmark runs
+
+On hosted Lux, a platform admin or owner can open a finished investigation of a public repository and choose **More**, then **Mark as benchmark**. Choose a result for each finding and paste its public GitHub pull request link, if available. Choose **Leave out** to omit a finding. To change a result, open the same menu again.
+
+Platform viewers can read **Benchmarks** in **Admin**. To read benchmarks through the API, create a token in your personal workspace. Select **Choose permissions one by one**, then select `observe`.
+
+```sh
+curl -H "Authorization: Bearer $LUX_TOKEN" https://luxagent.dev/api/v1/operator/benchmarks
+```
+
+The response lists runs and results. Match each result's `runId` to the run's `id`. Lux refreshes PR states from GitHub. Only confirmed results count toward PR totals. Cost per result uses runs with both investigation and recheck costs recorded. A missing cost is unknown.

@@ -244,6 +244,7 @@ import {
 import { isOperator, requireOperator } from "./operator-access.ts";
 import { operatorAdminsAPI } from "./operator-admins.ts";
 import { operatorLimitsAPI } from "./operator-limits.ts";
+import { benchmarkAdmin, benchmarksAPI } from "./benchmarks.ts";
 import {
   monthlyCommittedCents,
   PLATFORM_OWNER,
@@ -981,6 +982,8 @@ async function handleHostedAPI(
   if (adminsResponse) return adminsResponse;
   const limitsResponse = await operatorLimitsAPI(request, store, path, access);
   if (limitsResponse) return limitsResponse;
+  const benchmarksResponse = await benchmarksAPI(request, store, path, access);
+  if (benchmarksResponse) return benchmarksResponse;
   if (path === "/api/operator/health" && method === "GET")
     return send(await readOperationalHealth(store, access));
   if (path === "/api/operator/ci" && method === "GET")
@@ -2377,7 +2380,13 @@ async function handleHostedAPI(
       !access && currentWorkspaceRequest()?.scopes.includes("write")
         ? investigationDraftKey(owner)
         : undefined;
+    // Platform roles change independently of the open company's revision.
+    const companyAdmin =
+      !access && currentWorkspaceRequest()?.company
+        ? await benchmarkAdmin(store)
+        : undefined;
     const revision = JSON.stringify([
+      companyAdmin ?? null,
       version.value,
       version.month,
       MODEL,
@@ -2403,6 +2412,7 @@ async function handleHostedAPI(
       catalog,
       launch,
       operator,
+      admin,
       policy,
       connectors,
     ] = await Promise.all([
@@ -2419,6 +2429,11 @@ async function handleHostedAPI(
       providerKeyCatalog(store),
       launchDefaults(store),
       isOperator(store),
+      access
+        ? null
+        : companyAdmin === undefined
+          ? benchmarkAdmin(store)
+          : companyAdmin,
       workspacePolicy(store),
       listConnectors(store),
     ]);
@@ -2466,6 +2481,7 @@ async function handleHostedAPI(
       },
       hosted: true,
       operator,
+      ...(admin ? { benchmarkAdmin: { owner: admin, csrf: csrf(admin) } } : {}),
       identity: identityKind(),
       localTargets: localRuntime(),
       connectors,
