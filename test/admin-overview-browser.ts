@@ -967,6 +967,27 @@ try {
   await phone.unrouteAll({ behavior: "ignoreErrors" });
   await phone.close();
 
+  // A pinned theme overrides the system preference across benchmark tabs.
+  for (const mode of ["dark", "light"] as const) {
+    const session = await context(adminId, {
+      colorScheme: mode === "dark" ? "light" : "dark",
+    });
+    const benchmarks = await session.newPage();
+    for (const name of ["PRs", "Projects", "Run history"]) {
+      await benchmarks.goto(`${origin}/admin/benchmarks?mode=${mode}`);
+      const tab = benchmarks
+        .locator(".benchmark-sections")
+        .getByRole("link", { name, exact: true });
+      await tab.click();
+      await tab.and(benchmarks.locator('[aria-current="page"]')).waitFor();
+      assert.equal(
+        await benchmarks.locator("html").getAttribute("data-mode"),
+        mode,
+      );
+    }
+    await session.close();
+  }
+
   assert.deepEqual(errors, [], errors.join("\n"));
   passed("browser errors", "none");
   await writeFile(

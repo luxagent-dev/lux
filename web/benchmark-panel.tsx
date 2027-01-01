@@ -1,6 +1,14 @@
-import type { ReactNode } from "react";
+import { useSearchParams } from "next/navigation";
+import type { ComponentProps, ReactNode } from "react";
 import { benchmarkTotals, type Benchmarks } from "../src/benchmark-inputs.ts";
 import { PullStatus } from "./pull-status.tsx";
+export function BenchmarkLink({ href, ...props }: ComponentProps<"a">) {
+  const mode = useSearchParams().get("mode");
+  if (href?.startsWith("?") && (mode === "light" || mode === "dark"))
+    href += (href === "?" ? "" : "&") + "mode=" + mode;
+  return <a {...props} href={href} />;
+}
+
 const missing = "Not recorded";
 export const day = (date?: string | null) =>
   date
@@ -21,7 +29,7 @@ function facts(name: string, items: Fact[]) {
       {items.map(([key, val, url]) => (
         <div className="benchmark-fact" key={key}>
           <span>{key}</span>
-          {url ? <a href={url}>{val}</a> : <b>{val}</b>}
+          {url ? <BenchmarkLink href={url}>{val}</BenchmarkLink> : <b>{val}</b>}
         </div>
       ))}
     </section>
@@ -33,7 +41,7 @@ function metrics(items: [string, ReactNode, string, string?][]) {
       {items.map(([a, b, c, url]) => (
         <div key={a}>
           <dt>{a}</dt>
-          <dd>{url ? <a href={url}>{b}</a> : b}</dd>
+          <dd>{url ? <BenchmarkLink href={url}>{b}</BenchmarkLink> : b}</dd>
           <dd>{c}</dd>
         </div>
       ))}
@@ -143,12 +151,12 @@ function directory(data: Benchmarks, history: boolean) {
     : ["Repository", "Language", "Last run", "Merged fixes"];
   const rows: ReactNode[][] = history
     ? data.runs.map((run) => [
-        <a key={run.id} href={"?run=" + run.id}>
+        <BenchmarkLink key={run.id} href={"?run=" + run.id}>
           {run.repository}
           <small>
             {day(run.startedAt)} · {run.id.slice(0, 8)}
           </small>
-        </a>,
+        </BenchmarkLink>,
         run.model ?? missing,
         run.effort ?? missing,
         money(run.usdMicros),
@@ -161,17 +169,17 @@ function directory(data: Benchmarks, history: boolean) {
           .sort()
           .at(-1);
         return [
-          <a key={repo} href={"?prs&repo=" + repo}>
+          <BenchmarkLink key={repo} href={"?prs&repo=" + repo}>
             {repo}
             <small>
               {group.length} {group.length === 1 ? "PR" : "PRs"}
             </small>
-          </a>,
+          </BenchmarkLink>,
           runs.find((r) => r.language)?.language ?? missing,
           day(last),
-          <a key={repo} href={merged + "&repo=" + repo}>
+          <BenchmarkLink key={repo} href={merged + "&repo=" + repo}>
             {group.filter((x) => x.state === "merged").length}
-          </a>,
+          </BenchmarkLink>,
         ];
       });
   return (
@@ -272,11 +280,11 @@ export function Panel({
           x && (
             <div className="benchmark-fact" key={id}>
               <div>
-                <a href={"?pr=" + id}>{x.title}</a>
+                <BenchmarkLink href={"?pr=" + id}>{x.title}</BenchmarkLink>
                 <small>
-                  <a href={x.url}>
+                  <BenchmarkLink href={x.url}>
                     {x.repository} #{x.number}
-                  </a>{" "}
+                  </BenchmarkLink>{" "}
                   · {x.author}
                   {result === "unchecked" ? " · Unconfirmed" : ""}
                 </small>
