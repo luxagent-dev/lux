@@ -82,16 +82,50 @@ export type Benchmarks = {
   results: {
     id: string;
     runId: string | null;
+    /** The saved review stays separate from GitHub evidence. */
     result: BenchmarkResult;
+    decision: BenchmarkDecision;
+    /** Another result supplies the finding decision. Keep this PR in PR totals. */
+    groupedUnder?: string;
     pull: BenchmarkPull | null;
   }[];
 };
 
+export const decisionLabels = {
+  merge: "Confirmed by merge",
+  human: "Reviewed manually",
+  overridden: "Marked false positive",
+  pending: "Pending",
+  needs_review: "Needs review",
+  unchecked: "Unchecked",
+};
+export type BenchmarkDecision = keyof typeof decisionLabels;
+
+export function benchmarkDecision(
+  result: BenchmarkResult,
+  state: BenchmarkPull["state"],
+  merged: boolean,
+): BenchmarkDecision {
+  if (result !== "unchecked") return "human";
+  if (state === "merged" && merged) return "merge";
+  if (!merged && state === "open") return "pending";
+  if (!merged && state === "closed") return "needs_review";
+  return "unchecked";
+}
+
+export function confirmedBug(row: Benchmarks["results"][number]) {
+  return (
+    row.decision !== "overridden" &&
+    (row.result === "confirmed" || row.decision === "merge")
+  );
+}
+
 /** Counts only confirmed bugs and marked runs. Each run's cost counts once. */
 export function benchmarkTotals({ runs, results }: Benchmarks) {
-  const checked = results.filter((r) => r.result !== "unchecked");
-  const confirmed = checked.filter((r) => r.result === "confirmed");
-  const pulls = confirmed.flatMap((r) => r.pull ?? []);
+  const findings = results.filter((r) => !r.groupedUnder);
+  const checked = findings.filter((r) => r.result !== "unchecked");
+  const confirmed = findings.filter(confirmedBug);
+  const pulls = results.filter(confirmedBug).flatMap((r) => r.pull ?? []);
   const merged = pulls.filter((p) => p.state === "merged");
   const times = merged
     .flatMap((p) =>
@@ -116,7 +150,7 @@ export function benchmarkTotals({ runs, results }: Benchmarks) {
   return {
     runs: runs.length,
     findings: checked.length,
-    reviewTotal: results.filter((r) => r.runId || r.result !== "unchecked")
+    reviewTotal: findings.filter((r) => r.runId || r.result !== "unchecked")
       .length,
     confirmed: confirmed.length,
     falsePositives: reviewed.filter((r) => r.result === "false_positive")

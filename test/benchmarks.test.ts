@@ -39,30 +39,46 @@ test("unknown costs stay unknown, shared runs count once and unverified PRs neve
   const data: Benchmarks = {
     runs: [run, { ...run, id: "missing", usdMicros: null }],
     results: [
-      { id: "1", runId: run.id, result: "confirmed", pull },
+      { id: "1", runId: run.id, decision: "human", result: "confirmed", pull },
       {
         id: "2",
         runId: run.id,
+        decision: "human",
         result: "confirmed",
         pull: { ...pull, number: 2, state: "open", mergedAt: null },
       },
       {
         id: "3",
         runId: null,
+        decision: "human",
         result: "confirmed",
         pull: { ...pull, number: 3, mergedAt: "2026-01-01T00:03:00Z" },
       },
       {
         id: "4",
         runId: null,
+        decision: "unchecked",
         result: "unchecked",
         pull: { ...pull, number: 4 },
       },
-      { id: "7", runId: run.id, result: "unchecked", pull: null },
-      { id: "5", runId: run.id, result: "false_positive", pull: null },
+      {
+        id: "7",
+        runId: run.id,
+        decision: "unchecked",
+        result: "unchecked",
+        pull: null,
+      },
+      {
+        id: "5",
+        runId: run.id,
+        decision: "human",
+        result: "false_positive",
+        pull: null,
+      },
       {
         id: "6",
         runId: "missing",
+        decision: "human",
         result: "confirmed",
         pull: { ...pull, number: 6, state: "closed", mergedAt: null },
       },
@@ -234,10 +250,10 @@ test(
         id,
         record,
       ]);
-      t.mock.method(globalThis, "fetch", async () =>
+      t.mock.method(globalThis, "fetch", async (url: string) =>
         Response.json({
-          id: 1,
-          number: 1,
+          id: Number(url.split("/").pop()),
+          number: Number(url.split("/").pop()),
           title: pull.title,
           user: { login: pull.author },
           state: "open",
@@ -251,6 +267,45 @@ test(
             repo: { full_name: repository, private: false, language: "Go" },
           },
         }),
+      );
+      const automatic = [{ findingId, result: "unchecked", pull: pull.url }];
+      await call(owner, "PUT", automatic);
+      const decision = async () =>
+        (await readBenchmarks(store)).results[0]?.decision;
+      assert.equal(await decision(), "pending");
+      await pool.query("UPDATE lux_outcome_pulls SET state='closed'");
+      assert.equal(await decision(), "needs_review");
+      await pool.query("UPDATE lux_outcome_pulls SET state='open'");
+      assert.equal(await decision(), "pending");
+      await pool.query(
+        "UPDATE lux_outcome_pulls SET state='merged',merged_at=$1,attempts=1",
+        [pull.mergedAt],
+      );
+      assert.equal(await decision(), "unchecked");
+      await pool.query(
+        "UPDATE lux_outcome_pulls SET attempts=0,notified_at=updated_at+interval '1 hour'",
+      );
+      assert.equal(await decision(), "unchecked");
+      await pool.query("UPDATE lux_outcome_pulls SET updated_at=notified_at");
+      for (let retry = 0; retry < 2; retry++) {
+        const snapshot = await readBenchmarks(store);
+        assert.equal(snapshot.results[0]?.decision, "merge");
+        assert.equal(snapshot.results[0]?.result, "unchecked");
+        const totals = benchmarkTotals(snapshot);
+        assert.equal(totals.confirmed, 1);
+        assert.equal(totals.merged, 1);
+        assert.equal(totals.reviewed, 0);
+      }
+      await pool.query(
+        "UPDATE lux_outcome_pulls SET current_repository='elsewhere/calendar'",
+      );
+      assert.equal(await decision(), "unchecked");
+      await pool.query("UPDATE lux_outcome_pulls SET current_repository=NULL");
+      await call(owner, "PUT", [{ findingId, result: "false_positive" }]);
+      assert.equal(await decision(), "human");
+      assert.equal(benchmarkTotals(await readBenchmarks(store)).confirmed, 0);
+      await pool.query(
+        "UPDATE lux_outcome_pulls SET state='open',merged_at=NULL",
       );
       const items = [{ findingId, result: "confirmed", pull: pull.url }];
       await call(owner, "PUT", items);
@@ -281,8 +336,127 @@ test(
         [pull.mergedAt],
       );
       assert.equal(benchmarkTotals(await readBenchmarks(store)).median, 60000);
+      assert.equal(await decision(), "human");
       await call(owner, "DELETE");
       assert.equal((await readBenchmarks(store)).runs.length, 0);
+      // Two imported fixes for one finding, with the newer attempt still open.
+      await pool.query(
+        `WITH imported AS (
+        INSERT INTO lux_outcome_pulls(owner,repository,number,github_id,context,discovery,fix,external_finding,state,opened_at,updated_at,merged_at)
+        SELECT '__public_catalog__',$1,n,n,'unknown','lux','lux',$2,
+          CASE WHEN n=2 THEN 'merged' ELSE 'open' END,now(),now(),CASE WHEN n=2 THEN now() END
+        FROM generate_series(2,3) n RETURNING id
+      ) INSERT INTO lux_benchmark_results(pull_id,result,title,author)
+        SELECT id,'unchecked','Fix leap year','casey' FROM imported`,
+        [repository, findingId],
+      );
+      await pool.query(
+        "UPDATE lux_outcome_pulls SET repository='studio/old-calendar',current_repository=$1 WHERE number=2",
+        [repository],
+      );
+      assert.equal(
+        (await readBenchmarks(store)).results.find((r) => !r.groupedUnder)
+          ?.decision,
+        "merge",
+      );
+      await call(owner, "PUT", [
+        { findingId, result: "unchecked", pull: repository + "#3" },
+      ]);
+      await pool.query(
+        "UPDATE lux_benchmark_runs SET usd_micros=1000000,check_usd_micros=200000 WHERE run_id=$1",
+        [id],
+      );
+      const priced = await readBenchmarks(store);
+      const totals = benchmarkTotals(priced);
+      assert.deepEqual(
+        [
+          totals.confirmed,
+          totals.reviewTotal,
+          totals.covered,
+          totals.coveredMerged,
+        ],
+        [1, 1, 1, 1],
+      );
+      assert.equal(priced.results.find((r) => !r.groupedUnder)?.runId, id);
+      await pool.query(
+        "UPDATE lux_benchmark_results SET run_id=NULL,finding_id=NULL WHERE run_id=$1",
+        [id],
+      );
+      await call(owner, "DELETE");
+      await pool.query(
+        "UPDATE lux_outcome_pulls SET state='merged',merged_at=now() WHERE number=3",
+      );
+      const imported = await readBenchmarks(store);
+      assert.equal(benchmarkTotals(imported).confirmed, 1);
+      assert.equal(imported.results.length, 2);
+      assert.equal(benchmarkTotals(imported).merged, 2);
+      assert.equal(imported.results[0]?.decision, "merge");
+      await call(owner, "PUT", [
+        { findingId, result: "confirmed", pull: repository + "#2" },
+      ]);
+      const attached = await readBenchmarks(store);
+      assert.equal(benchmarkTotals(attached).confirmed, 1);
+      assert.equal(benchmarkTotals(attached).reviewed, 1);
+      assert.equal(benchmarkTotals(attached).merged, 2);
+      const manual = attached.results.find((r) => !r.groupedUnder);
+      assert.equal(
+        attached.results.find((r) => r.pull?.number === 3)?.groupedUnder,
+        manual?.id,
+      );
+      assert.equal(manual?.decision, "human");
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await call(owner, "PUT", [{ findingId, result: "false_positive" }]);
+        const refreshed = await call(owner, "GET");
+        assert.deepEqual((await refreshed!.json()).results, [
+          { findingId, result: "false_positive", pull: null },
+        ]);
+        const saved = await readBenchmarks(store);
+        const counts = benchmarkTotals(saved);
+        assert.deepEqual(
+          [counts.confirmed, counts.falsePositives, counts.merged],
+          [0, 1, 0],
+        );
+        assert.equal(
+          saved.results.filter((r) => r.pull && r.decision === "overridden")
+            .length,
+          2,
+        );
+      }
+      await call(owner, "PUT", [
+        { findingId, result: "confirmed", pull: repository + "#2" },
+      ]);
+      await pool.query(
+        "UPDATE lux_outcome_pulls SET external_investigation=$1 WHERE number=3",
+        [randomUUID()],
+      );
+      assert.equal(benchmarkTotals(await readBenchmarks(store)).confirmed, 2);
+      await pool.query(
+        "UPDATE lux_outcome_pulls SET external_investigation=NULL,current_repository='another/calendar' WHERE number=3",
+      );
+      assert.equal(benchmarkTotals(await readBenchmarks(store)).confirmed, 2);
+
+      await call(owner, "DELETE");
+      // A native finding ID is scoped to its run, even in the same project.
+      const otherRun = randomUUID();
+      await pool.query(
+        "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'run',$2,$3)",
+        [viewer, otherRun, { ...record, id: otherRun }],
+      );
+      await pool.query(
+        "INSERT INTO lux_benchmark_runs(run_id,owner,repository) VALUES($1,$2,$5),($3,$4,$5)",
+        [id, owner, otherRun, viewer, repository],
+      );
+      await pool.query(
+        "INSERT INTO lux_benchmark_results(run_id,finding_id,result) VALUES($1,$3,'confirmed'),($2,$3,'false_positive')",
+        [id, otherRun, findingId],
+      );
+      const tenants = benchmarkTotals(await readBenchmarks(store));
+      assert.equal(tenants.reviewed, 2);
+      assert.equal(tenants.falsePositives, 1);
+      await pool.query(
+        "DELETE FROM lux_benchmark_runs WHERE run_id IN ($1,$2)",
+        [id, otherRun],
+      );
       const company = "workspace:" + randomUUID();
       await pool.query(
         "INSERT INTO lux_workspaces(owner,name,owner_actor) VALUES($1,'Studio',$2)",

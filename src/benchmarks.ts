@@ -1,6 +1,7 @@
 import { runFinished } from "./run-transitions.ts";
 import * as z from "zod";
 import {
+  benchmarkDecision,
   benchmarkMarkSchema,
   type BenchmarkResult,
   type Benchmarks,
@@ -50,14 +51,65 @@ export async function readBenchmarks(
           WHERE l.discovery_run_id=b.run_id AND l.finding_id=b.finding_id
             AND published.number=p.number AND published.repository=p.repository
         )) AS fix_model,b.fix_effort,p.merged_at,
-        coalesce(p.current_repository,p.repository) AS repository,p.number,p.state,p.opened_at
+        coalesce(p.current_repository,p.repository) AS repository,p.number,p.opened_at,
+        CASE WHEN b.result<>'unchecked' THEN p.state
+          WHEN p.github_id IS NOT NULL AND p.updated_at IS NOT NULL
+          AND p.attempts=0 AND p.redirect_id IS NULL
+          AND (p.notified_at IS NULL OR p.notified_at<=p.updated_at)
+          AND (b.run_id IS NULL OR m.repository=coalesce(p.current_repository,p.repository))
+          THEN p.state END AS state,
+        coalesce(b.finding_id,p.external_finding) AS finding,
+        p.github_id,p.external_finding,p.external_investigation
        FROM lux_benchmark_results b LEFT JOIN lux_outcome_pulls p ON p.id=b.pull_id
+       LEFT JOIN lux_benchmark_runs m ON m.run_id=b.run_id
        ORDER BY p.opened_at DESC NULLS LAST,p.number DESC,b.id`,
     ),
   ]);
-  return {
-    runs: runs.rows,
-    results: results.rows.map((row) => ({
+  // An imported finding can have several fixes. Prefer a saved verdict,
+  // then a merge, then an open replacement over a closed attempt.
+  const priority = {
+    overridden: 0,
+    human: 4,
+    merge: 3,
+    pending: 2,
+    needs_review: 1,
+    unchecked: 0,
+  };
+  // Only an attached catalog pull can connect an import to a native run.
+  // A matching UUID alone cannot establish which workspace owns it.
+  const aliases = new Map<string, string | null>();
+  for (const row of results.rows) {
+    if (
+      !row.runId ||
+      !row.external_finding ||
+      row.external_finding !== row.finding ||
+      (row.external_investigation && row.external_investigation !== row.runId)
+    )
+      continue;
+    const alias = row.repository + ":" + row.finding;
+    if (!aliases.has(alias)) aliases.set(alias, row.runId);
+    else if (aliases.get(alias) !== row.runId) aliases.set(alias, null);
+  }
+  const groupRuns = new Map<string, string>();
+  const selected = new Map<string, Benchmarks["results"][number]>();
+  const entries = results.rows.map((row) => {
+    const attached = aliases.get(row.repository + ":" + row.finding);
+    const scope =
+      row.runId ??
+      (attached &&
+      (!row.external_investigation || row.external_investigation === attached)
+        ? attached
+        : row.repository + ":" + (row.external_investigation ?? ""));
+    const key = row.finding
+      ? "finding:" + scope + ":" + row.finding
+      : row.github_id
+        ? "pull:" + row.github_id
+        : "result:" + row.id;
+    if (row.runId) groupRuns.set(key, row.runId);
+    const decision = benchmarkDecision(row.result, row.state, !!row.merged_at);
+    const prior = selected.get(key);
+    const result: Benchmarks["results"][number] = {
+      decision,
       id: row.id,
       runId: row.runId,
       result: row.result,
@@ -75,7 +127,30 @@ export async function readBenchmarks(
             openedAt: row.opened_at?.toISOString() ?? null,
           }
         : null,
-    })),
+    };
+    if (
+      !prior ||
+      row.result === "false_positive" ||
+      priority[decision] > priority[prior.decision] ||
+      (decision === prior.decision &&
+        row.runId &&
+        !prior.runId &&
+        prior.result !== "false_positive")
+    )
+      selected.set(key, result);
+    return { key, result };
+  });
+  return {
+    runs: runs.rows,
+    results: entries.map(({ key, result }) => {
+      const winner = selected.get(key)!;
+      result.runId = groupRuns.get(key) ?? null;
+      if (winner !== result && winner.result === "false_positive")
+        result.decision = "overridden";
+      return winner === result
+        ? result
+        : { ...result, groupedUnder: winner.id };
+    }),
   };
 }
 
@@ -207,6 +282,8 @@ async function readPull({ repository, number }: Reference) {
   return {
     repository,
     number,
+    githubId: data.id,
+    updatedAt: data.updated_at,
     language: data.base.repo.language,
     title: data.title.slice(0, 300),
     author: data.user.login,
@@ -230,16 +307,43 @@ export async function trackPull(
 ) {
   const key = [CATALOG, pull.repository, pull.number];
   await store.query(
-    `INSERT INTO lux_outcome_pulls(owner,repository,number,context,discovery,fix,state,opened_at,merged_at)
-     SELECT $1,$2,$3,'unknown',$4,'unknown',$5,$6,$7
+    `INSERT INTO lux_outcome_pulls(owner,repository,number,context,discovery,fix,state,opened_at,merged_at,github_id,updated_at)
+     SELECT $1,$2,$3,'unknown',$4,'unknown',$5,$6,$7,$8,$9
      WHERE NOT EXISTS(SELECT FROM lux_outcome_pulls WHERE owner=$1 AND current_repository=$2 AND number=$3)
      ON CONFLICT DO NOTHING`,
-    [...key, discovery, pull.state, pull.openedAt, pull.mergedAt],
+    [
+      ...key,
+      discovery,
+      pull.state,
+      pull.openedAt,
+      pull.mergedAt,
+      pull.githubId,
+      pull.updatedAt,
+    ],
   );
   const { rows } = await store.query(
     `SELECT id FROM lux_outcome_pulls WHERE owner=$1 AND number=$3
-       AND (repository=$2 OR current_repository=$2) ORDER BY id LIMIT 1`,
-    key,
+       AND coalesce(current_repository,repository)=$2 AND (github_id IS NULL OR github_id=$4)
+       ORDER BY id LIMIT 1`,
+    [...key, pull.githubId],
+  );
+  ensure(rows.length, "The linked pull request has changed.", 409);
+  // A save may recheck an older import. Never roll back a worker refresh
+  // or alter a leased pull while the worker is reading its history.
+  await store.query(
+    `UPDATE lux_outcome_pulls SET github_id=$2,updated_at=$3,state=$4,opened_at=$5,merged_at=$6,
+       pull_etag=NULL,due_at=least(due_at,now())
+     WHERE id=$1 AND lease IS NULL AND attempts=0 AND (github_id IS NULL OR github_id=$2)
+       AND (updated_at IS NULL OR updated_at<$3) AND (notified_at IS NULL OR notified_at<=$3)
+       AND (state IS DISTINCT FROM 'merged' OR $4='merged')`,
+    [
+      rows[0].id,
+      pull.githubId,
+      pull.updatedAt,
+      pull.state,
+      pull.openedAt,
+      pull.mergedAt,
+    ],
   );
   return rows[0].id as string;
 }
@@ -326,6 +430,18 @@ async function saveMark(store: PostgresStore, id: string, raw: unknown) {
         pulls.find((p) => p?.language)?.language ?? null,
       ],
     );
+    // Keep the verified catalog association separate from the editable mark.
+    // A false positive cannot itself carry a pull. Leave out releases the import.
+    await benchmarks.query(
+      `UPDATE lux_benchmark_results b SET finding_id=NULL,result='unchecked',
+         run_id=CASE WHEN p.external_finding=ANY($2::uuid[]) THEN b.run_id END
+       FROM lux_outcome_pulls p WHERE b.run_id=$1 AND b.pull_id=p.id
+         AND p.external_finding IS NOT NULL AND (b.finding_id=p.external_finding
+           OR (b.finding_id IS NULL AND NOT (p.external_finding=ANY($2::uuid[]))))
+         AND (p.external_investigation IS NULL OR p.external_investigation=$1)
+         AND coalesce(p.current_repository,p.repository)=$3`,
+      [id, chosen, repository.toLowerCase()],
+    );
     await benchmarks.query(
       "DELETE FROM lux_benchmark_results WHERE run_id=$1 AND finding_id IS NOT NULL",
       [id],
@@ -336,7 +452,8 @@ async function saveMark(store: PostgresStore, id: string, raw: unknown) {
       const added = await benchmarks.query(
         `INSERT INTO lux_benchmark_results(run_id,finding_id,result,pull_id,title,author)
          VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(pull_id) DO UPDATE SET
-           run_id=$1,finding_id=$2,result=$3,title=$5,author=$6
+           run_id=$1,finding_id=$2,title=$5,author=$6,
+           result=CASE WHEN excluded.result='unchecked' THEN lux_benchmark_results.result ELSE excluded.result END
          WHERE lux_benchmark_results.finding_id IS NULL
            AND (lux_benchmark_results.run_id IS NULL OR lux_benchmark_results.run_id=$1)
          RETURNING id`,
@@ -380,7 +497,7 @@ export async function benchmarksAPI(
   const send = (data: unknown) =>
     Response.json(data, { headers: { "Cache-Control": "no-store" } });
   if (!id) return send(await readBenchmarks(store));
-  // A person decides which bugs are real, so agents only read the list.
+  // Only operators on the run page can change a review.
   ensure(!access, "Mark a benchmark from its run page.", 403);
   await requireOperator(store, "edit");
   if (method === "PUT") await saveMark(store, id, await jsonBody(request));

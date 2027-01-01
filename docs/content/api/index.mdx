@@ -115,7 +115,9 @@ These pages explain the ones you need first: [agents and projects](/api/agents),
 
 ## Benchmark runs
 
-On hosted Lux, a platform admin or owner can open a finished investigation of a public repository and choose **More**, then **Mark as benchmark**. Choose a result for each finding and paste its public GitHub pull request link, if available. Choose **Leave out** to omit a finding. To change a result, open the same menu again.
+The API keeps your selection in `result`. For example, an automatic confirmation has `"result": "unchecked"` and `"decision": "merge"`. Only `"decision": "human"` counts as a manual review. Other decisions are `pending`, `needs_review` and `unchecked` (no verified state). If several PRs fix one finding, `groupedUnder` points to the result that counts toward finding totals. Count each PR separately. A false-positive review sets the related PR decisions to `overridden` and excludes them from confirmed totals.
+
+On hosted Lux, a platform admin or owner can open a finished investigation of a public repository and choose **More**, then **Mark as benchmark**. Paste the public GitHub pull request link for each finding, if available. With **Automatic**, a merged PR confirms the bug, an open PR stays pending and a PR closed without merging needs review. **Confirmed** and **False positive** override GitHub until you change the result. Choose **Leave out** to omit a finding. To change a result, open the same menu again.
 
 Platform viewers can read **Benchmarks** in **Admin**. Lux checks linked public pull requests in the background. The page refreshes when you return and every 15 seconds while visible. GitHub rate limits can delay updates. To read benchmarks through the API, create a token in your personal workspace. Select **Choose permissions one by one**, then select `observe`.
 
