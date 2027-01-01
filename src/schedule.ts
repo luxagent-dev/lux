@@ -88,6 +88,46 @@ export function initialScheduleTime(
   return nextEligibleScheduleTime(agent, now);
 }
 
+// What an edit must leave alone for a due time to stay the same one. Limits and
+// the end date only decide whether that time may still start.
+function scheduleTiming(agent: Schedule) {
+  const { days, start, end } = agent.scheduleWindow ?? defaultWindow;
+  return JSON.stringify([
+    agent.intervalMinutes,
+    cronParts(agent)?.expression,
+    agent.scheduleTimeZone,
+    agent.scheduleStartAt,
+    ...(agent.cronExpression
+      ? []
+      : [start, end, ...days.toSorted((a, b) => a - b)]),
+  ]);
+}
+
+// The next time to save with an edit. A time that waits for its start keeps its
+// place, and that start then uses the edited settings.
+export function editedScheduleTime(
+  current: Agent | undefined,
+  input: Schedule,
+  now = Date.now(),
+): Partial<
+  Pick<Agent, "nextRunAt" | "scheduleWaitingSince" | "scheduleBranchRetryAt">
+> {
+  if (
+    current?.nextRunAt &&
+    (current.nextRunAt <= now || current.scheduleWaitingSince !== undefined) &&
+    scheduleEnabled(current) &&
+    scheduleTiming(current) === scheduleTiming(input)
+  )
+    return {};
+  return {
+    nextRunAt: current?.archivedAt
+      ? undefined
+      : initialScheduleTime(input, now),
+    scheduleWaitingSince: undefined,
+    scheduleBranchRetryAt: undefined,
+  };
+}
+
 export function scheduleStopReason(
   agent: Agent,
   now = Date.now(),
