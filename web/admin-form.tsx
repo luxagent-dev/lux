@@ -114,15 +114,17 @@ export function AdminDialog({
           </div>
           <fieldset disabled={busy}>
             {children}
-            <Input
-              label="Reason"
-              autoComplete="off"
-              required
-              minLength={minReason}
-              maxLength={maxReason}
-              value={reason}
-              onValueChange={setReason}
-            />
+            {minReason > 0 && (
+              <Input
+                label="Reason"
+                autoComplete="off"
+                required
+                minLength={minReason}
+                maxLength={maxReason}
+                value={reason}
+                onValueChange={setReason}
+              />
+            )}
           </fieldset>
         </form>
       </DialogFrame>

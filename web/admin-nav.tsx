@@ -14,6 +14,7 @@ import {
   AdminIcon,
   ArrowLeftIcon,
   MoreIcon,
+  FocusChangeIcon,
 } from "./icons.tsx";
 
 export default function AdminNav({
@@ -36,6 +37,7 @@ export default function AdminNav({
           ["/admin/accounts", "Accounts", AppIcon],
           ["/admin/ci", "CI", ActivityIcon],
           ["/admin/admins", "Admins", AdminIcon],
+          ["/admin/benchmarks", "Benchmarks", FocusChangeIcon],
         ] as const)),
   ] as const;
   return (
