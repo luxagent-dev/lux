@@ -104,3 +104,20 @@ export async function recordSkippedSchedule(
     [store.owner, agentId, captured, missed],
   );
 }
+
+// A plain interval never skips a time, so its starts could fail for ever.
+// Operators hear of any failed start once its time is an hour old.
+export async function recordFailedStarts(
+  pool: Pick<Pool | PostgresStore, "query">,
+  agentIds: string[],
+  captured: number,
+) {
+  await pool.query(
+    `UPDATE lux_schedule_waits w SET missed_at=$2 FROM (
+       SELECT owner,agent_id FROM lux_schedule_waits
+       WHERE agent_id=ANY($1) AND due_at<=$2::bigint-${SCHEDULE_WAIT_MS}
+       FOR UPDATE SKIP LOCKED) free
+     WHERE w.owner=free.owner AND w.agent_id=free.agent_id`,
+    [agentIds, captured],
+  );
+}

@@ -38,7 +38,11 @@ import {
 } from "./local-accounts.ts";
 import { removeOldRequestCounts } from "./request-rates.ts";
 import { runCostLimit } from "./run-limits.ts";
-import { captureScheduleWaits, recentMissSql } from "./schedule-waits.ts";
+import {
+  captureScheduleWaits,
+  recentMissSql,
+  recordFailedStarts,
+} from "./schedule-waits.ts";
 import { settleReservation } from "./account-allowances.ts";
 import { recordModelUsage, runCost } from "./costs.ts";
 import { database, PostgresStore, requireRuntimeDatabase } from "./postgres.ts";
@@ -261,6 +265,7 @@ export async function runScheduleQueue(captured: number, started = Date.now()) {
   const signal = AbortSignal.timeout(1000);
   const served = new Set<string>();
   const failed = new Set<string>();
+  const failedIds: string[] = [];
   let platformFull = false;
   let hostedTurns: Promise<unknown> = Promise.resolve();
   const start = async ({ owner, id, turn }: (typeof rows)[number]) => {
@@ -269,6 +274,7 @@ export async function runScheduleQueue(captured: number, started = Date.now()) {
       (error) => {
         // A failure leaves this schedule due for the next dispatch.
         failed.add(owner);
+        failedIds.push(id);
         withLogContext({ owner }, () =>
           log.error("A scheduled start needs another attempt.", id, error),
         );
@@ -310,6 +316,8 @@ export async function runScheduleQueue(captured: number, started = Date.now()) {
      WHERE w.owner=free.owner AND w.agent_id=free.agent_id`,
     [captured, turns],
   );
+  if (failedIds.length)
+    await recordFailedStarts(database(), failedIds, captured);
   return rows;
 }
 
