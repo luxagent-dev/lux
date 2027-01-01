@@ -105,6 +105,8 @@ test("local infrastructure cannot weaken hosted transport or select production r
     Object.assign(process.env, {
       DATABASE_URL: "postgresql://production/db",
       OPENAI_API_KEY: "platform",
+      LUX_QA_GITHUB_TOKEN: "offline-publisher",
+      LUX_QA_APPROVERS: "synthetic-approvers",
       AWS_SECRET_ACCESS_KEY: "production",
     });
     const env = localEnvironment({
@@ -118,6 +120,7 @@ test("local infrastructure cannot weaken hosted transport or select production r
       cron: "local",
       storageKey: "local",
     });
+    assert(!Object.keys(env).some((name) => name.startsWith("LUX_QA_")));
     assert.equal(env.OPENAI_API_KEY, "");
     assert.equal(env.AWS_SECRET_ACCESS_KEY, "local");
     assert.equal(new URL(env.DATABASE_URL).hostname, "127.0.0.1");

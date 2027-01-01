@@ -130,12 +130,14 @@ test("the real build receives exactly the pulled public production configuration
     {
       PATH: "/bin",
       VERCEL_TOKEN: "never-for-the-build",
+      LUX_QA_GITHUB_TOKEN: "offline-publisher",
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "fixture",
       NEXT_PUBLIC_DEV_ONLY: "true",
     },
     {
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "production",
       DATABASE_URL: "private-production",
+      LUX_QA_APPROVERS: "synthetic-approvers",
     },
   );
   assert.deepEqual(env, {
@@ -179,6 +181,16 @@ test("the downloaded settings reach the build without the Vercel token", async (
       await readFile(settings, "utf8"),
       'CRON_SECRET="kept"\nVERCEL_ENV="production"\n',
     );
+    await writeFile(settings, 'LUX_QA_GITHUB_TOKEN="first\nsecond"\n');
+    await assert.rejects(
+      removeToken(root, token),
+      /multiline publisher settings/,
+    );
+    await writeFile(
+      settings,
+      'export LUX_QA_GITHUB_TOKEN = "offline-publisher"\n',
+    );
+    await assert.rejects(removeToken(root, token), /publisher settings/);
     await writeFile(settings, 'export VERCEL_TOKEN = "another-token"\n');
     await assert.rejects(removeToken(root, token), /still define VERCEL_TOKEN/);
     await writeFile(settings, "CRON_SECRET=kept\n");
@@ -216,9 +228,10 @@ if (process.argv[2] === "pull") {
   console.error("private pull diagnostic");
   fs.mkdirSync(".vercel", { recursive: true });
   fs.writeFileSync(".vercel/project.json", '{"projectId":"prj_test","orgId":"team_test"}');
-  fs.writeFileSync(".vercel/.env.production.local", 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY="pk_test_public"\\nCRON_SECRET="private-setting-value"\\nVERCEL_TOKEN="${token}"\\n');
+  fs.writeFileSync(".vercel/.env.production.local", 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY="pk_test_public"\\nCRON_SECRET="private-setting-value"\\nLUX_QA_GITHUB_TOKEN="offline-publisher"\\nLUX_QA_APPROVERS="synthetic-approvers"\\nVERCEL_TOKEN="${token}"\\n');
 } else {
   if (process.env.VERCEL_TOKEN) throw Error("The build has the token.");
+  if (Object.keys(process.env).some(key=>key.startsWith("LUX_QA_"))) throw Error("The build inherited publisher settings.");
   fs.mkdirSync(".next/server", { recursive: true });
   fs.mkdirSync("dist", { recursive: true });
   fs.writeFileSync(".next/BUILD_ID", "test");
@@ -248,6 +261,7 @@ if (process.argv[2] === "pull") {
       LUX_CI_SHARED_BROWSER_BUILD: "false",
       LUX_EXPECTED_PUBLIC_CONFIGURATION: "",
       VERCEL_TOKEN: token,
+      LUX_QA_GITHUB_TOKEN: "offline-publisher",
     };
     delete env.NODE_TEST_CONTEXT;
     const execute = (mode: string, extra = {}) =>
@@ -266,6 +280,7 @@ if (process.argv[2] === "pull") {
     );
     assert(settings.includes("private-setting-value"));
     assert(!settings.includes(token));
+    assert(!settings.includes("LUX_QA_"));
 
     // The old workflow still gives this step the token.
     const built = execute("create-application");

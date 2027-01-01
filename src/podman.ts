@@ -1,3 +1,4 @@
+import { removePublisherSettings } from "./publisher-environment.ts";
 import { MAX_WORKER_MINUTES } from "./run-limits.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -19,7 +20,7 @@ export async function podman(
         "podman",
         [...(connection ? ["--connection", connection] : []), ...args],
         {
-          env: { ...process.env, ...environment },
+          env: removePublisherSettings({ ...process.env, ...environment }),
           timeout,
           maxBuffer: 4 * 1024 * 1024,
         },

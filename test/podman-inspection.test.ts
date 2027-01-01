@@ -46,6 +46,7 @@ test("Podman lookups inspect only the requested owned worker", async (t) => {
     fixture,
     `
 import fs from 'node:fs';
+if (Object.keys(process.env).some(key => key.startsWith("LUX_QA_"))) throw Error("Publisher settings reached Podman");
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.LUX_INSPECTION_CALLS, JSON.stringify(args)+'\\n');
 if (process.env.LUX_INSPECTION_ERROR) process.exit(1);
@@ -73,6 +74,7 @@ else throw Error('Unexpected command');
     LUX_RUNTIME: "local",
     LUX_LOCAL_INSTANCE: instance,
     LUX_PODMAN_CONNECTION: "",
+    LUX_QA_GITHUB_TOKEN: "offline-publisher",
     LUX_INSPECTION_NODE: process.execPath,
     LUX_INSPECTION_FIXTURE: fixture,
     LUX_INSPECTION_RECORDS: records,

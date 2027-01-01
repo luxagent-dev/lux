@@ -157,7 +157,7 @@ export async function enqueueRepairFeedback(
        SELECT DISTINCT ON (data#>>'{repair,findingId}') data,sequence
        FROM lux_records WHERE owner=$1 AND kind='run' AND data ? 'repair'
        ORDER BY data#>>'{repair,findingId}',sequence DESC
-     ) latest WHERE data ? 'repairResult'
+     ) latest WHERE data ? 'repairResult' AND data#>'{repair,fork}' IS NULL
        AND (data#>>'{repair,revision}')::int<3
        AND data->>'state' IN ('completed','stopped')
        AND coalesce((data->>'repairFeedbackCheckedAt')::bigint,0)<=$2

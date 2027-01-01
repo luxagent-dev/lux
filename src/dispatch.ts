@@ -451,7 +451,7 @@ export async function nextDispatchDue(changedSince: Date | null) {
         SELECT DISTINCT ON (owner,data#>>'{repair,findingId}') data FROM lux_records
         WHERE kind='run' AND data ? 'repair' AND owner IN (${repairOwners})
         ORDER BY owner,data#>>'{repair,findingId}',sequence DESC) latest
-        WHERE data ? 'repairResult' AND (data#>>'{repair,revision}')::int<3 AND data->>'state' IN ('completed','stopped')
+        WHERE data ? 'repairResult' AND data#>'{repair,fork}' IS NULL AND (data#>>'{repair,revision}')::int<3 AND data->>'state' IN ('completed','stopped')
       -- A fix that ended while publishing is checked on GitHub.
       UNION ALL SELECT min(${stuckRepairDueAt}) FROM lux_records WHERE ${stuckRepair} AND owner IN (${repairOwners})
       -- Automatic fixes are limited per day; a waiting finding becomes eligible as one ages out.

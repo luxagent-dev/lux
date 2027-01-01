@@ -1,3 +1,4 @@
+import { removePublisherSettings } from "../src/publisher-environment.ts";
 import { testInventory } from "./ci-plan.mjs";
 import { checkedSourceSha } from "./checked-source.mjs";
 import { balancedTestShards, testsWithoutApp } from "./test-shards.mjs";
@@ -23,6 +24,7 @@ import durations from "./test-report.mjs";
 import { bunTestDurations, nodeTestFiles, runBunTests } from "./bun-tests.mjs";
 import { readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { availableParallelism } from "node:os";
+removePublisherSettings(process.env);
 const sourceSha = checkedSourceSha();
 const kind = process.argv[2];
 assert(["unit", "browser", "browser-unit", "hosted"].includes(kind));

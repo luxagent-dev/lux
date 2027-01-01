@@ -5,6 +5,7 @@ type Attempt = {
   id: string;
   state: Run["state"];
   publishing: boolean;
+  waiting?: boolean;
   commit: string | null;
   // Lux still has the review of this fix.
   recorded: boolean;
@@ -38,6 +39,7 @@ export function repairProgress(
     if (attempt.head && attempt.head !== attempt.commit) return "changed";
     return attempt.recorded ? "review" : undefined;
   }
+  if (attempt.waiting && attempt.state === "completed") return "review";
   if (attempt.publishing) return "publishing";
   if (attempt.state === "queued") return "queued";
   if (attempt.state === "paused" || attempt.state === "pausing")
@@ -59,7 +61,8 @@ export async function findingRepairs(
   if (!findings.length) return new Map<string, Attempt>();
   const { rows } = await store.query(
     `SELECT f.id,r.data->>'state' AS state,
-       r.data->>'repairPublishing'='true' AS publishing,
+       r.data->>'repairPublishing'='true' AND r.data#>'{repair,fork}' IS NULL AS publishing,
+       r.data#>'{repair,fork}' IS NOT NULL AND EXISTS(SELECT FROM lux_repair_approvals a WHERE a.owner=$1 AND a.run_id=r.id AND a.used_at IS NULL AND a.expires_at>now()) AS waiting,
        r.data#>>'{repairResult,commit}' AS commit,
        r.data->>'mergeVerification' AS verification,
        s.run_id IS NOT NULL AS recorded,

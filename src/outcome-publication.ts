@@ -19,7 +19,12 @@ export async function recordPublication(
       FROM lux_records f JOIN lux_records r ON r.owner=f.owner AND r.kind='run'
         AND r.id=(f.data->>'runId')::uuid
       LEFT JOIN lux_evidence_retention p ON p.owner=r.owner
-      WHERE f.owner=$1 AND f.kind='finding' AND f.id=$2 AND NOT (${expiredRun})
+      WHERE f.owner=$1 AND f.kind='finding' AND f.id=$2
+        AND (NOT (${expiredRun}) OR EXISTS (
+          SELECT FROM lux_repair_approvals a WHERE a.owner=f.owner
+            AND a.run_id=$3 AND a.source_run_id=r.id AND a.github_id=$6
+            AND a.used_at IS NOT NULL AND a.lease_until>now() AND a.lease IS NOT NULL
+        ))
         AND NOT EXISTS (SELECT FROM lux_openai_keys WHERE owner=$1 AND deleted_at IS NOT NULL)
         AND NOT EXISTS (SELECT FROM lux_run_data_deletions WHERE owner=$1 AND run_id IN (r.id,$3::uuid))
     ), pull AS (

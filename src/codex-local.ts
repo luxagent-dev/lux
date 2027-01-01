@@ -1,3 +1,4 @@
+import { removePublisherSettings } from "./publisher-environment.ts";
 import { isDefaultScope } from "./scope.ts";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
@@ -195,7 +196,7 @@ export async function runCodexLocal(input: {
     child = spawn("codex", args, {
       cwd: workspace,
       env: {
-        ...process.env,
+        ...removePublisherSettings({ ...process.env }),
         ...(process.env.OPENAI_API_KEY
           ? { CODEX_API_KEY: process.env.OPENAI_API_KEY }
           : {}),

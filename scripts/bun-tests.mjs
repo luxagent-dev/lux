@@ -3,14 +3,15 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
-// These files check how Node itself behaves, so they stay on Node:
-// - module hooks that Bun does not have (markdown-paths, unknown-api-address);
+// These files depend on Node behavior or APIs:
+// - module hooks that Bun does not have (markdown-paths, repair-fork, unknown-api-address);
 // - what fetch does when a server drops a reused connection (worker-lifecycle);
 // - V8's wording of a JSON error (autonomous-findings);
 // - the Node version that a production build records (verify-parallel).
 export const nodeTestFiles = [
   "test/autonomous-findings.test.ts",
   "test/markdown-paths.test.ts",
+  "test/repair-fork.test.ts",
   "test/unknown-api-address.test.ts",
   "test/verify-parallel.test.ts",
   "test/worker-lifecycle.test.ts",

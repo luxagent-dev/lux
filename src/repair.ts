@@ -7,7 +7,10 @@ import type { Storage } from "./storage.ts";
 import { PostgresStore } from "./postgres.ts";
 import { allSettled } from "./settled.ts";
 import { identityDirectory, isPersonOwner } from "./identity.ts";
-import type { WorkspaceRequest } from "./workspace-request.ts";
+import {
+  currentWorkspaceRequest,
+  type WorkspaceRequest,
+} from "./workspace-request.ts";
 import {
   creditLookup,
   PRIVATE_FIX_MESSAGE,
@@ -16,10 +19,18 @@ import {
 } from "./repair-github.ts";
 import { gh } from "./github-deployments.ts";
 import type { GithubRequest } from "./github-deployments.ts";
-import { repairSettingsSchema, repairWorkspaceConfig } from "./repair-plan.ts";
+import {
+  forkBranch,
+  repairSettingsSchema,
+  repairWorkspaceConfig,
+} from "./repair-plan.ts";
 import type { RepairPlan, RepairRequestInput } from "./repair-plan.ts";
+import { forkOption, forkSource, publicDestination } from "./repair-fork.ts";
 export type RepairPreparation = { snapshot: Snapshot; repair: RepairPlan };
-export type RepairRequest = RepairRequestInput & { findingId: string };
+export type RepairRequest = RepairRequestInput & {
+  findingId: string;
+  publisher?: "lux-qa";
+};
 // A run's startedBy can be the owner of a schedule or shared credential.
 // Only a direct request from a signed-in person establishes authorship.
 export async function repairRequesterId(
@@ -93,7 +104,12 @@ export async function prepareRepair(
   const settings = repairSettingsSchema.parse(
     project.repairSettings || { enabled: false },
   );
-  ensure(settings.enabled, "Enable draft fixes for this project first.", 409);
+  const fork = input.publisher ? forkSource(project, source) : undefined;
+  ensure(
+    fork || settings.enabled,
+    "Enable draft fixes for this project first.",
+    409,
+  );
   const previous = (
     await store.query(
       `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
@@ -106,6 +122,19 @@ export async function prepareRepair(
     "This finding already has a fix attempt. Open that attempt before starting another.",
     409,
   );
+  ensure(
+    !previous ||
+      (!!previous.repair?.fork === !!fork && !(fork && previous.repairResult)),
+    "Open the original fix before starting another.",
+    409,
+  );
+  if (previous?.repair?.fork && input.retry) {
+    const active = await store.query(
+      "SELECT FROM lux_repair_approvals WHERE owner=$1 AND run_id=$2 AND lease IS NOT NULL AND lease_until>now()",
+      [store.owner, previous.id],
+    );
+    ensure(!active.rowCount, "Publication is in progress.", 409);
+  }
   if (previous && input.retry) {
     ensure(
       !previous.repairResult &&
@@ -143,18 +172,24 @@ export async function prepareRepair(
     : previous?.repair?.pullNumber
       ? { number: previous.repair.pullNumber, commit: previous.repair.startSha }
       : undefined;
-  const repository = open ? previous!.repair!.repository : settings.repository!;
-  const { api, repo } = injected
-    ? {
-        api: injected,
-        repo: await validateRepairRepository(injected, repository),
-      }
-    : await repairRepository(store, settings, repository);
+  const repository =
+    fork ?? (open ? previous!.repair!.repository : settings.repository!);
+  const destination = fork ? await publicDestination(fork) : undefined;
+  const { api, repo } =
+    destination ??
+    (injected
+      ? {
+          api: injected,
+          repo: await validateRepairRepository(injected, repository),
+        }
+      : await repairRepository(store, settings, repository));
   const baseBranch =
     (open && previous!.repair!.baseBranch) || repo.default_branch;
   // A base branch that moved is reported before a pull request that changed.
   const [base, pr] = await allSettled([
-    api(`/repos/${repository}/git/ref/heads/${baseBranch}`).then((value) => {
+    api(
+      `/repos/${repository}/git/ref/heads/${fork ? encodeURIComponent(baseBranch) : baseBranch}`,
+    ).then((value) => {
       const base = gh.ref.parse(value);
       ensure(
         !open || previous!.repair!.baseSha === base.object.sha,
@@ -199,16 +234,22 @@ export async function prepareRepair(
       task: `Fix only this bug: ${finding.title}`,
     },
   };
+  const revision = (previous?.repair?.revision || 0) + 1;
   return {
     snapshot,
     repair: {
       findingId: finding.id,
+      ...(destination && {
+        fork: { repositoryId: destination.repo.id, sourceRunId: source.id },
+      }),
       repository,
       baseBranch,
       workspace: repairWorkspaceConfig(settings),
       baseSha: base.object.sha,
       startSha: open?.commit || base.object.sha,
-      branch: previous?.repair?.branch || `lux/fix-${finding.id}`,
+      branch: fork
+        ? forkBranch(finding.id, revision)
+        : previous?.repair?.branch || `lux/fix-${finding.id}`,
       title: finding.title.slice(0, 200),
       expected: finding.expected,
       actual: finding.actual,
@@ -217,7 +258,7 @@ export async function prepareRepair(
         input.feedback ||
         (input.retry && open ? previous?.repair?.feedback : undefined),
       pullNumber: open?.number,
-      revision: (previous?.repair?.revision || 0) + 1,
+      revision,
     },
   };
 }
@@ -253,8 +294,25 @@ export async function repairStatus(store: Storage, projectId: string) {
             .map((run) => run.id),
         )
       : new Set<string>();
+  const forkRepository =
+    store instanceof PostgresStore
+      ? await forkOption(store, project)
+      : undefined;
+  const waiting = new Set<string>();
+  if (
+    forkRepository &&
+    store instanceof PostgresStore &&
+    runs.some((r) => r.repair?.fork && !r.repairResult)
+  ) {
+    const { rows } = await store.query(
+      "SELECT run_id FROM lux_repair_approvals WHERE owner=$1 AND used_at IS NULL AND expires_at>now() AND (approver IS NULL OR approver=$2)",
+      [store.owner, currentWorkspaceRequest()?.actor],
+    );
+    for (const row of rows) waiting.add(row.run_id);
+  }
   return {
     revision: repairRevision(project),
+    forkRepository,
     settings: repairSettingsSchema.parse(
       project.repairSettings || { enabled: false },
     ),
@@ -266,7 +324,11 @@ export async function repairStatus(store: Storage, projectId: string) {
         createdAt: r.createdAt,
         maxMinutes: r.snapshot.agent.maxMinutes,
         error: r.error,
-        publicationPending: r.repairPublishing && !r.repairResult,
+        publicationPending:
+          r.repairPublishing && !r.repairResult && !r.repair?.fork,
+        ...(waiting.has(r.id) &&
+          !r.repairPublishing && { awaitingApproval: true }),
+        ...(r.repair?.fork && r.repairPublishing && { forkClaimed: true }),
         repair: r.repair,
         result: r.repairResult,
         ...(links.has(r.id) && { published: true }),

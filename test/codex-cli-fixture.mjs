@@ -5,6 +5,8 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+if (Object.keys(process.env).some((name) => name.startsWith("LUX_QA_")))
+  throw new Error("Publisher settings reached the local runtime");
 const args = process.argv.slice(2);
 const config = [];
 for (let i = 0; i < args.length; i++)
