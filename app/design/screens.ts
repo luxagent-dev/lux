@@ -32,7 +32,7 @@ export const screens: readonly Screen[] = [
   {
     id: "connect-github",
     title: "Connect GitHub",
-    group: "Reviews",
+    group: "Workspace",
     route: "reviews",
     states: ["populated"],
     ready: ".connect-access",
