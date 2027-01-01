@@ -112,13 +112,18 @@ async function checkDraw(t: TestContext, f: Fixture) {
   const w = await workspace(f);
   t.after(w.clear);
   for (let i = 0; i < 4; i++) await w.agent(joined);
-  // All the newcomers are in line before those that had turns.
-  for (let i = 1; i <= 4; i++) {
-    await tick(f);
-    assert.equal(await w.runs(), i, `minute ${i}`);
+  // The newcomers draw for what is left of the first minute's 20 turns, and one
+  // of the 21 gets none. Whoever that is goes first in the next minute.
+  const rows = await tick(f);
+  assert.equal(rows.length, 20);
+  const early = rows.some(({ owner }) => owner === w.owner) ? 1 : 0;
+  for (let i = 0; i < 4; i++) {
+    assert.equal(await w.runs(), early + i, `minute ${i}`);
     await w.finish();
     at.now += MINUTE;
+    await tick(f);
   }
+  assert.equal(await w.runs(), 4);
 }
 
 async function checkLookups(t: TestContext, f: Fixture) {
