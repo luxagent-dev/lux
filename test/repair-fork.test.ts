@@ -21,7 +21,8 @@ import { reviewEvidence } from "../src/reviews.ts";
 import { reviewPublications } from "../src/review-publications.ts";
 
 const people = ["clerk:user_first", "clerk:user_second"];
-const origin = "https://lux.example.test";
+// Only an in-process Request uses this origin. The transport rejects external traffic.
+const origin = "https://luxagent.dev";
 const publisher = "lux-qa";
 const token = "offline-publisher";
 const base = "a".repeat(40),
@@ -52,7 +53,9 @@ test("only the two signed-in people can approve the exact public fix once", asyn
   Object.assign(process.env, {
     DATABASE_URL: db.url,
     LUX_RUNTIME: "hosted",
+    VERCEL: "1",
     VERCEL_ENV: "production",
+    VERCEL_TARGET_ENV: "production",
     LUX_TEST_TRANSPORT: "1",
     APP_ORIGIN: origin,
     LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
@@ -148,11 +151,11 @@ test("only the two signed-in people can approve the exact public fix once", asyn
       session = "active-" + who,
     ) => {
       const req = new Request(
-        origin + "/api/findings/" + finding.id + "/repair",
+        process.env.APP_ORIGIN + "/api/findings/" + finding.id + "/repair",
         {
           method: "POST",
           headers: {
-            origin,
+            origin: process.env.APP_ORIGIN!,
             "x-lux-csrf": csrf(owner),
             "x-lux-workspace": owner,
             "content-type": "application/json",
@@ -170,6 +173,7 @@ test("only the two signed-in people can approve the exact public fix once", asyn
       assert(!text.includes(token));
       return { status: response.status, text };
     };
+    let githubRequests = 0;
     let branch = "",
       writes = 0,
       posts = 0,
@@ -196,6 +200,7 @@ test("only the two signed-in people can approve the exact public fix once", asyn
             return transport(input, init);
           throw Error("Unexpected transport");
         }
+        ++githubRequests;
         if (path === "/user")
           return Response.json(wrong ? { ...user, id: 100 } : user, {
             headers: { "x-oauth-scopes": scope },
@@ -288,9 +293,38 @@ test("only the two signed-in people can approve the exact public fix once", asyn
       (await call(prepare, "clerk:user_other")).status,
       index ? 403 : 404,
     );
-    process.env.VERCEL_ENV = "preview";
-    assert.equal((await call(prepare)).status, 403);
-    process.env.VERCEL_ENV = "production";
+    // Even a complete copy of the publisher settings cannot opt another
+    // environment into review or publication. Check before any GitHub lookup.
+    const nonProduction = async (...requests: unknown[]) => {
+      const before = githubRequests;
+      for (const [key, value] of [
+        ["VERCEL_ENV", undefined],
+        ["VERCEL_ENV", ""],
+        ["VERCEL_ENV", " "],
+        ["VERCEL_ENV", "dev"],
+        ["VERCEL_ENV", "development"],
+        ["VERCEL_ENV", "staging"],
+        ["VERCEL_ENV", "preview"],
+        ["VERCEL", undefined],
+        ["VERCEL_TARGET_ENV", "staging"],
+        ["APP_ORIGIN", "https://staging.example.test"],
+        ["LUX_RUN_ID", "synthetic-worker"],
+      ] as const) {
+        const saved = process.env[key];
+        try {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+          for (const request of requests) {
+            assert.equal((await call(request)).status, 403, key + "=" + value);
+          }
+          assert.equal(githubRequests, before);
+        } finally {
+          if (saved === undefined) delete process.env[key];
+          else process.env[key] = saved;
+        }
+      }
+    };
+    await nonProduction(prepare);
     process.env.LUX_QA_PUBLISHING = "0";
     assert.equal((await call(prepare)).status, 403);
     process.env.LUX_QA_PUBLISHING = "1";
@@ -361,6 +395,7 @@ test("only the two signed-in people can approve the exact public fix once", asyn
     const { approval, files } = JSON.parse(preview.text);
     assert.equal(files[0].content, payload.files[0]!.content);
     const publish = { ...review, action: "publish", approval };
+    await nonProduction(review, publish);
     if (index) {
       await store.query(
         "INSERT INTO lux_workspace_policies(owner,policy) VALUES($1,$2)",

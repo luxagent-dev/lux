@@ -1,6 +1,7 @@
 import * as z from "zod";
 import { ensure, type Run, type Project } from "./domain.ts";
 import { gh, github, type GithubRequest } from "./github-deployments.ts";
+import { HOSTED_SERVER } from "./hosted-service.ts";
 import { githubRepositoryPattern } from "./github-issue-draft.ts";
 import { identityDirectory, identityKind, personId } from "./identity.ts";
 import { projectRepository } from "./repository-address.ts";
@@ -27,22 +28,31 @@ const changed = "The repository or branch changed. Review the fix again.";
 // These are the two hosted sign-in subjects, never an email, workspace
 // owner, delegated identity, GitHub handle or project setting.
 function configuration() {
+  // A standalone server, preview or worker must never become a publisher
+  // just because a developer supplied the same settings.
+  if (
+    process.env.VERCEL !== "1" ||
+    process.env.VERCEL_ENV !== "production" ||
+    (process.env.VERCEL_TARGET_ENV !== undefined &&
+      process.env.VERCEL_TARGET_ENV !== "production") ||
+    process.env.APP_ORIGIN !== HOSTED_SERVER ||
+    (process.env.LUX_RUNTIME ?? "hosted") !== "hosted" ||
+    process.env.LUX_RUN_ID ||
+    process.env.LUX_QA_PUBLISHING !== "1" ||
+    identityKind() !== "clerk"
+  )
+    return;
   const ids = process.env.LUX_QA_APPROVERS?.split(",") ?? [];
   const raw = process.env.LUX_QA_GITHUB_ID;
   const token = process.env.LUX_QA_GITHUB_TOKEN;
   if (
-    process.env.LUX_QA_PUBLISHING !== "1" ||
-    identityKind() !== "clerk" ||
     ids.length !== 2 ||
     ids[0] === ids[1] ||
     !ids.every((owner) => personId(owner)) ||
     !raw ||
     !/^[1-9]\d*$/.test(raw) ||
     !Number.isSafeInteger(Number(raw)) ||
-    !token?.trim() ||
-    (process.env.LUX_RUNTIME ?? "hosted") !== "hosted" ||
-    (process.env.VERCEL_ENV && process.env.VERCEL_ENV !== "production") ||
-    process.env.LUX_RUN_ID
+    !token?.trim()
   )
     return;
   return { ids, publisherId: Number(raw), token };
