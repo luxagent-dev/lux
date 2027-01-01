@@ -51,18 +51,20 @@ export async function runCleanup(store: PostgresStore, id: string) {
 export async function runsCleanup(store: PostgresStore, runs: CleanupRun[]) {
   if (!runs.length) return [];
   const ids = runs.map((run) => run.id);
-  const workerRows = await store.query(
-    "SELECT run_id,state,machine_id,expires_at FROM lux_jobs WHERE owner=$1 AND run_id=ANY($2::uuid[])",
-    [store.owner, ids],
-  );
-  const resourceRows = await store.query(
-    "SELECT data FROM lux_records WHERE owner=$1 AND kind='resource' AND data->>'runId'=ANY($2::text[]) ORDER BY sequence",
-    [store.owner, ids],
-  );
-  const sessionRows = await store.query(
-    "SELECT run_id,session_id,closed FROM lux_sessions WHERE owner=$1 AND run_id=ANY($2::uuid[])",
-    [store.owner, ids],
-  );
+  const [workerRows, resourceRows, sessionRows] = await Promise.all([
+    store.query(
+      "SELECT run_id,state,machine_id,expires_at FROM lux_jobs WHERE owner=$1 AND run_id=ANY($2::uuid[])",
+      [store.owner, ids],
+    ),
+    store.query(
+      "SELECT data FROM lux_records WHERE owner=$1 AND kind='resource' AND data->>'runId'=ANY($2::text[]) ORDER BY sequence",
+      [store.owner, ids],
+    ),
+    store.query(
+      "SELECT run_id,session_id,closed FROM lux_sessions WHERE owner=$1 AND run_id=ANY($2::uuid[])",
+      [store.owner, ids],
+    ),
+  ]);
   const workers = new Map<
     string,
     { state: string; machine_id: string | null; expires_at: Date }
