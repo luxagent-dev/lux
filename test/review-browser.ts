@@ -149,7 +149,7 @@ app.server.on("request", async (req, res) => {
     res.end(await readFile(join(directory, video ? "clip.mp4" : "image.png")));
     return;
   }
-  if (url.pathname.startsWith("/api/reviews")) {
+  if (/^\/api\/(reviews|deployments\/github)/.test(url.pathname)) {
     try {
       let body: any = {};
       if (req.method === "POST") {
@@ -159,8 +159,10 @@ app.server.on("request", async (req, res) => {
       }
       if (fail) throw new Error("Reconnect GitHub in Settings.");
       let result: any;
-      if (url.pathname === "/api/reviews")
+      if (url.pathname.endsWith("/preview-checks")) result = { checks: [] };
+      else if (url.pathname === "/api/deployments/github")
         result = {
+          rules: [],
           configured: true,
           installations: connected
             ? [
