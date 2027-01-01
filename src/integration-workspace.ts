@@ -1,3 +1,4 @@
+import { githubFixesPage } from "./github-fixes.ts";
 import * as z from "zod";
 import { randomBytes } from "node:crypto";
 import { UserError } from "./user-error.ts";
@@ -33,11 +34,13 @@ export function connectionState(
     agentId,
     findingId,
     restart,
+    fixes,
   }: {
     returnTo?: string;
     agentId?: string;
     findingId?: string;
     restart?: z.infer<typeof githubRestartPage>;
+    fixes?: z.infer<typeof githubFixesPage>;
   },
 ) {
   return Buffer.from(
@@ -49,6 +52,7 @@ export function connectionState(
         agentId,
         findingId,
         restart,
+        fixes,
         nonce: randomBytes(32).toString("base64url"),
       }),
       provider + "-return",
@@ -72,6 +76,7 @@ export function connectionReturn(
         agentId: z.string().uuid().optional(),
         findingId: z.string().uuid().optional(),
         restart: githubRestartPage.optional(),
+        fixes: githubFixesPage.optional(),
       })
       .parse(JSON.parse(unseal(state, provider + "-return")));
     if (

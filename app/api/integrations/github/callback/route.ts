@@ -1,3 +1,4 @@
+import { githubSuccess } from "../../../../../src/github-success";
 import { failure } from "../../../../../src/hosted-api";
 import { withIntegrationWorkspace } from "../../workspace-request";
 import {
@@ -58,7 +59,15 @@ async function execute(request: NextRequest) {
       request.nextUrl.searchParams.get("code"),
       identity.owner,
     );
-    return goTo(githubReturnDestination(agentId, returnTo));
+    const attempt = connectionReturn(
+      "github",
+      request.nextUrl.searchParams.get("state"),
+      {
+        actor: identity.owner,
+        owner,
+      },
+    );
+    return goTo(await githubSuccess(store, agentId, returnTo, attempt));
   } catch (error) {
     if (error instanceof ConnectionRestart)
       return NextResponse.redirect(

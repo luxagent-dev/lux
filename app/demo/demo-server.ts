@@ -1,6 +1,10 @@
 import { matchesRunHistory } from "../../src/run-history.ts";
 import { regressionOutcome } from "../../src/regression-result.ts";
 import {
+  fixesDestination,
+  fixesPageFromQuery,
+} from "../../src/github-fixes.ts";
+import {
   findingTagsSchema,
   hasFindingTag,
   normalizeFindingTags,
@@ -2796,6 +2800,11 @@ export function createServer(db: Db, onChange: () => void) {
       const returnTo = target.searchParams.get("returnTo");
       if (!agentId && returnTo === "create-agent")
         return { search: "", hash: "agents/create" };
+      const page = fixesPageFromQuery(target.searchParams);
+      if (!agentId && !returnTo && page)
+        return db[`${page.kind}s`].some((item) => item.id === page.id)
+          ? fixesDestination(page)
+          : { search: "", hash: "agents" };
       if (!agentId && (returnTo === "reviews" || returnTo === "checks"))
         return { search: "", hash: returnTo };
       if (

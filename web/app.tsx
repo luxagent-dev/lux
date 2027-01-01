@@ -26,6 +26,7 @@ import {
   takeConnectionRestart,
 } from "../src/page-address.ts";
 import { followPagePaths } from "./page-paths.ts";
+import { fixesStart, useFixesReturn } from "./fixes-return.ts";
 import {
   dashboardAddress,
   dashboardHash,
@@ -840,6 +841,12 @@ export function Dashboard({
     setFixProjectId(projectId);
     setDialog("fixes");
   };
+  const setFixesReturn = useFixesReturn(
+    route,
+    state,
+    queueFinding,
+    openProjectFixSettings,
+  );
   const [resumeLinearFindingId, setResumeLinearFindingId] = useState<string>();
   const [preflightAgent, setPreflightAgent] = useState("");
   const [reviewBillingKey, setReviewBillingKey] = useState(false);
@@ -1328,6 +1335,8 @@ export function Dashboard({
       else setDialog("integrations");
       notify("Linear connected.");
     }
+    if (callbackParams.get("github") === "fixes")
+      setFixesReturn({ projectId: callbackParams.get("fixProjectId") ?? "" });
     if (callbackParams.get("github") === "connected") {
       const agentId = callbackParams.get("agentId");
       if (agentId) setDeploymentAgentId(agentId);
@@ -1373,6 +1382,7 @@ export function Dashboard({
         );
       // A window belongs to the page it was opened on.
       if (syncedPage !== currentPage()) {
+        setFixesReturn(undefined);
         setInvestigation(undefined);
         if (syncedPage !== "#agents/create" || currentPage() !== "#agents")
           setQuickStartOpen(false);
@@ -2058,8 +2068,7 @@ export function Dashboard({
       source === "fixes" &&
       (route.name === "agent" || route.name === "finding")
     ) {
-      params.set("restartFrom", route.name);
-      params.set("restartId", route.id);
+      fixesStart(params, route);
     } else if (
       (source === "fixes" || source === "github") &&
       route.name === "workspace" &&

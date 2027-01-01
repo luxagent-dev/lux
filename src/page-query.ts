@@ -28,6 +28,10 @@ export function clearConnectionResult(query: URLSearchParams) {
   takeConnectionRestart(query);
   if (["cancelled", "failed"].includes(query.get("linear") ?? ""))
     query.delete("linear");
+  if (query.get("github") === "fixes") {
+    query.delete("github");
+    query.delete("fixProjectId");
+  }
   if (query.get("github") === "connected") {
     query.delete("github");
     query.delete("agentId");
