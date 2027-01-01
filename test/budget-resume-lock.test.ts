@@ -1,5 +1,6 @@
 // Failures: the account waits while the provider raises a paused run's budget; two
-// checks at once raise it twice; a run that was stopped meanwhile starts again; a
+// checks at once raise it twice; a run that was stopped meanwhile starts again, or
+// loses the reason why it stopped; a
 // lost answer loses the request; a refused budget or a lost session keeps the run
 // waiting; the run continues without its remaining time.
 import test from "node:test";
@@ -103,7 +104,15 @@ test("a paused run's budget is raised while the account stays free", async (t) =
       }));
     await check(stopped);
     assert.equal(raised, 1);
-    assert.equal((await read(stopped)).state, "stopping");
+    const kept = await read(stopped);
+    assert.equal(kept.state, "stopping");
+    assert.equal(kept.stopReason, "Stopped by user");
+    assert(kept.budgetPause);
+    assert(
+      !(await f.store.forRun("event", stopped)).some(({ message }) =>
+        message.startsWith("Continued"),
+      ),
+    );
     meanwhile = async () => {};
 
     // A lost answer is asked for again.
