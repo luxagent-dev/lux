@@ -145,16 +145,23 @@ const estimate = async (workspace: PostgresStore, run: Run) => {
 // The run, and the checks of its findings, which are runs of their own.
 async function costs(workspace: PostgresStore, run: Run, findings: string[]) {
   const { rows } = await workspace.query(
-    `SELECT id FROM lux_records WHERE owner=$1 AND kind='run'
+    `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
       AND data->'nativeCheck'->>'findingId'=ANY($2)`,
     [workspace.owner, findings],
   );
-  let checks: number | null = 0;
-  for (const { id } of rows) {
-    const cost = await estimate(workspace, await workspace.get("run", id));
-    checks = cost === null || checks === null ? null : checks + cost;
-  }
-  return { run: await estimate(workspace, run), checks };
+  const [own, ...checks] = await Promise.all(
+    [run, ...rows.map((row) => row.data as Run)].map((one) =>
+      estimate(workspace, one),
+    ),
+  );
+  return {
+    run: own!,
+    // One unknown cost makes the sum unknown.
+    checks: checks.reduce<number | null>(
+      (sum, cost) => (sum === null || cost === null ? null : sum + cost),
+      0,
+    ),
+  };
 }
 
 const described = publicPull.extend({
