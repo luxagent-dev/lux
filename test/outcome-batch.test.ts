@@ -223,7 +223,8 @@ test("the next minute includes open benchmarks, respecting retries and the share
   await tick();
   const budget = (await pool.query("SELECT resume_at FROM lux_outcome_budget"))
     .rows[0];
-  assert.ok(budget.resume_at > start);
+  assert.ok(budget.resume_at.getTime() >= start.getTime() + 60_000);
+  assert.equal(budget.resume_at.getTime() % 60_000, 0);
   // Make the pull due again while keeping the shared budget closed, even
   // if the real clock crosses a minute boundary between ticks.
   await pool.query(`UPDATE lux_outcome_budget SET resume_at=now()+interval '1 hour';
