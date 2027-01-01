@@ -6,6 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { pageFixture } from "./page-fixture.ts";
+import { queryWaits } from "./query-waits.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { prepareNativeFix } from "../src/native-execution.ts";
 
@@ -66,6 +67,13 @@ test("a fix check's review reads each record once", async (t) => {
     );
     assert.equal(await limit(), 12);
     assert.equal(await limit("?maxMinutes=7"), 7);
+    // A wrong choice is refused before anything is read.
+    const wrong = await queryWaits(t, () =>
+      assert.rejects(f.open(path(id) + "?maxMinutes=0")),
+    );
+    assert(
+      !wrong.statements.some((one) => one.includes("lux_launch_defaults")),
+    );
 
     // A duplicate is checked through its original, in the run that saw it.
     const copy = await finding({ status: "duplicate", duplicateOf: id });
