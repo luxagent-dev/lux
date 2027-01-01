@@ -289,13 +289,19 @@ export async function runScheduleQueue(captured: number, started = Date.now()) {
     return attempt;
   });
   // Mark all waits of a workspace, because the one that started leaves the
-  // queue. Without a hosted place there was no turn, so its place stays.
+  // queue. Without a hosted place there was no turn, so its place stays. Each
+  // turn is later than the one before, or the last in line could lose a draw
+  // against a workspace that went first.
   await database().query(
-    `UPDATE lux_schedule_waits w SET turn_at=$1 FROM (
+    `UPDATE lux_schedule_waits w SET turn_at=array_position($2,w.owner)
+       +greatest($1,(SELECT max(turn_at) FROM lux_schedule_waits)) FROM (
        SELECT owner,agent_id FROM lux_schedule_waits WHERE owner=ANY($2)
        FOR UPDATE SKIP LOCKED) free
      WHERE w.owner=free.owner AND w.agent_id=free.agent_id`,
-    [captured, [...served]],
+    [
+      captured,
+      rows.map((row) => row.owner).filter((owner) => served.has(owner)),
+    ],
   );
   return rows;
 }

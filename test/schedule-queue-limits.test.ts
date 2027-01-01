@@ -128,6 +128,10 @@ async function checkFullPlatform(t: TestContext, f: Fixture) {
       "UPDATE lux_records SET data=data||'{\"state\":\"completed\"}' WHERE kind='run' AND data->>'execution'='openai_hosted' AND data->>'state'<>'completed' RETURNING id",
     );
     assert.equal(rows.length, 2, `minute ${i}`);
+    // The first 80 came together, so any of them can be next.
+    if (i >= 40)
+      for (const w of all.slice(2 * i, 2 * i + 2))
+        assert.equal(await w.runs(), 1, `in order at minute ${i}`);
     at.now += MINUTE;
     await join(2);
   }
