@@ -1,5 +1,5 @@
 "use client";
-import { Panel, day, money } from "./benchmark-panel.tsx";
+import { BenchmarkLink, Panel, day, money } from "./benchmark-panel.tsx";
 import { useSearchParams } from "next/navigation";
 import {
   matchesBenchmark,
@@ -121,13 +121,13 @@ export default function AdminBenchmarks({ data }: { data: Benchmarks }) {
           ["Projects", "?projects"],
           ["Run history", "?runs"],
         ].map(([name, url]) => (
-          <a
+          <BenchmarkLink
             key={name}
             href={url}
             aria-current={page === name ? "page" : undefined}
           >
             {name}
-          </a>
+          </BenchmarkLink>
         ))}
       </nav>
       {page !== "PRs" || detail ? (
@@ -229,13 +229,15 @@ export default function AdminBenchmarks({ data }: { data: Benchmarks }) {
               {shown.map((r) => (
                 <div className="benchmark-row" role="row" key={r.url}>
                   <div role="cell" className="benchmark-bug">
-                    <a href={view === "verified" ? "?pr=" + r.id : r.url}>
+                    <BenchmarkLink
+                      href={view === "verified" ? "?pr=" + r.id : r.url}
+                    >
                       <b>{r.title}</b>
-                    </a>
+                    </BenchmarkLink>
                     <small>
-                      <a href={r.url}>
+                      <BenchmarkLink href={r.url}>
                         {r.repository} #{r.number}
-                      </a>
+                      </BenchmarkLink>
                     </small>
                   </div>
                   <span role="cell" className="benchmark-author">
@@ -247,7 +249,9 @@ export default function AdminBenchmarks({ data }: { data: Benchmarks }) {
                   <span role="cell" className="benchmark-run">
                     {r.run ? (
                       <>
-                        <a href={`?run=${r.run}`}>View run</a>
+                        <BenchmarkLink href={`?run=${r.run}`}>
+                          View run
+                        </BenchmarkLink>
                         <small>{money(runs.get(r.run)?.usdMicros)}</small>
                       </>
                     ) : (
