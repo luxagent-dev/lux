@@ -98,10 +98,18 @@ test(
         fixCheck: { sourceRunId: run, findingId: finding },
         state: "completed",
       });
+      const native = randomUUID();
+      const nativeData = {
+        snapshot: { project: { id: project }, agent: { mode: "vanilla" } },
+        nativeCheck: { sourceRunId: run, findingId: finding },
+        state: "completed",
+        investigation: { commit },
+      };
+      await insert("run", native, nativeData);
       const rows = [
         {
           ...marker,
-          checks: [check],
+          checks: [check, native],
           observations: [{ ...event, code }, marker.observations[1]],
         },
       ];
@@ -113,6 +121,23 @@ test(
         capture(pool, owner, [{ ...rows[0], checks: [randomUUID()] }], true),
         /Check identity mismatch/,
       );
+      await assert.rejects(
+        capture(pool, owner, [{ ...marker, run: native, observations: [] }]),
+        /Run identity mismatch/,
+      );
+      for (const invalid of [
+        { nativeCheck: { sourceRunId: randomUUID(), findingId: finding } },
+        { nativeCheck: { sourceRunId: run, findingId: randomUUID() } },
+        { fixCheck: nativeData.nativeCheck },
+      ]) {
+        const bad = randomUUID();
+        await insert("run", bad, { ...nativeData, ...invalid });
+        for (const apply of [false, true])
+          await assert.rejects(
+            capture(pool, owner, [{ ...rows[0], checks: [bad] }], apply),
+            /Check identity mismatch/,
+          );
+      }
       await capture(pool, owner, rows);
       const facts = () => query("SELECT facts FROM lux_benchmarks.runs");
       assert.deepEqual(await facts(), []);
@@ -131,9 +156,13 @@ test(
         await query("SELECT training_allowed FROM lux_benchmarks.runs"),
         [{ training_allowed: false }],
       );
-      assert.equal(
-        (await query("SELECT * FROM lux_benchmarks.checks")).length,
-        1,
+      assert.deepEqual(
+        (
+          await query(
+            "SELECT facts->>'finding' as finding FROM lux_benchmarks.checks",
+          )
+        ).map((row) => row.finding),
+        [finding, finding],
       );
       assert.equal(stored[0].facts.tokens.input, 10);
       assert.ok(!JSON.stringify(stored).includes("secret"));
