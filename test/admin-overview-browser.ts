@@ -79,8 +79,8 @@ await githubAnswers("ok");
 
 const pool = new Pool({ connectionString: url });
 await migrate(pool);
-const adminId = `user_admin_${randomUUID()}`;
-const userId = `user_${randomUUID()}`;
+const adminId = `user_token_journey_${randomUUID()}`;
+const userId = `user_token_other_${randomUUID()}`;
 // Runs from the last hour for the runs chart: two failed, one in progress.
 for (let index = 0; index < 14; index++)
   await pool.query(
@@ -163,6 +163,8 @@ const encryptionKey = randomBytes(32).toString("base64");
 const child = spawn(
   process.execPath,
   [
+    "--import",
+    "./test/openai-fixture.ts",
     "--import",
     "./test/axiom-fixture.ts",
     "--import",
@@ -364,7 +366,34 @@ try {
   const desktop: BrowserContext = await context(adminId);
   const page = await desktop.newPage();
   watch(page);
-  await page.goto(`${origin}/admin`);
+  for (const account of [adminId, userId]) {
+    const session = account === adminId ? desktop : await context(account);
+    const dashboard = account === adminId ? page : await session.newPage();
+    await dashboard.goto(origin);
+    await dashboard
+      .getByRole("button", { name: "Personal", exact: true })
+      .click();
+    const settings = dashboard.getByRole("menuitem", {
+      name: "Workspace settings",
+    });
+    await settings.waitFor();
+    const admin = dashboard.getByRole("menuitem", {
+      name: "Admin",
+      exact: true,
+    });
+    if (account === adminId) {
+      assert.equal(await admin.count(), 1);
+      assert.equal(
+        await settings.evaluate((node) => node.nextElementSibling?.textContent),
+        "Admin",
+      );
+      await admin.press("Enter");
+      await dashboard.waitForURL(`${origin}/admin`);
+    } else {
+      assert.equal(await admin.count(), 0);
+      await session.close();
+    }
+  }
   await headline(page).filter({ hasText: HEALTHY }).waitFor();
   const facts = (await page.locator(".overview-status").textContent())!;
   assert.match(
