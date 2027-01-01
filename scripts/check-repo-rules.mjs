@@ -143,6 +143,8 @@ problems.push(...repositoryMediaProblems(root, listed));
 // Agent parity: every API path the dashboard calls is an MCP operation, or is
 // listed here with the reason agents should not have it.
 const DASHBOARD_ONLY = {
+  "/workspace/profile":
+    "Only the signed-in person can change their displayed name and photo. Tokens cannot represent them here.",
   "/runs/{id}/revision": "Existing gap before this check.",
   "/deployments/github/installations/{id}": "Existing gap before this check.",
   "/integrations/github/start": "Browser OAuth redirect.",

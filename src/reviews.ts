@@ -1,6 +1,20 @@
 import { createHash } from "node:crypto";
+import {
+  readChanges,
+  postReview,
+  type ReviewChanges,
+} from "./review-changes.ts";
+import { checkBlocker } from "./review-checks.ts";
+import { verifyMergedPull } from "./fix-request.ts";
+import {
+  reviewPublications,
+  matchesPublication,
+  type PublishedPull,
+  type ReviewContext,
+} from "./review-publications.ts";
 import { oldestReviewFirst } from "./review-order.ts";
 import * as z from "zod";
+import { expiredReview } from "./expired-reviews.ts";
 import { ensure } from "./domain.ts";
 import {
   gh,
@@ -34,37 +48,35 @@ const box = z
     height: z.number().positive(),
   })
   .refine((b) => b.x + b.width <= 100 && b.y + b.height <= 100);
-const evidenceSchema = z
-  .object({
-    commit: z.string(),
-    kind: z.enum(["image", "video"]).default("video"),
-    before: https,
-    after: https,
-    summary: z.string().max(6000).default(""),
-    steps: z.array(z.string().max(6000)).max(8).default([]),
-    focus: z.object({ before: box, after: box }).optional(),
-    moments: z
-      .array(
-        z.object({
-          time: z.number().min(0).max(86400),
-          label: z.string().trim().min(1).max(80),
-        }),
-      )
-      .max(8)
-      .optional(),
-    examples: z
-      .array(
-        z.object({
-          kind: z.enum(["image", "video"]),
-          src: https,
-          description: z.string().trim().min(1).max(6000),
-        }),
-      )
-      .min(1)
-      .max(8)
-      .optional(),
-  })
-  .refine((v) => v.kind !== "image" || v.focus);
+const evidenceSchema = z.object({
+  commit: z.string(),
+  kind: z.enum(["image", "video"]).default("video"),
+  before: https,
+  after: https,
+  summary: z.string().max(6000).default(""),
+  steps: z.array(z.string().max(6000)).max(8).default([]),
+  focus: z.object({ before: box, after: box }).optional(),
+  moments: z
+    .array(
+      z.object({
+        time: z.number().min(0).max(86400),
+        label: z.string().trim().min(1).max(80),
+      }),
+    )
+    .max(8)
+    .optional(),
+  examples: z
+    .array(
+      z.object({
+        kind: z.enum(["image", "video"]),
+        src: https,
+        description: z.string().trim().min(1).max(6000),
+      }),
+    )
+    .min(1)
+    .max(8)
+    .optional(),
+});
 export function reviewEvidence(body: string | undefined, sha: string) {
   try {
     const value = evidenceSchema.parse(
@@ -75,6 +87,25 @@ export function reviewEvidence(body: string | undefined, sha: string) {
     return null;
   }
 }
+// Conversation already has a commit-bound comparison. ReviewMarkdown
+// supports lists but not GitHub tables or collapsible sections.
+export function reviewDescription(body: string | null | undefined) {
+  if (body == null) return;
+  const prose = body
+    .split("<!-- lux-details -->", 1)[0]!
+    .replace(
+      /<!-- lux-comparison -->[\s\S]*?(?:<!-- \/lux-comparison -->|$)/,
+      "",
+    )
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, "")
+    .split(/^## Evidence\s*$|^```patch-review/m, 1)[0]!
+    .trim();
+  if (!body.includes("<!-- lux-comparison -->")) return prose;
+  return prose
+    .replace(/^\| Check \| Result \|\r?\n\| --- \| --- \|\r?\n/m, "")
+    .replace(/^\| ([^|\r\n]+) \| (Passed|Failed) \|$/gm, "- $1 — $2")
+    .replace(/(\r?\n){3,}/g, "\n\n");
+}
 export type ReviewEvidence = NonNullable<ReturnType<typeof reviewEvidence>>;
 export type Review = {
   id: string;
@@ -83,7 +114,28 @@ export type Review = {
   createdAt?: string;
   url: string;
   draft: boolean;
+  mergeBlocker?: string;
+  mergeIssue?: "checks_failed" | "checks_running" | "conflicts";
+  checked?: boolean;
+  canWrite?: boolean;
+  canApprove?: boolean;
+  mergeReady?: boolean;
+  checksPassed?: boolean;
+  checks?: { total: number; items: { name: string; state: string }[] };
+  description?: string;
+  commits?: number;
+  reviewers?: string[];
+  conflicts?: boolean;
+  branch?: string;
+  files?: number;
+  additions?: number;
+  deletions?: number;
+  changes?: ReviewChanges;
   author?: string;
+  publication?: Partial<ReviewContext> & {
+    findingId: string;
+    current: boolean;
+  };
   evidence: ReviewEvidence | null;
 };
 export type ReviewFeed = {
@@ -91,6 +143,10 @@ export type ReviewFeed = {
   targetBranch: string;
   bugs: Review[];
   hasMore: boolean;
+  stale?: { id: string; draft: boolean; findingId: string; message: string };
+  closed?: { id: string; merged: boolean; findingId: string };
+  // The link is present only once GitHub confirms the pull request.
+  expired?: { id: string; url?: string };
 };
 // Repositories this process recently confirmed in an installation. Media
 // files and range requests reuse a check made in the last minute.
@@ -123,9 +179,113 @@ export async function reviewGithub(
   const api = githubClient(token);
   return { api, token };
 }
+async function readChecks(
+  api: GithubRequest,
+  root: string,
+  input: { sha: string },
+) {
+  const [checks, status] = await Promise.all([
+    api(`${root}/commits/${input.sha}/check-runs?per_page=100`).then((value) =>
+      gh.checkRuns.parse(value),
+    ),
+    api(`${root}/commits/${input.sha}/status?per_page=100`).then((value) =>
+      gh.status.parse(value),
+    ),
+  ]);
+  const passed =
+    checks.total_count === checks.check_runs.length &&
+    checks.total_count <= 100 &&
+    status.total_count <= 100 &&
+    (checks.check_runs.some(
+      (c) => c.status === "completed" && c.conclusion === "success",
+    ) ||
+      (status.total_count > 0 && status.state === "success")) &&
+    checks.check_runs.every(
+      (c) =>
+        c.status === "completed" &&
+        ["success", "neutral", "skipped"].includes(c.conclusion ?? ""),
+    ) &&
+    (!status.total_count || status.state === "success");
+  return {
+    passed,
+    blocker: passed ? undefined : checkBlocker(checks, status),
+    total: checks.total_count + status.total_count,
+    items: [
+      ...checks.check_runs.flatMap((run) =>
+        run.name
+          ? [
+              {
+                name: run.name,
+                state:
+                  run.status === "completed"
+                    ? (run.conclusion ?? "unknown")
+                    : run.status,
+              },
+            ]
+          : [],
+      ),
+      ...(status.statuses ?? []).map(({ context, state }) => ({
+        name: context,
+        state,
+      })),
+    ],
+  };
+}
+
+async function passingChecks(
+  api: GithubRequest,
+  root: string,
+  input: { sha: string },
+) {
+  return (await readChecks(api, root, input)).passed;
+}
+
+function mergeAllowed(pr: z.infer<typeof gh.pull>) {
+  return pr.mergeable === true && pr.mergeable_state === "clean";
+}
+
+const expiredFeed = (
+  input: { repository: string; number?: number },
+  url?: string,
+): ReviewFeed => ({
+  repository: input.repository,
+  targetBranch: "",
+  bugs: [],
+  hasMore: false,
+  expired: { id: String(input.number), ...(url && { url }) },
+});
+
+// Someone who can't open the pull request still learns that its review expired
+// in their own workspace, without a link. A merged fix waits for no review.
+export async function searchReviews(
+  store: PostgresStore,
+  input: z.infer<typeof reviewSearchSchema>,
+) {
+  try {
+    const { api } = await reviewGithub(store, {
+      installationId: input.installationId,
+      repository: input.repository,
+    });
+    return await listReviews(api, input, store);
+  } catch (error) {
+    if (
+      input.number &&
+      (await expiredReview(store, input.repository, input.number))?.merged ===
+        false
+    ) {
+      const [record] = (
+        await reviewPublications(store, input.repository, [input.number])
+      ).values();
+      if (!record) return expiredFeed(input);
+    }
+    throw error;
+  }
+}
+
 export async function listReviews(
   api: GithubRequest,
   raw: unknown,
+  store?: PostgresStore,
 ): Promise<ReviewFeed> {
   const input = reviewSearchSchema.parse(raw),
     root = `/repos/${input.repository}`;
@@ -139,7 +299,7 @@ export async function listReviews(
   if (input.number && !pulls.some((pr) => pr.number === input.number)) {
     const pr = gh.pull.parse(await api(`${root}/pulls/${input.number}`));
     ensure(
-      pr.state === "open" &&
+      (pr.state === "open" || (store && pr.state === "closed")) &&
         pr.base.ref === repo.default_branch &&
         pr.base.repo.full_name.toLowerCase() === input.repository.toLowerCase(),
       "This pull request is not in this review queue.",
@@ -147,11 +307,190 @@ export async function listReviews(
     );
     pulls.unshift(pr);
   }
+  const publications =
+    store &&
+    (await reviewPublications(
+      store,
+      input.repository,
+      pulls.map((p) => p.number),
+    ));
+  const requested = pulls.find((pr) => pr.number === input.number);
+  const record = requested && publications?.get(requested.number);
+  if (
+    record &&
+    requested?.state === "closed" &&
+    matchesPublication(record, requested)
+  ) {
+    return {
+      repository: input.repository,
+      targetBranch: repo.default_branch,
+      bugs: [],
+      hasMore: false,
+      closed: {
+        id: String(requested.number),
+        merged: !!requested.merged,
+        findingId: record.finding_id,
+      },
+    };
+  }
+  if (store && requested && !record) {
+    const expired = await expiredReview(
+      store,
+      input.repository,
+      requested.number,
+    );
+    if (expired) {
+      const confirmed =
+        requested.head.ref === expired.branch &&
+        requested.base.repo.full_name.toLowerCase() ===
+          input.repository.toLowerCase();
+      // It no longer waits for a review, so its status matters, not the expiry.
+      if (confirmed && requested.state === "closed")
+        return {
+          repository: input.repository,
+          targetBranch: repo.default_branch,
+          bugs: [],
+          hasMore: false,
+          closed: {
+            id: String(requested.number),
+            merged: !!requested.merged,
+            findingId: expired.findingId,
+          },
+        };
+      return expiredFeed(input, confirmed ? requested.html_url : undefined);
+    }
+  }
+  const eligible = publications
+    ? pulls.filter(
+        (pr) =>
+          pr.state === "open" &&
+          pr.base.ref === repo.default_branch &&
+          pr.base.repo.full_name.toLowerCase() ===
+            input.repository.toLowerCase() &&
+          matchesPublication(publications.get(pr.number), pr),
+      )
+    : pulls;
+  // A direct lookup can identify the published PR after a push. Never
+  // attach the old comparison or admit it to the queue as a result.
+  if (
+    record &&
+    requested &&
+    eligible.includes(requested) &&
+    record.commit_sha !== requested.head.sha
+  ) {
+    return {
+      repository: input.repository,
+      targetBranch: repo.default_branch,
+      bugs: [],
+      hasMore: false,
+      stale: {
+        id: String(requested.number),
+        draft: Boolean(requested.draft),
+        findingId: record.finding_id,
+        message: "The commit changed since Lux published this fix.",
+      },
+    };
+  }
+  if (publications && input.number)
+    ensure(
+      eligible.some((pr) => pr.number === input.number),
+      "This pull request is not in this review queue.",
+      404,
+    );
+  let detail: Partial<Review> = {};
+  if (record && requested) {
+    // List responses omit mergeability, line totals and changed file counts.
+    const pr = gh.pull.parse(await api(`${root}/pulls/${requested.number}`));
+    ensure(
+      matchesPublication(record, pr) &&
+        pr.state === "open" &&
+        pr.base.ref === repo.default_branch &&
+        pr.base.repo.full_name.toLowerCase() ===
+          input.repository.toLowerCase() &&
+        pr.head.sha === record.commit_sha &&
+        (!input.changes || input.changes.sha === pr.head.sha),
+      "This pull request changed. Refresh the review.",
+      409,
+    );
+    Object.assign(requested, pr);
+    const canWrite =
+      !!repo.permissions?.push && !repo.archived && !repo.disabled;
+    const [checks, login, changes] = await Promise.all([
+      readChecks(api, root, pr.head).catch(() => undefined),
+      canWrite && !pr.draft
+        ? api("/user")
+            .then((value) => gh.user.parse(value).login)
+            .catch(() => undefined)
+        : undefined,
+      input.changes
+        ? readChanges(api, root, pr, input.changes.page)
+        : undefined,
+    ]);
+    const checksPassed = checks?.passed;
+    let mergeBlocker: string | undefined;
+    let mergeIssue: Review["mergeIssue"];
+    if (repo.archived) mergeBlocker = "This repository is archived.";
+    else if (repo.disabled) mergeBlocker = "GitHub disabled this repository.";
+    else if (!canWrite) mergeBlocker = "GitHub write access is required.";
+    else if (!reviewEvidence(pr.body ?? undefined, pr.head.sha))
+      mergeBlocker = "No comparison for this commit.";
+    else if (!pr.draft) {
+      if (repo.allow_squash_merge === undefined)
+        mergeBlocker =
+          "GitHub hasn’t confirmed whether squash merges are allowed.";
+      else if (!repo.allow_squash_merge)
+        mergeBlocker = "Squash merges are disabled. Merge on GitHub.";
+      else if (pr.mergeable === false) {
+        mergeIssue = "conflicts";
+        mergeBlocker = "Resolve conflicts on GitHub.";
+      } else if (!checksPassed) {
+        mergeIssue = checks?.blocker?.mergeIssue;
+        mergeBlocker =
+          checks?.blocker?.mergeBlocker ?? "GitHub checks are unavailable.";
+      } else if (!mergeAllowed(pr)) {
+        if (pr.mergeable_state === "behind")
+          mergeBlocker = "This branch is behind the target branch.";
+        else if (pr.mergeable_state === "blocked")
+          mergeBlocker = "GitHub’s branch rules prevent this merge.";
+        else
+          mergeBlocker =
+            "GitHub hasn’t confirmed whether this branch can merge.";
+      }
+    }
+    detail = {
+      checked: true,
+      canWrite,
+      canApprove:
+        !!login && login.toLowerCase() !== pr.user.login.toLowerCase(),
+      mergeBlocker,
+      mergeIssue,
+      mergeReady: !pr.draft && !mergeBlocker,
+      checksPassed,
+      checks: checks && { total: checks.total, items: checks.items },
+      description: reviewDescription(pr.body),
+      commits: pr.commits,
+      reviewers: pr.requested_reviewers && [
+        ...pr.requested_reviewers.map(({ login }) => login),
+        ...(pr.requested_teams ?? []).map(({ slug }) => "@" + slug),
+      ],
+      conflicts: pr.mergeable == null ? undefined : !pr.mergeable,
+      branch: pr.head.ref,
+      files: pr.changed_files,
+      additions: pr.additions,
+      deletions: pr.deletions,
+      changes,
+    };
+  }
   return {
     repository: input.repository,
     targetBranch: repo.default_branch,
     hasMore,
-    bugs: pulls
+    bugs: eligible
+      .filter(
+        (pr) =>
+          !publications ||
+          publications.get(pr.number)?.commit_sha === pr.head.sha,
+      )
       .map((pr) => ({
         id: String(pr.number),
         title: pr.title,
@@ -159,16 +498,48 @@ export async function listReviews(
         createdAt: pr.created_at,
         url: `https://github.com/${input.repository}/pull/${pr.number}`,
         draft: Boolean(pr.draft),
+        ...(record && requested === pr && detail),
         author: pr.user.login,
+        ...(publications && {
+          publication: {
+            findingId: publications.get(pr.number)!.finding_id,
+            project: publications.get(pr.number)!.project,
+            severity: publications.get(pr.number)!.severity,
+            current: publications.get(pr.number)!.commit_sha === pr.head.sha,
+          },
+        }),
         evidence: reviewEvidence(pr.body ?? undefined, pr.head.sha),
       }))
-      .filter((pr: Review) => pr.evidence !== null)
+      .filter((pr: Review) => pr.publication || pr.evidence !== null)
       .sort(oldestReviewFirst),
   };
 }
-export async function decideReview(api: GithubRequest, raw: unknown) {
-  const input = reviewDecisionSchema.parse(raw),
-    root = `/repos/${input.repository}`;
+export async function decideReview(
+  api: GithubRequest,
+  raw: unknown,
+  store?: PostgresStore,
+) {
+  const input = reviewDecisionSchema.parse(raw);
+  const { message, merged } = store
+    ? await store.withLock(`review:${input.repository}:${input.number}`, () =>
+        applyReviewDecision(api, input, store),
+      )
+    : await applyReviewDecision(api, input);
+  // Verification takes the account lock and rechecks the publication.
+  // Release the pull request's connection before starting that transaction.
+  const verification =
+    store &&
+    merged &&
+    (await verifyMergedPull(store, input.repository, merged));
+  return { message, ...(verification && { verification }) };
+}
+
+async function applyReviewDecision(
+  api: GithubRequest,
+  input: z.infer<typeof reviewDecisionSchema>,
+  store?: Pick<PostgresStore, "owner" | "query">,
+): Promise<{ message: string; merged?: PublishedPull }> {
+  const root = `/repos/${input.repository}`;
   const [repo, pr] = await Promise.all([
     api(root).then((value) => gh.repository.parse(value)),
     api(`${root}/pulls/${input.number}`).then((value) => gh.pull.parse(value)),
@@ -180,18 +551,90 @@ export async function decideReview(api: GithubRequest, raw: unknown) {
   );
   ensure(
     pr.head.sha === input.sha &&
+      (!input.targetBranch || input.targetBranch === pr.base.ref) &&
       pr.base.ref === repo.default_branch &&
       pr.base.repo.full_name.toLowerCase() === input.repository.toLowerCase(),
     "This pull request changed. Refresh the queue before you review it.",
     409,
   );
+  const publication =
+    store &&
+    (await reviewPublications(store, input.repository, [input.number])).get(
+      input.number,
+    );
+  if (store)
+    ensure(
+      matchesPublication(publication, pr),
+      "This pull request is not in this review queue.",
+      404,
+    );
+  if (store)
+    ensure(
+      publication?.commit_sha === input.sha,
+      "Refresh the queue. The published commit changed.",
+      409,
+    );
+  if (input.action === "ready") {
+    ensure(
+      publication &&
+        publication.commit_sha === input.sha &&
+        pr.state === "open" &&
+        pr.draft &&
+        pr.node_id &&
+        reviewEvidence(pr.body ?? undefined, input.sha),
+      "Refresh the queue. Only a current draft with evidence can be marked ready.",
+      409,
+    );
+    const result = z
+      .object({
+        data: z
+          .object({
+            markPullRequestReadyForReview: z
+              .object({
+                pullRequest: z.object({
+                  id: z.string(),
+                  isDraft: z.boolean(),
+                  headRefOid: z.string(),
+                }),
+              })
+              .nullish(),
+          })
+          .nullish(),
+        errors: z.array(z.unknown()).optional(),
+      })
+      .parse(
+        await api("/graphql", "POST", {
+          query:
+            "mutation Ready($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { id isDraft headRefOid } } }",
+          variables: { id: pr.node_id },
+        }),
+      );
+    const ready = result.data?.markPullRequestReadyForReview?.pullRequest;
+    ensure(
+      !result.errors?.length &&
+        ready &&
+        !ready.isDraft &&
+        ready.id === pr.node_id,
+      "GitHub could not mark this draft ready. Check your repository access.",
+      403,
+    );
+    ensure(
+      ready.headRefOid === input.sha,
+      "The commit changed. Refresh the queue before reviewing it.",
+      409,
+    );
+    return {
+      message: "Marked pull request #" + pr.number + " ready for review.",
+    };
+  }
   const message =
     input.action === "merge"
       ? `Merged pull request #${input.number} to ${repo.default_branch}.`
       : input.action === "deny"
         ? `Closed pull request #${input.number}.`
         : `Posted change request on pull request #${input.number}.`;
-  if (input.action === "merge" && pr.merged) return { message };
+  if (input.action === "merge" && pr.merged)
+    return { message, merged: { ...pr, repositoryId: repo.id } };
   if (input.action === "deny" && pr.state === "closed" && !pr.merged)
     return { message };
   ensure(pr.state === "open", "This pull request is no longer open.", 409);
@@ -201,28 +644,14 @@ export async function decideReview(api: GithubRequest, raw: unknown) {
       "A ready PR with matching before and after evidence is required.",
       409,
     );
-    const [checks, status] = await Promise.all([
-      api(`${root}/commits/${input.sha}/check-runs?per_page=100`).then(
-        (value) => gh.checkRuns.parse(value),
-      ),
-      api(`${root}/commits/${input.sha}/status?per_page=100`).then((value) =>
-        gh.status.parse(value),
-      ),
-    ]);
     ensure(
-      checks.total_count <= 100 &&
-        status.total_count <= 100 &&
-        (checks.check_runs.some(
-          (c) => c.status === "completed" && c.conclusion === "success",
-        ) ||
-          (status.total_count > 0 && status.state === "success")) &&
-        checks.check_runs.every(
-          (c) =>
-            c.status === "completed" &&
-            ["success", "neutral", "skipped"].includes(c.conclusion ?? ""),
-        ) &&
-        (!status.total_count || status.state === "success"),
+      await passingChecks(api, root, input),
       "All commit checks must pass before merge. Open GitHub if the check list is too large.",
+      409,
+    );
+    ensure(
+      !store || mergeAllowed(pr),
+      "Check branch rules and merge status on GitHub.",
       409,
     );
     // shortcut: Use squash merges; add other methods when a repository requires them.
@@ -231,6 +660,7 @@ export async function decideReview(api: GithubRequest, raw: unknown) {
       "This repository does not allow squash merges. Merge on GitHub.",
       409,
     );
+    const requestedAt = new Date().toISOString();
     const result = gh.merge.parse(
       await api(`${root}/pulls/${input.number}/merge`, "PUT", {
         sha: input.sha,
@@ -242,10 +672,21 @@ export async function decideReview(api: GithubRequest, raw: unknown) {
       "GitHub did not merge this PR. Check its reviews, branch rules, or merge queue on GitHub.",
       409,
     );
+    return {
+      message,
+      merged: {
+        ...pr,
+        repositoryId: repo.id,
+        merged_at: requestedAt,
+        merge_commit_sha: result.sha,
+      },
+    };
   } else if (input.action === "deny")
     await api(`${root}/pulls/${input.number}`, "PATCH", { state: "closed" });
   else {
     const marker = `<!-- lux-review:${createHash("sha256").update(input.requestId).digest("hex")} -->`;
+    if (input.action !== "changes")
+      return postReview(api, root, pr, input, marker);
     const body = `Changes requested for commit ${input.sha}:\n\n${input.feedback}\n\n${marker}`;
     const [user, comments] = await Promise.all([
       api("/user").then((value) => gh.user.parse(value)),

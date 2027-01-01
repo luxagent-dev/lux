@@ -1,3 +1,4 @@
+import { ConfirmAction } from "./confirmation.tsx";
 import { ReadError, useRead } from "./read-error.tsx";
 import { workspaceApi } from "./workspace-api.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -221,26 +222,29 @@ export function WorkspaceAuditDialog({
                   Generate signing key
                 </Button>
                 {delivery?.configured ? (
-                  <Button
-                    disabled={phase !== "ready"}
-                    onClick={() => {
-                      if (
-                        window.confirm(
-                          "Disconnect audit delivery? Lux keeps audit history for 400 days.",
-                        )
-                      )
-                        void act(async () => {
-                          await request(
-                            "/api/workspace/audit/stream",
-                            "DELETE",
-                          );
-                          await refreshDelivery();
-                          await load();
-                        });
+                  <ConfirmAction
+                    destructive
+                    title={`Disconnect audit delivery?`}
+                    description={`Lux keeps audit history for 400 days.`}
+                    action="Disconnect"
+                    onConfirm={() => {
+                      void act(async () => {
+                        await request("/api/workspace/audit/stream", "DELETE");
+                        await refreshDelivery();
+                        await load();
+                      });
                     }}
                   >
-                    Disconnect audit delivery
-                  </Button>
+                    {(ask) => (
+                      <Button
+                        disabled={phase !== "ready"}
+                        type="button"
+                        onClick={ask}
+                      >
+                        Disconnect audit delivery
+                      </Button>
+                    )}
+                  </ConfirmAction>
                 ) : null}
               </div>
             </form>

@@ -185,6 +185,16 @@ try {
     }
     await restart.close();
     const page = await context.newPage();
+    // React schedules its renders with messages. Hold them to act as a slow page.
+    await page.addInitScript(() => {
+      const post = MessagePort.prototype.postMessage;
+      MessagePort.prototype.postMessage = function (message: unknown) {
+        const send = () => post.call(this, message);
+        if (document.documentElement.hasAttribute("data-slow-render"))
+          setTimeout(send, 200);
+        else send();
+      };
+    });
     await page.goto(app.origin + `/#agent/${agent.id}`);
     const dialog = page.getByRole("dialog");
     const fixes = page.getByRole("button", { name: /^Automatic fixes/ });
@@ -205,6 +215,10 @@ try {
       await dialog
         .getByRole("button", { name: "Save", exact: true })
         .press("Enter");
+      await page
+        .getByRole("alertdialog")
+        .getByRole("button", { name: "Save settings", exact: true })
+        .click();
       return saved;
     };
     await fixes.filter({ hasText: /Off|On/ }).waitFor();
@@ -410,6 +424,13 @@ try {
       .getByRole("combobox", { name: "Repository" })
       .selectOption("acme/shop");
     fail = true;
+    const slowRender = (on: boolean) =>
+      page.evaluate(
+        (on) =>
+          document.documentElement.toggleAttribute("data-slow-render", on),
+        on,
+      );
+    await slowRender(true);
     assert.equal((await save()).status(), 409);
     await dialog
       .getByRole("alert")
@@ -419,6 +440,7 @@ try {
       .getByRole("button", { name: "Save", exact: true })
       .and(page.locator(":enabled:focus"))
       .waitFor();
+    await slowRender(false);
     await audit("access-error");
     fail = false;
     // At the maximum, Tab in either direction continues from the stepper.

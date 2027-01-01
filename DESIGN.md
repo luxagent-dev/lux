@@ -68,9 +68,11 @@ The two lines at the end of the homepage also have their own: `#7d7a74` and `#f2
 | Merged pull request                      | `#ab7df8` | `merged`  |
 | Needs a look, not broken                 | `#e08f35` | `warning` |
 
+The enabled **Merge** button in a fix review uses the green merge button tokens with white text. It turns neutral when disabled. Use a single green check for **Ready to merge**.
+
 **C5.** Blue `#5fb4e3` (`accent`) and gold `#edc26b` (`highlight`) are brand accents. Blue is for keyboard focus and the hero. Gold is for the hero, and for one small highlight in a section, such as a label on one card. In the hero, gold is code with a bug and blue is its fix. Neither may show a status, a severity, or a chart series, except gold may identify active work and fix verification in dashboard findings (D3a). Use a semantic token for that purpose with a contrast-safe light-theme value; do not reuse the brand token elsewhere.
 
-**C6.** Severity must stay neutral gray and have a word. Use the four-cell severity grid (D3a), `SeverityMark` in [web/severity-mark.tsx](web/severity-mark.tsx), on public pages too; do not color its cells or use it to represent workflow state.
+**C6.** Except on individual runs (D11), severity must stay neutral gray and have a word. Use the four-cell severity grid (D3a), `SeverityMark` in [web/severity-mark.tsx](web/severity-mark.tsx), on public pages too; do not color its cells or use it to represent workflow state.
 
 **C7.** Color must never be the only signal. Put a word, an icon, or a sign (+ or −) beside it.
 
@@ -261,15 +263,45 @@ For guides, docs, policies, and any other page people read. Values marked **new*
 - **Labels:** the status mark must expose its exact workflow name on hover and keyboard focus, and to screen readers. In the inbox and search results, each workflow mark takes keyboard focus independently. Focusing it shows its label without opening or selecting the finding. A tooltip contains the name only, not a duplicate dot, glyph, explanatory badge, or colored background. On touch, make the text available without hover. Never change row selection or the status merely for reading a label. Preserve unread marks and existing keyboard and bulk-selection behavior.
 - **Reference review:** compare the resulting pane to the approved geometry, then verify light/dark themes, narrow widths, long titles, status customizations, accessibility and reduced-motion behavior before considering the design shipped. Keep the state name visible next to the mark in headers.
 
-**D4.** The sidebar must have a workspace menu that holds Settings, and round search and new-run buttons. Projects are a group that folds. The main content must sit in a rounded panel on a darker frame (`--console-backdrop`). Phones have no frame, and a tab bar instead of the sidebar.
+**D4.** The sidebar must have a workspace menu that holds Settings, and round search and new-run buttons. Keep the current collapsible group and its label when changing a content view. The main content must sit in a rounded panel on a darker frame (`--console-backdrop`). Phones have no frame, and a tab bar instead of the sidebar.
 
 **D5.** Search must be its own page, opened by the round search button and by `/`. Its field is one line across the top of the panel, without a box. Under it are the type filters, and one filter menu on the right, as in Findings (D3). Results are grouped by type in the rows of the findings list, with the matching words marked. Before anyone types, there is nothing under the filters. The text cursor shows focus in the field. When someone gets there with a key, the line under it is also the 2px blue of A1.
 
 **D6.** Lengths in the dashboard are multiples of `--u`, the size the homepage gives one `rem` in the same window. Text uses `--text-console`, `--text-menu`, `--text-title`, `--text-page` or `--text-answer`, and `--text-xs` for a label. Corners use the `--radius-*` tokens. Buttons, menus, selects and inputs come from `web/arc`, and icons from [web/icons.tsx](web/icons.tsx).
 
-**D7.** Every window in the dashboard must use `DialogFrame` from [web/ui.tsx](web/ui.tsx), which has the title and the close button. Two windows are exceptions: search ([web/palette.tsx](web/palette.tsx)), which has only its field, and the Settings sheet on phones ([web/app.tsx](web/app.tsx)), which closes with the word "Close". The close button's square must be `2.125 × --u`, or `1.75 × --u` up to 900px, and its X must sit on the window's right padding, level with the title. Below 1024px and on touch screens, the button must answer to 44px around the square, which meets A3, and the extra room must not be drawn. A window opened without the keyboard must show no focus outline on the close button and no "Close" label. Opened with the keyboard, it must show both, unless the window starts in a field. A panel that closes with an X, as in Reviews, must use the same button, `CloseButton`.
+**D7.** A window in the dashboard is a [`DialogFrame`](#shared-components), and a panel that closes with an X, as in Reviews, uses the same `CloseButton`. Two windows draw their own heading: search ([web/palette.tsx](web/palette.tsx)), which has only its field, and the Settings sheet on phones ([web/app.tsx](web/app.tsx)), which closes with the word "Close". If a window needs a look that `DialogFrame` doesn't have, add it there for every window.
 
-**D8.** A window's own padding is the only space above and below what it shows: its first and last items must add none. A title too long for the window must break. Help text under a field must be `.hint` or the `description` of a Kumo field, which look the same. Field labels must use `--font-weight-medium`.
+**D8.** A window's own padding is the only space above and below what it shows: its first and last items must add none. Help text under a field must be `.hint` or the `description` of a Kumo field, which look the same. Field labels must use `--font-weight-medium`.
+
+### Shared components
+
+Each has a folder with its code, its styles and an example.
+
+<!-- components: written by scripts/check-design.mjs -->
+
+| Component                              | For                                                                       | Example                                                  |
+| -------------------------------------- | ------------------------------------------------------------------------- | -------------------------------------------------------- |
+| [`DialogFrame`](web/dialog/dialog.tsx) | Every window: its title, its close button, what it shows and its actions. | [`/design?screen=dialog`](web/dialog/dialog.example.tsx) |
+| [`CloseButton`](web/dialog/dialog.tsx) | The small X of every window and panel. Name what it closes in aria-label. | [`/design?screen=dialog`](web/dialog/dialog.example.tsx) |
+
+<!-- /components -->
+
+### Runs and Reviews
+
+**D9. Lists.** Put a compact heading above a full-width table. When views share a page, underline the active tab and put the count beside its label where it helps people choose a view. Keep search, scope, filters and any refresh action in one toolbar. Align the heading, search field and first column. Use one column layout across groups, including rows with missing values (L6–L8). Use the dashboard type scale and icons (D6). Pair status and severity marks with readable labels. Keep routine completion quiet.
+
+**D10. Navigation.** Give the row title and any pull request separate links. People must be able to open either in a new tab. Preserve native scrolling and browser history. On phones, keep the title, state and outcome together as columns wrap or stack. Give the detail screen a way back to the same filtered list and scroll position.
+
+**D11. Details.** On individual runs, use the same fixed-width icon and severity word in the list, filter and open report. Use a danger circle for critical, a warning triangle for high, an information circle for medium and a circled minus for low. Keep the title, state and supporting facts close together. Lead with the finding or change. Show evidence only when available. Label comparisons, keep logs collapsed and omit empty sections and their controls. Show decision actions only when the item’s state and the person’s permissions allow them.
+
+These examples illustrate the patterns. Use the fields and actions the product supports.
+
+- **Runs history.** Group runs by day under Run, Project, Type, Status, Outcome, Duration and Started. A checkout verification can have status “Completed” and outcome “Bug still present”. For a failed run, show the saved stop reason when there is no result. Use a dash if neither is available. Keep type, status and outcome independently filterable. Align durations and start times across days.
+- **Run detail.** Put status beside the run title, with timing and cost below. Keep “Run again” secondary. Use Findings, Activity, Logs and Details tabs. Keep Logs available even when there are no findings. Show a lone finding directly. For several, keep the list beside the selected finding on desktop. At ten findings, add search and a severity filter. Link repeated requests to their individual records. A cart bug might have paired screenshots or a recording, followed by reproduction steps.
+- **Reviews queue.** Align Pull request, Author, Evidence and Opened. A draft pull request can have a video, a before-and-after comparison or missing evidence. Keep its title link separate from its pull request number.
+- **Review detail.** For a duplicate charge, compare payment history before and after the fix when both captures are available. Put the summary, steps, commit, target branch and pull request link in the details panel. Keep navigation between reviews separate from decisions such as “Request changes” and “Mark ready”.
+
+**Check the result.** At the [checklist](#checklist) widths, measure title edges and compare each column with its heading across groups, long names, missing values and selection changes. Check that the document’s scroll width fits its client width. Tab to the title and pull request separately and verify each destination. Open a detail with Enter and return with Back. Verify the selected tab, filters, focus and scroll position. Repeat with and without evidence and decision permissions. Check that hidden controls leave no gaps or keyboard stops.
 
 ## Do and don't
 

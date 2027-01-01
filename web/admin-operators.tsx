@@ -15,7 +15,8 @@ import {
   type OperatorRole,
 } from "../src/operator-inputs.ts";
 import { adminRequest, type AdminRequest } from "./admin-form.tsx";
-import { DialogFrame, LocalDate } from "./ui.tsx";
+import { LocalDate } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 
 type Person = Operators["admins"][number];
 type Match = { userId: string; email: string; name: string | null };

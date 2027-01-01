@@ -1,3 +1,5 @@
+import { middayTimeZone } from "./midday-time-zone.ts";
+import { installLinearFixture } from "./linear-fixture.ts";
 import { openSetting } from "./settings-page.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -8,6 +10,7 @@ import { chromium, type Page } from "playwright";
 import { clerkBuildFixture } from "./clerk-build-fixture.ts";
 import { createHostedHTTPFixture } from "./hosted-http-fixture.ts";
 import { performanceDatabase } from "./performance-database.ts";
+import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
 import { auditAccountPage } from "./account-page-audit.ts";
 import { checkPage } from "./ui-audit.ts";
 import { digest } from "../src/secrets.ts";
@@ -89,7 +92,10 @@ try {
     });
   const clerk = clerkBuildFixture();
   const signedIn = async (sub: string) => {
-    const context = await browser.newContext({ deviceScaleFactor: 2 });
+    const context = await browser.newContext({
+      deviceScaleFactor: 2,
+      timezoneId: middayTimeZone(),
+    });
     await context.route(`${clerk.issuer}/**`, async (route) => {
       await externalSDK;
       await route.abort();
@@ -127,15 +133,47 @@ try {
           .evaluate((el) => el.scrollIntoView({ block: "start" }));
       for (const colorScheme of ["light", "dark"] as const) {
         await page.emulateMedia({ colorScheme });
+        if (name === "agent-access")
+          await page.waitForFunction(
+            (mode) => document.documentElement.dataset.mode === mode,
+            colorScheme,
+          );
         const report = await checkPage(page, policy);
         const file = `${output}/${name}-${width}-${colorScheme}`;
-        await writeFile(`${file}.json`, JSON.stringify(report, null, 2));
-        await page.screenshot({ path: `${file}.png`, fullPage: true });
-        assert.deepEqual(
-          report.findings,
-          [],
-          `${name} ${width} ${colorScheme}`,
+        // The checker sees the active tab's animated background as an
+        // overlap. Measure the rendered tab and retain the raw report too.
+        const measured = [];
+        const remaining = new Set(report.findings);
+        for (const finding of report.findings) {
+          if (
+            name !== "agent-access" ||
+            width !== 390 ||
+            finding.rule !== "text-contrast" ||
+            finding.status !== "unresolved" ||
+            !finding.actual.includes("overlapped")
+          )
+            continue;
+          const tab = page.locator(finding.selector);
+          if (
+            !(await tab.evaluate((el) =>
+              el.matches(
+                '.arc-sections a[href="#workspace/agent-access"][aria-current="page"]:has(> .settings-indicator)',
+              ),
+            ))
+          )
+            continue;
+          const proof = await reviewUnmeasuredContrast(page, [finding]);
+          assert.equal(proof.length, 1);
+          assert(proof[0]!.ratio >= finding.requiredContrastRatio);
+          measured.push(...proof);
+          remaining.delete(finding);
+        }
+        await writeFile(
+          `${file}.json`,
+          JSON.stringify({ ...report, measured }, null, 2),
         );
+        await page.screenshot({ path: `${file}.png`, fullPage: true });
+        assert.deepEqual([...remaining], [], `${name} ${width} ${colorScheme}`);
       }
     }
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -328,6 +366,10 @@ try {
   await audit(page, "agent-access", "Standing approvals");
   await page.getByRole("button", { name: "Turn off", exact: true }).click();
   await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Turn off", exact: true })
+    .click();
+  await page
     .getByRole("heading", { name: "Standing approvals", exact: true })
     .waitFor({ state: "detached" });
   assert.equal((await invite(agent, "ed@example.test")).status, 403);
@@ -372,9 +414,9 @@ try {
   assert.match(created.result.token, /^lux_/);
   checks.push("Denials stick; tokens stay within the agent's permissions");
 
-  const linear = await call(agent, "lux_delete_integrations_linear");
-  assert.equal(linear.status, 403, JSON.stringify(linear));
-  await openApproval(page, linear.approval.url, "Disconnect Linear?");
+  const disconnect = await call(agent, "lux_delete_integrations_linear");
+  assert.equal(disconnect.status, 403, JSON.stringify(disconnect));
+  await openApproval(page, disconnect.approval.url, "Disconnect Linear?");
   await auditApproval(page, "linear-pending");
 
   // 8. Only the invited person can approve joining a queue.
@@ -425,6 +467,112 @@ try {
   assert(!joined.isError, JSON.stringify(joined));
   assert.equal(joined.result.workspaceOwner, owner);
   checks.push("Only the invited person can approve joining a queue");
+
+  // An issue request shows the exact draft or the issue being linked. Stop
+  // at the browser decision, without retrying a write against a tracker.
+  const linear = await installLinearFixture({ owner, pool });
+  linear.restore();
+  const project = randomUUID(),
+    findingId = randomUUID();
+  await pool.query(
+    "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'project',$2,$3),($1,'finding',$4,$5)",
+    [
+      owner,
+      project,
+      { id: project, name: "Checkout" },
+      findingId,
+      {
+        id: findingId,
+        projectId: project,
+        runId: randomUUID(),
+        status: "confirmed",
+        severity: "high",
+        createdAt: new Date().toISOString(),
+      },
+    ],
+  );
+  await pool.query(
+    `INSERT INTO lux_issue_routes(owner,project_id,actor,tracker,destination,label,connection,mode,revision)
+     SELECT owner,$2,owner,'linear',$3,$4,routing_id::text,'manual',gen_random_uuid()
+     FROM lux_linear_connections WHERE owner=$1`,
+    [owner, project, linear.team.id, linear.team.name],
+  );
+  await pool.query(
+    `INSERT INTO lux_issue_access(owner,project_id,access_id,revision)
+     SELECT r.owner,r.project_id,t.id,r.revision FROM lux_issue_routes r
+     JOIN lux_customer_tokens t ON t.owner=r.owner WHERE r.owner=$1 AND r.project_id=$2 AND t.name='Release helper'`,
+    [owner, project],
+  );
+  const preview = await call(agent, "lux_post_projects_by_id_issue_preview", {
+    id: project,
+    body: { findingId },
+  });
+  assert.equal(preview.status, 200, JSON.stringify(preview));
+  for (const issueId of [undefined, linear.existing.id]) {
+    const pending = await call(agent, "lux_post_projects_by_id_issue", {
+      id: project,
+      body: { findingId, preview: preview.result.preview, issueId },
+      idempotencyKey: key(),
+    });
+    assert.equal(pending.status, 403, JSON.stringify(pending));
+    await page.goto(pending.approval.url, { waitUntil: "domcontentloaded" });
+    await page
+      .getByRole("heading", {
+        name: issueId ? "Link a Linear issue" : "Create an issue",
+        exact: true,
+      })
+      .waitFor();
+    assert.equal(await page.getByRole("radio").count(), 0);
+    assert.equal(await page.getByRole("combobox").count(), 0);
+    assert.equal(
+      await page.locator('input[name="duration"]').inputValue(),
+      "once",
+    );
+    assert(await page.getByText(linear.team.name, { exact: true }).isVisible());
+    if (issueId)
+      assert(await page.getByText(issueId, { exact: true }).isVisible());
+    else
+      assert.equal(
+        await page
+          .getByRole("link", {
+            name: preview.result.issue.sourceUrl,
+            exact: true,
+          })
+          .getAttribute("href"),
+        preview.result.issue.sourceUrl,
+      );
+    const approve = page.getByRole("button", {
+      name: "Approve once",
+      exact: true,
+    });
+    assert(await approve.isVisible());
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await auditApproval(
+        page,
+        (issueId ? "link-issue-" : "create-issue-") + colorScheme,
+      );
+    }
+    await (
+      issueId
+        ? page.getByRole("button", { name: "Deny", exact: true })
+        : approve
+    ).click();
+    await page.getByRole("status").waitFor();
+    await page
+      .getByRole("heading", {
+        name: issueId ? "Denied" : "Approved",
+        exact: true,
+      })
+      .waitFor();
+    assert.match(
+      await page.getByRole("status").innerText(),
+      issueId ? /Link a Linear issue/ : /Create an issue/,
+    );
+  }
+  checks.push(
+    "Issue creation and linking show different facts and a one-time decision",
+  );
 
   // 9. Hourly limits apply before approval; waiting requests are capped.
   await pool.query(

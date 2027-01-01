@@ -556,6 +556,7 @@ export async function enqueue(
   billingKey?: { id?: string; revision?: number },
   verificationMinutes?: number,
   preview?: PreviewPreparation,
+  fixPreference?: import("./repair-rules.ts").FixChoice,
 ) {
   const service = hostedServiceCheck();
   ensure(service.status === "pass", service.detail, 503);
@@ -694,6 +695,7 @@ export async function enqueue(
     );
     const attemptId = randomUUID();
     run = await store.update("run", run.id, {
+      ...(fixPreference ? { fixPreference } : {}),
       ...(requesterId ? { repairRequesterId: requesterId } : {}),
       startedBy:
         currentWorkspaceRequest()?.actor || automation?.actor || store.owner,

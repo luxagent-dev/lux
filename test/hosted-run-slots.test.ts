@@ -12,17 +12,16 @@ import { Runner } from "../src/runner.ts";
 import { seal } from "../src/secrets.ts";
 import { dispatchVanilla } from "../src/vanilla.ts";
 import { pageFixture } from "./page-fixture.ts";
+import { waitUntil, workTogether } from "./work-together.ts";
 
 test("a slow hosted run does not hold up the others", async (t) => {
   const f = await pageFixture();
   t.mock.method(console, "error", () => {});
   const asked: string[] = [];
   const looked: string[] = [];
-  let open = 0,
-    most = 0,
-    slow = "",
+  const starts = workTogether();
+  let slow = "",
     fail = "",
-    release = () => {},
     beforeRelease = 0;
   class Provider extends AgentsAPI {
     override async createVanilla(
@@ -30,25 +29,17 @@ test("a slow hosted run does not hold up the others", async (t) => {
     ) {
       const run = args[1];
       asked.push(run);
-      most = Math.max(most, ++open);
-      try {
-        if (run === slow) {
-          await Promise.race([
-            new Promise<void>((done) => (release = done)),
-            new Promise((done) => setTimeout(done, 3000)),
-          ]);
-          beforeRelease = asked.length;
-        } else await new Promise((done) => setTimeout(done, 30));
-        if (run === fail) throw new Error("The provider is down.");
-        return {
-          id: `session-${run}`,
-          status: "running",
-          usage: null,
-        } as unknown as Awaited<ReturnType<AgentsAPI["createVanilla"]>>;
-      } finally {
-        open--;
-        if (asked.length === 12) release();
-      }
+      await starts.work(async () => {
+        if (run !== slow) return;
+        await waitUntil(() => asked.length === 12);
+        beforeRelease = asked.length;
+      });
+      if (run === fail) throw new Error("The provider is down.");
+      return {
+        id: `session-${run}`,
+        status: "running",
+        usage: null,
+      } as unknown as Awaited<ReturnType<AgentsAPI["createVanilla"]>>;
     }
     override async retrieve(id: string) {
       looked.push(id);
@@ -85,10 +76,11 @@ test("a slow hosted run does not hold up the others", async (t) => {
     for (let n = 0; n < 12; n++) runs.push(await start());
     slow = runs[0]!;
     fail = runs[3]!;
+    starts.expect(3);
     await dispatchVanilla(3, true, api);
-    assert.equal(open, 0);
+    assert.equal(starts.open, 0);
     assert.equal(beforeRelease, 12, "The other runs waited for the slow one.");
-    assert.equal(most, 3);
+    assert.equal(starts.most, 3);
     assert.deepEqual(asked.toSorted(), runs.toSorted());
     for (const { id, state } of await states())
       if (id !== fail) assert.equal(state, "running");

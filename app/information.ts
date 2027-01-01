@@ -20,7 +20,7 @@ export const informationPages: Record<string, PublicPage> = {
     updated: POLICIES_UPDATED,
     intro: "What Lux collects, how we use it, and the choices you have.",
     description:
-      "What Lux stores when it tests your app, which services receive it, how long it is kept, and when Lux staff can see a run.",
+      "What Lux stores when it reads your code or tests your app, which services receive it, how long it is kept, and when Lux staff can see a run.",
     sections: [
       ["Information we collect"],
       [

@@ -1,3 +1,4 @@
+import { SeverityMark } from "./severity-mark.tsx";
 import { findingHref } from "./finding-address.ts";
 import { useEffect, useState } from "react";
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
@@ -22,6 +23,8 @@ type Result =
   | { phase: "ready"; detail: RunResults };
 
 export function AgentLatestResult({
+  onResult,
+  showAll,
   canRun,
   agentId,
   revision,
@@ -30,6 +33,8 @@ export function AgentLatestResult({
   findings,
   runs,
 }: {
+  onResult: (run: RunResults["run"] | undefined) => void;
+  showAll?: () => void;
   canRun: boolean;
   agentId: string;
   revision?: string;
@@ -85,7 +90,10 @@ export function AgentLatestResult({
       current = false;
     };
   }, [agentId, latestRunId, requestPage, request, attempt]);
-  if (!canRun && result.phase === "empty") return null;
+  useEffect(() => {
+    onResult(result.phase === "ready" ? result.detail.run : undefined);
+  }, [result, onResult]);
+  if (!canRun && result.phase === "empty" && showAll) return null;
   const detail = result.phase === "ready" ? result.detail : undefined;
   const regression =
     detail &&
@@ -105,20 +113,33 @@ export function AgentLatestResult({
         .filter((bug) => bug !== undefined)
     : [];
   return (
-    <section className="agent-open-bugs" aria-label="Open bugs">
+    <section
+      data-summary={!!showAll || undefined}
+      className="agent-open-bugs"
+      aria-label="Open bugs"
+    >
       <div className="agent-section-heading">
-        <h2>{regression ? "Latest result" : "Open bugs"}</h2>
-        {detail ? (
-          <LinkButton variant="secondary" href={`#run/${detail.run.id}`}>
-            View result
-          </LinkButton>
-        ) : null}
+        <h2>{regression ? "Latest result" : "Latest findings"}</h2>
+        <div className="actions">
+          {showAll && bugs.length ? (
+            <Button variant="ghost" onClick={showAll}>
+              View all
+            </Button>
+          ) : null}
+          {detail ? (
+            <LinkButton variant="secondary" href={`#run/${detail.run.id}`}>
+              View result
+            </LinkButton>
+          ) : null}
+        </div>
       </div>
       {result.phase === "loading" ? (
         <p role="status">Loading latest result…</p>
       ) : null}
       {result.phase === "empty" ? (
-        <p>Run this agent to check for bugs.</p>
+        <p>
+          {canRun ? "Run this agent to check for bugs." : "No findings yet."}
+        </p>
       ) : null}
       {result.phase === "error" ? (
         <div role="alert">
@@ -137,7 +158,7 @@ export function AgentLatestResult({
           {regression
             ? `Regression ${regression} on ${date(detail.run.createdAt)}`
             : !terminalRun(detail.run.state)
-              ? `Running now, started ${date(detail.run.createdAt)}`
+              ? `Started ${date(detail.run.createdAt)}`
               : detail.run.state === "completed"
                 ? `Last checked ${date(detail.run.createdAt)}`
                 : `The last run did not finish${
@@ -151,47 +172,50 @@ export function AgentLatestResult({
       detail.run.state === "completed" ? (
         <p className="agent-open-bugs-empty">No open bugs.</p>
       ) : null}
-      {bugs.map((bug) => (
-        <article className="agent-bug-card" key={bug.id}>
-          <div>
-            <p className="agent-result-title">
-              <Link href={findingHref(bug.id)}>{bug.title}</Link>
-            </p>
-            {bug.impact ? (
-              <p className="agent-result-impact">{bug.impact}</p>
-            ) : null}
+      {(showAll ? bugs.slice(0, 4) : bugs).map((bug) =>
+        showAll ? (
+          <div className="agent-finding-row" key={bug.id}>
+            <Link href={findingHref(bug.id)}>{bug.title}</Link>
+            <SeverityMark level={bug.severity} />
           </div>
-          <div className="agent-bug-footer">
-            <dl className="agent-bug-facts">
-              {bug.firstFound ? (
-                <div>
-                  <dt>First found</dt>
-                  <dd>{date(bug.firstFound)}</dd>
-                </div>
+        ) : (
+          <article className="agent-bug-card" key={bug.id}>
+            <div>
+              <p className="agent-result-title">
+                <Link href={findingHref(bug.id)}>{bug.title}</Link>
+              </p>
+              {bug.impact ? (
+                <p className="agent-result-impact">{bug.impact}</p>
               ) : null}
-              <div>
-                <dt>Last seen</dt>
-                <dd>{date(bug.lastSeen)}</dd>
-              </div>
-              {bug.fix ? (
+            </div>
+            <div className="agent-bug-footer">
+              <dl className="agent-bug-facts">
+                {bug.firstFound ? (
+                  <div>
+                    <dt>First found</dt>
+                    <dd>{date(bug.firstFound)}</dd>
+                  </div>
+                ) : null}
                 <div>
-                  <dt>Fix</dt>
-                  <dd>{bug.fix.label}</dd>
+                  <dt>Last seen</dt>
+                  <dd>{date(bug.lastSeen)}</dd>
                 </div>
+                {bug.fix ? (
+                  <div>
+                    <dt>Fix</dt>
+                    <dd>{bug.fix.label}</dd>
+                  </div>
+                ) : null}
+              </dl>
+              {bug.fix?.review ? (
+                <LinkButton variant="secondary" href={bug.fix.review}>
+                  Review fix
+                </LinkButton>
               ) : null}
-            </dl>
-            {bug.fix?.review ? (
-              <LinkButton
-                variant="secondary"
-                className="primary-action"
-                href={bug.fix.review}
-              >
-                Review fix
-              </LinkButton>
-            ) : null}
-          </div>
-        </article>
-      ))}
+            </div>
+          </article>
+        ),
+      )}
     </section>
   );
 }
@@ -217,6 +241,7 @@ function openBug(
   )?.[1];
   return {
     id,
+    severity: finding.severity,
     title: original?.title ?? finding.title,
     impact: finding.impact || finding.actual,
     firstFound: original?.createdAt,

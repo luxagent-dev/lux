@@ -1,5 +1,6 @@
 import { Dialog } from "@cloudflare/kumo/components/dialog";
-import { DialogFrame, Disclosure } from "./ui.tsx";
+import { Disclosure } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 import { useRef, useState, type FormEvent } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";

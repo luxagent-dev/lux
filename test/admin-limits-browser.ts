@@ -257,6 +257,7 @@ try {
   assert.equal((await status())[0], full);
   await open(page, "/admin/limits", "Limits for all accounts");
   await page.getByText(full, { exact: true }).waitFor();
+  await page.getByRole("heading", { name: "Changes", level: 2 }).waitFor();
   await audit(page, "limits-full");
   check("A limit that is close or full shows in the overview and on the page");
 
@@ -292,6 +293,10 @@ try {
     page.getByRole("row").filter({
       has: page.getByRole("cell", { name: new RegExp(`^${name}`) }),
     });
+  const acmeActions = row("Acme Trading").getByRole("button", {
+    name: "Actions for Acme Trading",
+    exact: true,
+  });
   // The customer chose a lower limit before.
   await pool.query(
     `INSERT INTO lux_limits(owner,concurrent_runs,monthly_cents) VALUES($1,2,10000)
@@ -302,7 +307,86 @@ try {
   // Neither company has run anything yet.
   for (const name of ["Acme Trading", "Other Company"])
     await row(name).getByText("$0.00 of $100.00").waitFor();
+  const spending = async (name: string) => {
+    const amount = await row(name).locator(".account-budget").innerText();
+    await row(name)
+      .getByRole("button", {
+        name: `${name} spending, ${amount.trim()}`,
+        exact: true,
+      })
+      .waitFor();
+  };
+  await spending(ana.email);
+  await spending("Acme Trading");
   await audit(page, "accounts");
+  const types = page.getByRole("group", { name: "Account type" });
+  const search = page.getByLabel("Find an account");
+  // An intrinsically sized action column used to shift personal rows on phones.
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    const tabs = await types.getByRole("button").evaluateAll((items) =>
+      items.map((item) => {
+        const { left, right } = item.getBoundingClientRect();
+        return { left, right };
+      }),
+    );
+    assert.equal(tabs.length, 3);
+    assert(tabs[0]!.left >= 0 && tabs[2]!.right <= width);
+    for (const [index, tab] of tabs.slice(1).entries())
+      assert(tab.left - tabs[index]!.right >= 8);
+    if (width < 1024) {
+      await search.click();
+      await search.pressSequentially("ANA@");
+      await types.getByRole("button", { name: "Companies 0" }).waitFor();
+      await row(ana.email).waitFor();
+      assert.equal(await row("Acme Trading").count(), 0);
+      await button(page, "Clear search").click();
+      assert.equal(await search.inputValue(), "");
+      assert(
+        await search.evaluate((field) => field === document.activeElement),
+      );
+      await row("Acme Trading").waitFor();
+    }
+    const geometry = await page
+      .locator(".account-row:not(.admin-labels)")
+      .evaluateAll((rows) =>
+        rows.flatMap((row) => {
+          const button = row.querySelector("button");
+          if (!button) return [];
+          const bounds = (element: Element) => {
+            const { left, width } = element.getBoundingClientRect();
+            return [left, width];
+          };
+          return [
+            {
+              button: bounds(button),
+              track: bounds(row.querySelector(".account-track")!),
+              name: bounds(row.querySelector(".account-identity b")!)[0],
+              timestamp: bounds(row.querySelector(".account-time")!)[0],
+            },
+          ];
+        }),
+      );
+    assert(geometry.length >= 3);
+    for (const entry of geometry) {
+      assert.deepEqual(entry, geometry[0]);
+      if (width < 1024) assert.deepEqual(entry.button, entry.track);
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await types.getByRole("button", { name: /Companies/ }).click();
+  await page.getByLabel("Find an account").fill("ANA@");
+  await types.getByRole("button", { name: "Companies 0" }).waitFor();
+  await types.getByRole("button", { name: "Personal 1" }).click();
+  await row(ana.email).waitFor();
+  await page.reload();
+  await types
+    .getByRole("button", { name: /Personal/, pressed: true })
+    .waitFor();
+  await types.getByRole("button", { name: /All/ }).click();
+  check(
+    "Account types follow search and persist, with aligned actions at 320, 390 and 1440px",
+  );
   await page.getByLabel("Find an account").fill("ANA@");
   assert.equal(await row("Acme").count(), 0);
   await button(page, `Change limits for ${ana.email}`).click();
@@ -311,14 +395,16 @@ try {
   await audit(page, "account-limits");
   await save(page, "Change limits", "Paid plan");
   await row(ana.email).getByText("of $250.00").waitFor();
+  await spending(ana.email);
   const own = (await call(ana, "GET", "/account")).body;
   assert.match(JSON.stringify(own), /"monthlyCents":25000/);
   await page.getByLabel("Find an account").fill("");
-  await row("Acme Trading").getByRole("button").click();
+  await acmeActions.click();
   await page.getByRole("menuitem", { name: "Change limits" }).click();
   await page.getByLabel("Most they can spend each month (USD)").fill("800");
   await save(page, "Change limits", "Contract signed");
   await row("Acme Trading").getByText("$0.00 of $800.00").waitFor();
+  await spending("Acme Trading");
   await row("Other Company").getByText("$0.00 of $100.00").waitFor();
   await page.getByLabel("Find an account").fill("nobody@");
   await page.getByText(/No account matches/).waitFor();
@@ -348,7 +434,7 @@ try {
     });
   organization(other);
   const signIn = async () => {
-    await row("Acme Trading").getByRole("button").click();
+    await acmeActions.click();
     await page.getByRole("menuitem", { name: "Company sign-in" }).click();
   };
   await signIn();
@@ -402,7 +488,7 @@ try {
     email: "accounts@example.test",
   });
   const billing = async () => {
-    await row("Acme Trading").getByRole("button").click();
+    await acmeActions.click();
     await page.getByRole("menuitem", { name: "Billing customer" }).click();
   };
   const customer = page.getByLabel("Stripe customer ID");

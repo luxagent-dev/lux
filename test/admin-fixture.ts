@@ -238,7 +238,7 @@ export async function adminFixture(
         // Colors fade to the other scheme.
         await page.evaluate(async () => {
           await new Promise(requestAnimationFrame);
-          await Promise.all(
+          await Promise.allSettled(
             document.getAnimations().map((fade) => fade.finished),
           );
         });

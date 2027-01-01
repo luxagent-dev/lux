@@ -1,3 +1,8 @@
+import { useUnsavedChanges } from "./use-unsaved-changes";
+import { MODELS } from "../src/models.ts";
+import { SettingRoot } from "./ui";
+import { useContext as useInline } from "react";
+import { InlineId } from "./ui";
 import { ReadError, useRead } from "./read-error.tsx";
 import {
   creditsOffered,
@@ -39,7 +44,7 @@ import {
 import { Button } from "@cloudflare/kumo/components/button";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Collapsible } from "./ui.tsx";
-import { Dialog } from "@cloudflare/kumo/components/dialog";
+
 import { Input, InputArea } from "@cloudflare/kumo/components/input";
 import { Select } from "@cloudflare/kumo/components/select";
 import { PlusIcon, TrashIcon } from "./icons.tsx";
@@ -66,7 +71,8 @@ import {
   type RequestFn,
   type State,
 } from "./model.ts";
-import { DialogFrame, Disclosure, FilterTabs, NativeSelect } from "./ui.tsx";
+import { Disclosure, FilterTabs, NativeSelect } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 import { previewSchedule } from "../src/schedule.ts";
 import {
   browserTimeZone,
@@ -87,7 +93,6 @@ import {
   currentModel,
   DEFAULT_MODEL,
   MODEL_IDS,
-  MODELS,
   modelProvider,
   modelRates,
   supportsCredits,
@@ -416,8 +421,12 @@ export function EditorDialog({
     state.runs.some(
       (run) => run.agentId === editor.id && !terminalRun(run.state),
     );
-  const [defaults] = useState(() => draftFor(editor, state));
+  const [defaults, setDefaults] = useState(() => draftFor(editor, state));
+  const [credentialSaves, setCredentialSaves] = useState(0);
   const [draft, setDraft] = useState(defaults);
+  const inline = useInline(InlineId) === "editor",
+    dirty = JSON.stringify(defaults) !== JSON.stringify(draft);
+
   // The account default is only for new agents.
   const modelOf = (values: Draft) =>
     values.model || (editingExisting ? DEFAULT_MODEL : defaultModel(state));
@@ -742,7 +751,17 @@ export function EditorDialog({
         );
         notify("Credential saved.");
         await refresh();
-        close();
+        if (inline) {
+          // The settings page has no window to close. Show what was saved.
+          const next = {
+            ...defaults,
+            projectId: draft.projectId,
+            credentialKind: draft.credentialKind,
+          };
+          setDefaults(next);
+          setDraft(next);
+          setCredentialSaves((value) => value + 1);
+        } else close();
         return;
       }
       if (editor.type === "project") {
@@ -971,6 +990,7 @@ export function EditorDialog({
     }
   }
 
+  useUnsavedChanges(inline && dirty && !saving);
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const runNow =
@@ -999,7 +1019,7 @@ export function EditorDialog({
   };
 
   return (
-    <Dialog.Root
+    <SettingRoot
       open
       onOpenChange={(open) => {
         if (open || saving) return;
@@ -1045,15 +1065,15 @@ export function EditorDialog({
                 Use recommended and start
               </Button>
             </>
-          ) : (
+          ) : inline && !dirty ? null : (
             <>
               <Button
                 type="button"
                 variant="secondary"
                 disabled={saving}
-                onClick={close}
+                onClick={inline ? () => setDraft(defaults) : close}
               >
-                Cancel
+                {inline ? "Discard" : "Cancel"}
               </Button>
               {!editor.rerun ? (
                 <Button
@@ -1101,6 +1121,7 @@ export function EditorDialog({
           ) : null}
           {editor.type === "credential" ? (
             <CredentialFields
+              key={credentialSaves}
               request={request}
               draft={draft}
               projectItems={projectItems}
@@ -1732,7 +1753,7 @@ export function EditorDialog({
         </form>
       </DialogFrame>
       {windows}
-    </Dialog.Root>
+    </SettingRoot>
   );
 }
 
@@ -1758,15 +1779,17 @@ function CredentialFields({
   configured: boolean;
   removeLogin: () => Promise<void>;
 }) {
-  const [loginConfigured, setLoginConfigured] = useState(configured);
+  // A member with limited access can't read this with the workspace.
+  const [readConfigured, setReadConfigured] = useState(false);
+  const loginConfigured = bounded ? readConfigured : configured;
   const readLogin = useCallback(
     async (signal: AbortSignal) => {
       if (!bounded || !draft.projectId) return;
-      setLoginConfigured(false);
+      setReadConfigured(false);
       const status = await request<{ configured: boolean }>(
         `/api/projects/${draft.projectId}/login-credentials`,
       );
-      if (!signal.aborted) setLoginConfigured(status.configured);
+      if (!signal.aborted) setReadConfigured(status.configured);
     },
     [bounded, draft.projectId, request],
   );

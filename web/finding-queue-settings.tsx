@@ -7,7 +7,7 @@ import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "./arc/field.tsx";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Select } from "./arc/select.tsx";
-import { DialogFrame } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 import { accountNeeded } from "./workspace-members.tsx";
 import type { FindingWorkspace, RequestFn } from "./model.ts";
 

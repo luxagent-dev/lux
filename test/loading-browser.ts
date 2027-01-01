@@ -9,6 +9,7 @@
 // - A finding opened from a link shows a stand-in word as its title.
 // - A section or dialog loads as an unlabeled spinner or a dialog titled "Loading".
 // Screenshots and results land in artifacts/loading for review.
+import { findScreen } from "../app/design/screens.ts";
 import { releaseCases } from "../scripts/test-cases.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
@@ -18,6 +19,7 @@ import { chromium, type Page, type Request } from "playwright";
 import { createLux } from "./local-server.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 
+const runReady = findScreen("run")!.ready;
 const output = "artifacts/loading";
 await mkdir(output, { recursive: true });
 const directory = await mkdtemp(join(tmpdir(), "lux-loading-"));
@@ -75,7 +77,7 @@ async function agentButtons(page: Page) {
   return {
     edit: await box("button", "Edit agent settings"),
     run: await box("button", "Run now"),
-    title: await box("heading", "Open bugs"),
+    title: await box("heading", "Latest findings"),
   };
 }
 
@@ -253,12 +255,17 @@ const cases: Case[] = [
     path: `/#run/${run.id}`,
     check: async (page) => {
       await status(page, "Loading run").waitFor();
+      assert.equal(await page.locator(runReady).count(), 0);
       await heading(page, "Checkout agent").waitFor();
       await page.getByRole("link", { name: "All runs" }).waitFor();
     },
     anchor: (page) => heading(page, "Checkout agent"),
     loaded: async (page) => {
-      await page.getByRole("button", { name: "Run details" }).waitFor();
+      await page.getByRole("tab", { name: "Details" }).waitFor();
+      await page.locator(runReady).waitFor();
+      await page
+        .getByRole("heading", { name: finding.title, exact: true })
+        .waitFor();
     },
   },
   {

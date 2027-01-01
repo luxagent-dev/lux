@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { stripVTControlCharacters } from "node:util";
+import { repairBody, repairTitle } from "./repair-description.ts";
 import { ensure, UserError } from "./domain.ts";
 import type { Run } from "./domain.ts";
 import type { Storage } from "./storage.ts";
@@ -12,47 +12,17 @@ import {
   userAccessToken,
 } from "./github-deployments.ts";
 import type { GithubRequest } from "./github-deployments.ts";
-import { HOSTED_SERVER, LUX_AUTHOR } from "./hosted-service.ts";
+import { LUX_AUTHOR } from "./hosted-service.ts";
 import { localRuntime } from "./runtime.ts";
 import {
   regressionPath,
-  repairCheckNames,
   repairEvidencePath,
   repairPayloadSchema,
   repairFilePath,
-  repairSubmissionSchema,
   repairWorkspaceConfig,
 } from "./repair-plan.ts";
-import type {
-  RepairPayload,
-  RepairSettings,
-  RepairResult,
-} from "./repair-plan.ts";
+import type { RepairSettings, RepairResult } from "./repair-plan.ts";
 const assertionFailure = /AssertionError|assertion|expect\(/i;
-/** The few lines of each check's output that show its result. */
-function checkLog(checks: RepairPayload["checks"], names: string[]) {
-  const labels: Record<string, string> = {
-    before: "Before the fix",
-    after: "After the fix",
-  };
-  return names
-    .map((name) => {
-      const check = checks.findLast((c) => c.name === name)!;
-      const lines = stripVTControlCharacters(check.output)
-        // A fence in the output would end the log's own code block.
-        .replaceAll("```", "'''")
-        .trim()
-        .split("\n")
-        .map((line) => line.slice(0, 200));
-      const failure = lines.findIndex((line) => assertionFailure.test(line));
-      const shown =
-        check.code !== 0 && failure >= 0
-          ? lines.slice(failure, failure + 8)
-          : lines.slice(-8);
-      return `${labels[name] || name} (${check.code ? "failed" : "passed"})\n${shown.join("\n")}`;
-    })
-    .join("\n\n");
-}
 export async function repairGithub(
   store: PostgresStore,
   settings: RepairSettings,
@@ -283,12 +253,6 @@ export async function publishRepair(
     "Repair upload is too large.",
   );
   const payload = repairPayloadSchema.parse(raw);
-  repairSubmissionSchema.parse({
-    summary: payload.summary,
-    description: payload.description,
-    kind: payload.kind,
-    focus: payload.focus,
-  });
   ensure(run.repair, "This is not a repair run.");
   const plan = run.repair;
   const baseline = payload.checks.findLast((c) => c.name === "before");
@@ -418,14 +382,7 @@ export async function publishRepair(
       sha: blob.sha,
     });
   }
-  // Name the fix, not the bug, unless the agent wrote more than a title.
-  const summary = payload.summary.replace(/\.$/, "");
-  // Both the summary and the original finding are untrusted. Only Lux may
-  // append Git trailers after the single subject line.
-  const title =
-    summary.length <= 100 && !/[\r\n]/.test(summary)
-      ? summary
-      : plan.title.replace(/[\r\n]+/g, " ");
+  const title = repairTitle(payload.summary, plan.title);
   const tree = gh.sha.parse(
     await api(prefix + "/git/trees", "POST", {
       base_tree: parent.tree.sha,
@@ -449,33 +406,7 @@ export async function publishRepair(
       ? { sha: commit.sha, force: false }
       : { ref: `refs/heads/${plan.branch}`, sha: commit.sha },
   );
-  const mediaUrl = (phase: "before" | "after") =>
-    `https://raw.githubusercontent.com/${plan.repository}/${commit.sha}/${payload.media[phase].path}`;
-  const manifest = {
-    commit: commit.sha,
-    kind: payload.kind,
-    before: mediaUrl("before"),
-    after: mediaUrl("after"),
-    ...(payload.focus ? { focus: payload.focus } : {}),
-    summary: payload.summary,
-    steps: [plan.steps],
-  };
-  const body = [
-    payload.description,
-    "## Evidence",
-    payload.kind === "image"
-      ? `| Before | After |\n| --- | --- |\n| ![Before](${mediaUrl("before")}) | ![After](${mediaUrl("after")}) |`
-      : `Recordings: [before](${mediaUrl("before")}) and [after](${mediaUrl("after")})`,
-    run.execution === "openai_hosted"
-      ? "Results reported by Lux's agent:"
-      : "Results from Lux's isolated repair worker:",
-    `\`\`\`text\n${checkLog(payload.checks, repairCheckNames(workspace))}\n\`\`\``,
-    "Not tested on a deployed site.",
-    `Found and fixed by [Lux](${HOSTED_SERVER})`,
-    // The review page reads this block. Escape ">" so no text in it can end
-    // the comment that hides it from readers.
-    `<!--\n\`\`\`patch-review\n${JSON.stringify(manifest, null, 2).replaceAll(">", "\\u003e")}\n\`\`\`\n-->\n`,
-  ].join("\n\n");
+  const body = repairBody(plan, payload, commit.sha, run.execution);
   const pr = gh.publishedPull.parse(
     await api(
       prefix + (plan.pullNumber ? `/pulls/${plan.pullNumber}` : "/pulls"),

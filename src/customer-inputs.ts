@@ -49,6 +49,13 @@ import {
   workspaceTransferInput,
   workspaceRoleInput,
 } from "./workspace-inputs.ts";
+import {
+  issueAccessInput,
+  issuePreviewInput,
+  issueActionInput,
+  issueSettingsInput,
+  tracker,
+} from "./issue-inputs.ts";
 import { jiraConnectionSchema, jiraIssueInputSchema } from "./jira.ts";
 import { findingExportQuerySchema } from "./finding-export.ts";
 import {
@@ -241,6 +248,7 @@ export const customerQuerySchemas: Record<string, z.ZodObject> = {
   "DELETE /account/webhook": webhookKindQuery,
   "POST /account/webhook/test": webhookKindQuery,
   "GET /summary": workspaceSummaryQuerySchema,
+  "GET /issue-tracking/destinations": z.object({ tracker }).strict(),
   "GET /integrations/linear/issues": z
     .object({ query: z.string().max(200).optional() })
     .strict(),
@@ -352,6 +360,10 @@ export const customerInputSchemas: Record<string, z.ZodType> = {
   "PUT /regressions/{id}": regressionSettingsSchema,
   "PUT /findings/{id}/group": groupingSchema,
   "PUT /findings/{id}/attachments": attachmentSelectionSchema,
+  "PUT /projects/{id}/issue-access": issueAccessInput,
+  "PUT /projects/{id}/issue-tracking": issueSettingsInput,
+  "POST /projects/{id}/issue-preview": issuePreviewInput,
+  "POST /projects/{id}/issue": issueActionInput,
   "POST /findings/{id}/linear": linearFindingInputSchema,
   "POST /findings/{id}/linear/search": linearSearchSchema,
   "PUT /projects/{id}/linear": linearProjectSchema,

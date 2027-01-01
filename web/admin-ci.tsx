@@ -1,5 +1,6 @@
 "use client";
 
+import { Readout } from "./uiarc/animated-counter/animated-counter";
 import { useEffect, useMemo, useState } from "react";
 import { Table } from "@cloudflare/kumo/components/table";
 import { median, summarizeCi, type CiRun } from "../src/ci-summary.ts";
@@ -15,7 +16,7 @@ import {
   useWidth,
   type Axis,
 } from "./admin-charts.tsx";
-import { FilterTabs } from "./filter-tabs.tsx";
+import { AdminTabs } from "./admin-tabs.tsx";
 import { LocalDate } from "./ui.tsx";
 
 type Ci = Awaited<ReturnType<typeof readCiRuns>>;
@@ -229,9 +230,8 @@ export default function AdminCi({ initial }: { initial: Ci | null }) {
           <h1>CI</h1>
         </div>
         <div className="overview-controls">
-          <FilterTabs
+          <AdminTabs
             label="Number of runs"
-            variant="pills"
             value={period}
             options={PERIODS}
             onChange={setPeriod}
@@ -245,8 +245,23 @@ export default function AdminCi({ initial }: { initial: Ci | null }) {
             {tiles.map(([label, value, format]) => (
               <div key={label}>
                 <dt>{label}</dt>
-                <dd>{value ? format(value.last) : "–"}</dd>
-                <dd>{value ? `Was ${format(value.first)}` : "No data"}</dd>
+                <dd>
+                  {value ? (
+                    <Readout value={value.last} text={format(value.last)} />
+                  ) : (
+                    "–"
+                  )}
+                </dd>
+                <dd>
+                  {value ? (
+                    <>
+                      Was{" "}
+                      <Readout value={value.first} text={format(value.first)} />
+                    </>
+                  ) : (
+                    "No data"
+                  )}
+                </dd>
               </div>
             ))}
           </dl>

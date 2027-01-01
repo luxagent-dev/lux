@@ -14,7 +14,9 @@ export type Screen = {
   group: string;
   route: string;
   states: readonly SampleState[];
-  steps?: readonly { selector: string; text?: string }[];
+  /** Shows this component's example instead of the dashboard. */
+  component?: "dialog";
+  steps?: readonly { selector: string; text?: string; media?: string }[];
   ready: string;
 };
 const lists = ["populated", "empty", "loading", "error"] as const;
@@ -22,19 +24,8 @@ const settings = (id: string, title: string, ready: string): Screen => ({
   id,
   title,
   group: "Settings",
-  route: "workspace/general",
+  route: "workspace/" + id,
   states: ["populated"],
-  // The settings page lists these; a phone lists them in its Settings sheet.
-  steps: [
-    {
-      selector:
-        ".workspace-settings-more, .mobile-menu-shell button:last-child",
-    },
-    {
-      selector: ".workspace-settings-more button, .mobile-menu-row",
-      text: title,
-    },
-  ],
   ready,
 });
 export const screens: readonly Screen[] = [
@@ -92,7 +83,7 @@ export const screens: readonly Screen[] = [
     group: "Details",
     route: "run/{run}",
     states: ["populated"],
-    ready: ".run-outcome-heading",
+    ready: ".run-metadata",
   },
   {
     id: "finding",
@@ -135,14 +126,42 @@ export const screens: readonly Screen[] = [
     group: "Settings",
     route: "workspace/general",
     states: ["populated"],
-    ready: "#workspace-dialog #workspace-form",
+    ready: "#workspace-dialog #general-form",
   },
   settings("connections", "Connections", "#connections-dialog"),
   settings("agent-access", "Agent access", "#agent-connections"),
   settings("api-tokens", "Lux API tokens", "#token-editor"),
   settings("provider-keys", "AI provider keys", "#openai-editor"),
   settings("credentials", "Credentials", "#editor-form"),
-  settings("add-running-app", "Add a running app", "#editor-form"),
+  {
+    id: "add-running-app",
+    title: "Add a running app",
+    group: "Settings",
+    route: "workspace/general",
+    states: ["populated"],
+    steps: [
+      {
+        media: "(max-width: 899px)",
+        selector:
+          ".workspace-settings-more, .mobile-menu-shell button:last-child",
+      },
+      {
+        selector:
+          ".settings-sidebar .workspace-settings-nav button, .workspace-settings-more button, .mobile-menu-row",
+        text: "Add a running app",
+      },
+    ],
+    ready: "#editor-form",
+  },
+  {
+    id: "dialog",
+    title: "Dialog",
+    group: "Forms",
+    route: "agents",
+    states: ["populated"],
+    component: "dialog",
+    ready: "#rename-dialog",
+  },
 ];
 export const findScreen = (id: string | null | undefined) =>
   screens.find((screen) => screen.id === id);

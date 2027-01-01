@@ -45,9 +45,27 @@ function Spending({
   );
 }
 
+// Keep the complete destination visible, including the link sent to Linear.
+function IssueBody({ value }: { value: string }) {
+  const body =
+    /^(Severity: [a-z]+)\n\n\[View finding in Lux\]\((https?:\/\/[^\s]+)\)$/.exec(
+      value,
+    );
+  if (!body) return <span className="whitespace-pre-wrap">{value}</span>;
+  return (
+    <>
+      {body[1]}
+      <br />
+      <a className="underline" target="_blank" rel="noreferrer" href={body[2]}>
+        {body[2]}
+      </a>
+    </>
+  );
+}
+
 /** What the agent asks for, and the two answers. */
 function Request({
-  approval: { id, accessName, durations, covers, expiresAt, review },
+  approval: { id, action, accessName, durations, covers, expiresAt, review },
   csrf,
   blocked,
 }: {
@@ -72,7 +90,13 @@ function Request({
             >
               <dt>{label}</dt>
               <dd className="text-[#ededeb] [overflow-wrap:anywhere]">
-                {isTime(value) ? <LocalTime value={value} /> : value}
+                {action === "issue.write" && label === "Issue body" ? (
+                  <IssueBody value={value} />
+                ) : isTime(value) ? (
+                  <LocalTime value={value} />
+                ) : (
+                  value
+                )}
               </dd>
             </div>
           ))}
@@ -131,7 +155,7 @@ function Request({
               value="approve"
               className={look.strong}
             >
-              Approve
+              {action === "issue.write" ? "Approve once" : "Approve"}
             </Button>
           )}
           <Button

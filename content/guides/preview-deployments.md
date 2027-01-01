@@ -75,7 +75,7 @@ Text in the pull request is treated as a description of the change, never as ins
 
 ## Set it up
 
-You need previews that report to GitHub as deployments. Vercel does this for you, and other hosts can.
+Save your own key under **AI provider keys** in **Workspace settings**. Your host must report previews to GitHub as deployments. Vercel does this for you, and other hosts can.
 
 1. Connect [your coding agent](/guides/claude-code-and-codex) to Lux.
 2. Open your repository and send the message below.

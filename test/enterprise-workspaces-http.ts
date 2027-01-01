@@ -154,6 +154,30 @@ try {
       .data.status,
     "accepted",
   );
+  const profile = { name: "Alex Johnson", photo: null };
+  assert.equal(
+    (await call(bob, "/workspace/profile", "PUT", profile, workspace)).status,
+    200,
+  );
+  assert.deepEqual((await call(bob, "/workspaces")).data.profile, profile);
+  assert.equal(
+    (await call(alice, "/workspaces", "GET", undefined, workspace)).data
+      .profile,
+    undefined,
+  );
+  for (const invalid of [
+    { ...profile, name: "  " },
+    { ...profile, photo: "https://example.org/photo.png" },
+    { ...profile, owner: "clerk:" + alice },
+  ])
+    assert.equal(
+      (await call(bob, "/workspace/profile", "PUT", invalid, workspace)).status,
+      400,
+    );
+  assert.deepEqual(
+    (await call(bob, "/workspaces", "GET", undefined, workspace)).data.profile,
+    profile,
+  );
   const members = await call(alice, "/workspace", "GET", undefined, workspace);
   assert.equal(members.data.members.length, 2);
   const bobMember = members.data.members.find(

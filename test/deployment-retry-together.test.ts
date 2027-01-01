@@ -12,6 +12,7 @@ import { retryDeployments } from "../src/github-deployments.ts";
 import { missingServices } from "../src/hosted-runs.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { seal } from "../src/secrets.ts";
+import { workTogether } from "./work-together.ts";
 
 test(
   "waiting deployments of several customers start together",
@@ -22,8 +23,8 @@ test(
     t.mock.method(console, "warn", () => {});
     t.mock.method(console, "error", () => {});
     const working = new Map<string, number>();
-    let most = 0,
-      mostEach = 0,
+    const answers = workTogether();
+    let mostEach = 0,
       refused = "";
     const order: string[] = [];
     const repositories = ["acme/shop", "acme/tools"];
@@ -46,12 +47,8 @@ test(
           .replace("Bearer ", "");
         order.push(customer);
         working.set(customer, (working.get(customer) ?? 0) + 1);
-        most = Math.max(
-          most,
-          [...working.values()].reduce((a, b) => a + b, 0),
-        );
         mostEach = Math.max(mostEach, working.get(customer)!);
-        await new Promise((done) => setTimeout(done, 60));
+        await answers.work();
         working.set(customer, working.get(customer)! - 1);
         return customer === refused
           ? new Response("{}", { status: 404 })
@@ -157,6 +154,7 @@ test(
       await retryDeployments(Date.now() - 1);
       assert.equal(order.length, 0);
       refused = all[2]!.token;
+      answers.expect(3);
       await retryDeployments(Date.now() + 30000);
       const first = await results();
       assert.deepEqual(
@@ -165,7 +163,7 @@ test(
         first.map(({ reason }) => reason).join("|"),
       );
       assert(first[2].reason);
-      assert.equal(most, 3);
+      assert.equal(answers.most, 3);
       assert.equal(order.length, 7);
       assert.deepEqual(
         await Promise.all(all.map((one) => one.runs())),
@@ -177,7 +175,8 @@ test(
       // One customer's deployments start one at a time, the oldest first.
       for (const one of all) await one.end();
       refused = "";
-      order.length = most = mostEach = 0;
+      order.length = mostEach = 0;
+      answers.expect(3);
       await f.pool.query("DELETE FROM lux_deployment_events");
       const failing = all[0]!;
       await failing.wait(0, 20, 9);
@@ -203,7 +202,7 @@ test(
         JSON.stringify(second),
       );
       assert.equal(mostEach, 1);
-      assert.equal(most, 3);
+      assert.equal(answers.most, 3);
     } finally {
       held.release();
       await f.close();

@@ -1,5 +1,9 @@
 "use client";
+import { useUnsavedChanges } from "./use-unsaved-changes";
+import { Options } from "./direct-connection";
+import ArcButton from "./uiarc/button/button";
 
+import { JiraRecovery } from "./jira-recovery.tsx";
 import { ReadError, useRead } from "./read-error.tsx";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Button, LinkButton } from "@cloudflare/kumo/components/button";
@@ -7,7 +11,7 @@ import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Input } from "@cloudflare/kumo/components/input";
 import type { RequestFn } from "./model.ts";
 import { ServiceLogo } from "./icons.tsx";
-import { DialogFrame } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 import type { ReportSummary } from "./connection-summary.ts";
 
 type Status =
@@ -21,6 +25,7 @@ type Status =
     };
 type Link = { key: string; url: string };
 type FindingJira = {
+  pending?: boolean;
   issue: (Link & { status?: { name: string; category: string } | null }) | null;
   project: { key: string; name: string } | null;
 };
@@ -28,14 +33,22 @@ const projectLabel = (status: Extract<Status, { connected: true }>) =>
   `${status.projectName} (${status.projectKey})`;
 
 export function JiraConnection({
+  compact = false,
+  manage = true,
+  direct = false,
+  afterSave,
   request,
   onSummary,
 }: {
   request: RequestFn;
   onSummary: ReportSummary;
+  compact?: boolean;
+  manage?: boolean;
+  direct?: boolean;
+  afterSave?: () => void;
 }) {
   const [status, setStatus] = useState<Status>();
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(direct);
   const [form, setForm] = useState({
     siteUrl: "",
     email: "",
@@ -70,6 +83,7 @@ export function JiraConnection({
     try {
       setStatus(await action());
       setEditing(false);
+      afterSave?.();
       setForm((value) => ({ ...value, apiToken: "" }));
     } catch (cause) {
       setError(
@@ -88,6 +102,38 @@ export function JiraConnection({
     disabled: busy,
     onValueChange: (value: string) => setForm({ ...form, [key]: value }),
   });
+  useUnsavedChanges(
+    compact && editing && !busy && Object.values(form).some(Boolean),
+  );
+  if (compact && !editing)
+    return (
+      <>
+        {manage && status && (
+          <ArcButton
+            size="sm"
+            variant="secondary"
+            aria-label={status.connected ? "Change Jira" : "Connect Jira"}
+            disabled={busy}
+            onClick={() => setEditing(true)}
+          >
+            {status.connected ? "Change" : "Connect"}
+          </ArcButton>
+        )}
+        {manage && status?.connected && (
+          <Options
+            service="Jira"
+            busy={busy}
+            disconnect={() =>
+              void act(() =>
+                request<Status>("/api/integrations/jira", "DELETE"),
+              )
+            }
+          />
+        )}
+        {readError && <ReadError {...readError} />}
+        {error && <p role="alert">{error}</p>}
+      </>
+    );
   return (
     <div className="connection-panel-body">
       {!editing ? (
@@ -155,7 +201,10 @@ export function JiraConnection({
             <Button
               variant="secondary"
               disabled={busy}
-              onClick={() => setEditing(false)}
+              onClick={() => {
+                setEditing(false);
+                setForm({ ...form, apiToken: "" });
+              }}
             >
               Cancel
             </Button>
@@ -231,13 +280,20 @@ export function JiraFindingDialog({
       active = false;
     };
   }, [id, request]);
-  const create = async () => {
+  const create = async (jiraKey?: string) => {
     setBusy(true);
     setError("");
     try {
-      const issue = await request<Link>(`/api/findings/${id}/jira`, "POST", {});
+      const issue = await request<Link>(`/api/findings/${id}/jira`, "POST", {
+        jiraKey,
+      });
       setState((value) => value && { ...value, issue });
     } catch (cause) {
+      const current = await request<FindingJira>(
+        `/api/findings/${id}/jira`,
+      ).catch(() => undefined);
+      if (current) setState(current);
+      if (current?.issue) return;
       setError(
         cause instanceof Error ? cause.message : "Could not create the issue.",
       );
@@ -279,7 +335,11 @@ export function JiraFindingDialog({
                 disabled={busy}
                 onClick={() => void create()}
               >
-                {busy ? "Creating…" : "Create Jira issue"}
+                {state?.pending
+                  ? "Check for issue"
+                  : busy
+                    ? "Creating…"
+                    : "Create Jira issue"}
               </Button>
             </>
           ) : (
@@ -303,6 +363,8 @@ export function JiraFindingDialog({
               open this.
             </p>
           </>
+        ) : project && state?.pending ? (
+          <JiraRecovery busy={busy} link={(key) => void create(key)} />
         ) : project ? (
           <p>
             Lux will create an issue in {project.name} ({project.key}) with the

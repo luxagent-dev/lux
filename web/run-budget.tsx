@@ -1,9 +1,11 @@
+import { Readout } from "./uiarc/animated-counter/animated-counter";
 import { PauseIcon } from "./icons.tsx";
 import { useState, type FormEvent } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
-import { ControlTooltip, DialogFrame, LocalDate } from "./ui.tsx";
+import { ControlTooltip, LocalDate } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 import type { Run } from "../src/domain.ts";
 import type { CostReport, RequestFn } from "./model.ts";
 import { budgetSessionAvailable } from "../src/run-limits.ts";
@@ -117,12 +119,18 @@ export function RunBudgetRecovery({
               "Updating estimated cost…"
             ) : (
               <>
-                <strong>{dollars(spentCents)}</strong> estimated cost
+                <strong>
+                  <Readout value={spentCents} text={dollars(spentCents)} />
+                </strong>{" "}
+                estimated cost
               </>
             )}
           </p>
           <div>
-            Total budget <span>{dollars(limit)}</span>
+            Total budget{" "}
+            <span>
+              <Readout value={limit} text={dollars(limit)} />
+            </span>
             {!readOnly && live && !pending ? (
               <Button variant="ghost" onClick={() => setDialog("edit")}>
                 Change
