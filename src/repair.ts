@@ -5,6 +5,7 @@ import { ensure } from "./domain.ts";
 import type { Snapshot, Run } from "./domain.ts";
 import type { Storage } from "./storage.ts";
 import { PostgresStore } from "./postgres.ts";
+import { allSettled } from "./settled.ts";
 import { identityDirectory, isPersonOwner } from "./identity.ts";
 import type { WorkspaceRequest } from "./workspace-request.ts";
 import {
@@ -151,28 +152,32 @@ export async function prepareRepair(
     : await repairRepository(store, settings, repository);
   const baseBranch =
     (open && previous!.repair!.baseBranch) || repo.default_branch;
-  const base = gh.ref.parse(
-    await api(`/repos/${repository}/git/ref/heads/${baseBranch}`),
-  );
+  // A base branch that moved is reported before a pull request that changed.
+  const [base, pr] = await allSettled([
+    api(`/repos/${repository}/git/ref/heads/${baseBranch}`).then((value) => {
+      const base = gh.ref.parse(value);
+      ensure(
+        !open || previous!.repair!.baseSha === base.object.sha,
+        `${baseBranch} changed. Review the current base before another fix version.`,
+        409,
+      );
+      return base;
+    }),
+    open
+      ? api(`/repos/${repository}/pulls/${open.number}`).then((value) =>
+          gh.pull.parse(value),
+        )
+      : Promise.resolve(undefined),
+  ]);
   if (open)
     ensure(
-      previous!.repair!.baseSha === base.object.sha,
-      `${baseBranch} changed. Review the current base before another fix version.`,
-      409,
-    );
-  if (open) {
-    const pr = gh.pull.parse(
-      await api(`/repos/${repository}/pulls/${open.number}`),
-    );
-    ensure(
-      pr.state === "open" &&
+      pr?.state === "open" &&
         pr.head.sha === open.commit &&
         pr.head.ref === previous!.repair!.branch &&
         pr.base.ref === baseBranch,
       "The reviewed PR changed. Reload it before another attempt.",
       409,
     );
-  }
   // Fix runs execute the repository's own install, build and test scripts.
   // They run only in a provider-hosted sandbox and carry no saved secrets:
   // no project or MCP credentials, API tokens, input files or test logins.

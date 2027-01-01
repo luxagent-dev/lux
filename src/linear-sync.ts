@@ -14,7 +14,9 @@ import {
   linearStatus,
 } from "./linear.ts";
 import { log, withLogContext } from "./operational-logs.ts";
+import { allSettled } from "./settled.ts";
 import { PostgresStore } from "./postgres.ts";
+import { eachOwnerTogether } from "./settled.ts";
 
 // Two-way status sync for findings linked to Linear issues. Connections that
 // granted write sync both ways; older connections only show the issue state.
@@ -31,7 +33,7 @@ import { PostgresStore } from "./postgres.ts";
 // nothing. A closed finding also refuses Mark fixed, so no update can loop.
 
 const LINEAR_ACTOR = "linear";
-// Linear retries after a 5-second timeout. Each link costs one API read.
+// Linear retries after a 5-second timeout. Each account costs one API read.
 const MAX_LINKS_PER_EVENT = 5;
 const openTypes = new Set(["triage", "backlog", "unstarted", "started"]);
 
@@ -67,33 +69,46 @@ export async function receiveLinearWebhook(payload: unknown, now = Date.now()) {
       [event.data.id, event.organizationId ?? null, MAX_LINKS_PER_EVENT],
     )
   ).rows as { owner: string; finding_id: string }[];
-  for (const link of links)
-    await withLogContext({ owner: link.owner }, () =>
+  // Findings of one account on the same issue share one read.
+  const reads = new Map<string, ReturnType<typeof readIssueState>>();
+  await eachOwnerTogether(links, Infinity, (link) =>
+    withLogContext({ owner: link.owner }, () =>
       refreshLinearIssueState(
         new PostgresStore(link.owner),
         link.finding_id,
+        reads,
       ).catch((error) =>
         log.error("A Linear issue update was not applied.", error),
       ),
-    );
+    ),
+  );
   return links.length;
 }
 
-// Reads the issue's current state from Linear instead of trusting the
-// webhook body, then applies the change to the finding.
-export async function refreshLinearIssueState(
-  store: PostgresStore,
-  findingId: string,
-) {
-  const link = await linearLink(store, findingId);
-  if (!link) return;
+async function readIssueState(store: PostgresStore, issueId: string) {
   const data = await graphQL<{ issue: { state: unknown } | null }>(
     await accessToken(store),
     "query($id: String!) { issue(id: $id) { state { name type } } }",
-    { id: link.id },
+    { id: issueId },
   );
-  if (!data.issue) return;
-  const next = linearState.parse(data.issue.state);
+  return data.issue ? linearState.parse(data.issue.state) : undefined;
+}
+
+// Reads the issue's current state from Linear instead of trusting the
+// webhook body, then applies the change to the finding. A duplicate follows its
+// original's issue, which can be another one than the event's.
+async function refreshLinearIssueState(
+  store: PostgresStore,
+  findingId: string,
+  reads: Map<string, ReturnType<typeof readIssueState>>,
+) {
+  const link = await linearLink(store, findingId);
+  if (!link) return;
+  const key = `${store.owner} ${link.id}`;
+  const reading = reads.get(key) ?? readIssueState(store, link.id);
+  reads.set(key, reading);
+  const next = await reading;
+  if (!next) return;
   await saveIssueState(store, link.id, next);
   if (!(await linearStatus(store)).syncsStatus) return;
   const before = link.state?.type;
@@ -145,16 +160,22 @@ export async function reportFixCheckToLinear(
   status: FixRequestStatus,
 ) {
   if (status.state !== "passed" && status.state !== "still_broken") return;
-  if (await isPersonRemoved(store)) return;
-  if (!(await linearStatus(store)).syncsStatus) return;
-  const link = await linearLink(store, findingId);
-  if (!link) return;
+  const [removed, connection, link] = await Promise.all([
+    isPersonRemoved(store),
+    linearStatus(store),
+    linearLink(store, findingId),
+  ]);
+  if (removed || !connection.syncsStatus || !link) return;
+  const origin = appOrigin();
   const token = await accessToken(store);
-  const data = await graphQL<{ issue: unknown }>(
-    token,
-    "query($id: String!) { issue(id: $id) { state { name type } team { states { nodes { id name type position } } } } }",
-    { id: link.id },
-  );
+  const [data, run] = await Promise.all([
+    graphQL<{ issue: unknown }>(
+      token,
+      "query($id: String!) { issue(id: $id) { state { name type } team { states { nodes { id name type position } } } } }",
+      { id: link.id },
+    ),
+    messageLink("linear", store, origin, "run", status.runId),
+  ]);
   if (!data.issue) return;
   const issue = teamStates.parse(data.issue);
   const passed = status.state === "passed";
@@ -166,30 +187,28 @@ export async function reportFixCheckToLinear(
         .filter((state) => state.type === move)
         .sort((a, b) => a.position - b.position)[0]
     : undefined;
-  if (target) {
-    // Record first, so the webhook echo of this change does nothing.
-    await saveIssueState(store, link.id, target);
-    await graphQL(
+  // Record first, so the webhook echo of this change does nothing.
+  if (target) await saveIssueState(store, link.id, target);
+  // The comment says what the check found, so it stands without the move.
+  await allSettled([
+    ...(target
+      ? [
+          graphQL(
+            token,
+            "mutation($id: String!, $stateId: String!) { issueUpdate(id: $id, input: { stateId: $stateId }) { success } }",
+            { id: link.id, stateId: target.id },
+          ),
+        ]
+      : []),
+    graphQL(
       token,
-      "mutation($id: String!, $stateId: String!) { issueUpdate(id: $id, input: { stateId: $stateId }) { success } }",
-      { id: link.id, stateId: target.id },
-    );
-  }
-  const run = await messageLink(
-    "linear",
-    store,
-    appOrigin(),
-    "run",
-    status.runId,
-  );
-  await graphQL(
-    token,
-    "mutation($issueId: String!, $body: String!) { commentCreate(input: { issueId: $issueId, body: $body }) { success } }",
-    {
-      issueId: link.id,
-      body: passed
-        ? `Lux checked the fix and the bug is gone. [View the check](${run})`
-        : `Lux checked the fix and the bug is still there. [View the check](${run})`,
-    },
-  );
+      "mutation($issueId: String!, $body: String!) { commentCreate(input: { issueId: $issueId, body: $body }) { success } }",
+      {
+        issueId: link.id,
+        body: passed
+          ? `Lux checked the fix and the bug is gone. [View the check](${run})`
+          : `Lux checked the fix and the bug is still there. [View the check](${run})`,
+      },
+    ),
+  ]);
 }

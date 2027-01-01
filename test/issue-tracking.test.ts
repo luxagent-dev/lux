@@ -5,7 +5,7 @@ import test from "node:test";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { installLinearFixture } from "./linear-fixture.ts";
 import { seal } from "../src/secrets.ts";
-import { deliverProjectIssue } from "../src/issue-dispatch.ts";
+import { deliverProjectIssues } from "../src/issue-dispatch.ts";
 
 test(
   "one project destination and future confirmations only",
@@ -177,7 +177,7 @@ test(
       JSON.stringify(before.data),
       /private@|secret note|restricted body/,
     );
-    assert.equal(await deliverProjectIssue(f.pool), false);
+    assert.equal(await deliverProjectIssues(1, f.pool), 0);
     await finding({ severity: "low" });
     const attemptedAt = Date.now();
     const hosted = await finding({
@@ -195,19 +195,19 @@ test(
     assert(metrics.findings.some((row: { id: string }) => row.id === hosted));
     await finding({ duplicateOf: old });
     await finding({ regressionOf: old });
-    assert.equal(await deliverProjectIssue(f.pool), false);
+    assert.equal(await deliverProjectIssues(1, f.pool), 0);
     const fresh = await finding({ status: "candidate" });
     await f.pool.query(
       `UPDATE lux_records SET data=data||'{"status":"confirmed"}'::jsonb WHERE id=$1`,
       [fresh],
     );
-    assert.equal(await deliverProjectIssue(f.pool), true);
+    assert.equal(await deliverProjectIssues(1, f.pool), 1);
     assert.equal(linear.created.length, 1);
     assert.equal(
       linear.created[0]!.description,
       (await preview(fresh)).data.issue.body,
     );
-    assert.equal(await deliverProjectIssue(f.pool), false);
+    assert.equal(await deliverProjectIssues(1, f.pool), 0);
     // The older GitHub shortcut would skip the project's own rules.
     for (const method of ["GET", "POST"])
       assert.equal(
@@ -239,7 +239,7 @@ test(
     await exportsFor([]);
     assert.equal((await create()).status, 403);
     const blocked = await finding();
-    await deliverProjectIssue(f.pool);
+    await deliverProjectIssues(1, f.pool);
     assert.equal((await preview(blocked)).data.delivery, "skipped");
     assert.equal(linear.created.length, 1);
     await exportsFor(["admin", "operator", "viewer"]);
@@ -269,7 +269,7 @@ test(
     assert.equal(relinked.data.id, archived.id);
     assert.equal(linear.created.length, 3);
     // Drain the job whose manual retry already recovered its link.
-    assert.equal(await deliverProjectIssue(f.pool), true);
+    assert.equal(await deliverProjectIssues(1, f.pool), 1);
     assert.equal(linear.created.length, 3);
     // Hosted reports need a successful, independent reproduction before automatic filing.
     const reproduce = (
@@ -286,25 +286,25 @@ test(
         createdAt: new Date(createdAt).toISOString(),
       });
     await reproduce(hosted, "still_failing", false, attemptedAt + 1);
-    assert.equal(await deliverProjectIssue(f.pool), false);
+    assert.equal(await deliverProjectIssues(1, f.pool), 0);
     await reproduce(hosted, "still_failing", true);
-    assert.equal(await deliverProjectIssue(f.pool), false);
+    assert.equal(await deliverProjectIssues(1, f.pool), 0);
     await reproduce(hosted, "still_failing");
     assert.equal((await preview(hosted)).data.delivery, "pending");
     const transport = globalThis.fetch;
     try {
       globalThis.fetch = async () => new Response("", { status: 503 });
-      assert.equal(await deliverProjectIssue(f.pool), true);
+      assert.equal(await deliverProjectIssues(1, f.pool), 1);
     } finally {
       globalThis.fetch = transport;
     }
     assert.equal((await preview(hosted)).data.delivery, "pending");
-    assert.equal(await deliverProjectIssue(f.pool), false);
+    assert.equal(await deliverProjectIssues(1, f.pool), 0);
     await f.pool.query(
       "UPDATE lux_issue_deliveries SET due=now() WHERE finding_id=$1",
       [hosted],
     );
-    assert.equal(await deliverProjectIssue(f.pool), true);
+    assert.equal(await deliverProjectIssues(1, f.pool), 1);
     assert.equal((await preview(hosted)).data.delivery, "linked");
     assert.equal(linear.created.length, 4);
     await t.test("a Linear refresh outage waits before retrying", async () => {
@@ -325,7 +325,7 @@ test(
           refreshes++;
           return new Response("", { status: 503 });
         };
-        await deliverProjectIssue(f.pool);
+        await deliverProjectIssues(1, f.pool);
         assert.equal(refreshes, 1);
         assert.equal((await preview(expired)).data.delivery, "pending");
         await f.pool.query(
@@ -335,7 +335,7 @@ test(
         globalThis.fetch = async () => {
           throw new DOMException("Timed out", "TimeoutError");
         };
-        await deliverProjectIssue(f.pool);
+        await deliverProjectIssues(1, f.pool);
         assert.equal((await preview(expired)).data.delivery, "pending");
       } finally {
         globalThis.fetch = transport;
@@ -379,7 +379,7 @@ test(
     });
     const next = await save(route(jira, saved.data.revision, "all"));
     assert.equal(next.status, 200);
-    await deliverProjectIssue(f.pool);
+    await deliverProjectIssues(1, f.pool);
     assert.equal((await preview(old)).data.link.tracker, "linear");
     assert.equal((await create()).status, 409);
     assert.equal(
@@ -390,7 +390,7 @@ test(
     const low = await finding({ severity: "low" });
     const sample = (await preview(low)).data.issue;
     assert.equal(sent.length, 0);
-    await deliverProjectIssue(f.pool);
+    await deliverProjectIssues(1, f.pool);
     assert.equal(sent.length, 1);
     assert.equal(sent[0].summary, sample.title);
     assert.deepEqual(sent[0].labels, [sample.jira.label]);
@@ -409,7 +409,7 @@ test(
         const waiting = await finding();
         probeStatus = status;
         try {
-          await deliverProjectIssue(f.pool);
+          await deliverProjectIssues(1, f.pool);
           assert.equal((await preview(waiting)).data.delivery, "pending");
           assert.equal(attempts, 1);
         } finally {
@@ -418,12 +418,12 @@ test(
       });
     const unknown = await finding();
     outage = true;
-    assert.equal(await deliverProjectIssue(f.pool), true);
+    assert.equal(await deliverProjectIssues(1, f.pool), 1);
     outage = false;
     const unresolved = (await preview(unknown)).data;
     assert.equal(unresolved.delivery, "failed");
     assert.equal(unresolved.pending, true);
-    assert.equal(await deliverProjectIssue(f.pool), false);
+    assert.equal(await deliverProjectIssues(1, f.pool), 0);
     const recover = (jiraKey: string, user = member) =>
       call(
         base,
@@ -438,11 +438,11 @@ test(
     assert.equal(attempts, 2);
     await finding();
     publicSpace = true;
-    await deliverProjectIssue(f.pool);
+    await deliverProjectIssues(1, f.pool);
     assert.equal(sent.length, 1);
     await finding();
     await connect();
-    await deliverProjectIssue(f.pool);
+    await deliverProjectIssues(1, f.pool);
     assert.equal((await call(settings)).data.route.active, false);
     // A draft is only a URL. Recheck repository visibility before returning it.
     await f.pool.query(
@@ -506,7 +506,7 @@ test(
       const beforeReads = reads;
       const gitPreview = await preview(gitFinding);
       assert.equal(reads, beforeReads);
-      assert.equal(await deliverProjectIssue(f.pool), false);
+      assert.equal(await deliverProjectIssues(1, f.pool), 0);
       const draft = () =>
         call(
           base,

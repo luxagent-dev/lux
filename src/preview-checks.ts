@@ -36,7 +36,7 @@ import { checkPictureUrl } from "./check-pictures.ts";
 import { runCost } from "./costs.ts";
 import type { Picture } from "./picture-frame.ts";
 import { runFinished } from "./run-transitions.ts";
-import { claimTogether } from "./settled.ts";
+import { allSettled, claimTogether } from "./settled.ts";
 import { activeLuxTest } from "./self-test.ts";
 
 // A preview check tests one pull request commit on its preview deployment and
@@ -261,23 +261,23 @@ async function readRule(store: PostgresStore, check: Check) {
 
 // The open pull request whose newest commit this check deployed.
 async function findPull(check: Check, rule: Rule, token: string) {
-  const repository = await github(
-    gh.repositoryId,
-    `/repos/${check.repository}`,
-    token,
-  );
-  ensure(
-    repository.id === Number(rule.repository_id),
-    "GitHub repository access changed.",
-    409,
-  );
-  const pulls = (
-    await github(
+  // A repository that moved is reported first.
+  const [, found] = await allSettled([
+    github(gh.repositoryId, `/repos/${check.repository}`, token).then(
+      (repository) =>
+        ensure(
+          repository.id === Number(rule.repository_id),
+          "GitHub repository access changed.",
+          409,
+        ),
+    ),
+    github(
       gh.commitPulls,
       `/repos/${check.repository}/commits/${check.sha}/pulls?per_page=100`,
       token,
-    )
-  ).filter(
+    ),
+  ]);
+  const pulls = found.filter(
     (pull) =>
       pull.state === "open" && pull.base.repo.id === Number(rule.repository_id),
   );
@@ -451,16 +451,16 @@ async function admit(store: PostgresStore, check: Check) {
     409,
   );
   if (await busy()) throw new NotYet();
-  const files = await github(
-    gh.pullFiles,
-    `/repos/${check.repository}/pulls/${pull.number}/files?per_page=100`,
-    token,
-  );
-  const context = previewContext(
-    pull,
-    files,
-    await earlierFindings(store, check.repository, pull.number),
-  );
+  const [files, earlier, project] = await Promise.all([
+    github(
+      gh.pullFiles,
+      `/repos/${check.repository}/pulls/${pull.number}/files?per_page=100`,
+      token,
+    ),
+    earlierFindings(store, check.repository, pull.number),
+    store.get("project", agent.projectId),
+  ]);
+  const context = previewContext(pull, files, earlier);
   const pullRequest: PullRequestCheck = {
     repository: check.repository,
     number: pull.number,
@@ -468,7 +468,6 @@ async function admit(store: PostgresStore, check: Check) {
     url: `https://github.com/${check.repository}/pull/${pull.number}`,
     sha: check.sha,
   };
-  const project = await store.get("project", agent.projectId);
   await store.transaction(async () => {
     // The account lock is held, so a newer commit either ended this check
     // already or will find its run.
@@ -658,11 +657,13 @@ async function advanceRunning(store: PostgresStore, check: Check) {
 
 async function publish(store: PostgresStore, check: Check) {
   const rule = await readRule(store, check);
-  const token = await userAccessToken(store, Number(rule.installation_id));
-  const run = await store.get("run", check.run_id!).catch((error: unknown) => {
-    if (error instanceof UserError && error.status === 404) return undefined;
-    throw error;
-  });
+  const [token, run] = await Promise.all([
+    userAccessToken(store, Number(rule.installation_id)),
+    store.get("run", check.run_id!).catch((error: unknown) => {
+      if (error instanceof UserError && error.status === 404) return undefined;
+      throw error;
+    }),
+  ]);
   const comment = withPublicReason(check.reason!, run);
   const path = `/repos/${check.repository}/issues`;
   const write = (target: string, method: "POST" | "PATCH") =>
@@ -674,13 +675,18 @@ async function publish(store: PostgresStore, check: Check) {
   // Look for the marker each time instead of trusting a saved ID. This also
   // finds a comment whose creation response was lost.
   const marker = previewMarker(check.rule_id);
-  const user = await github(gh.user, "/user", token);
-  for (let page = 1; page <= 5; page++) {
-    const comments = await github(
+  const readComments = (page: number) =>
+    github(
       gh.comments,
       `${path}/${check.pull_number}/comments?per_page=100&page=${page}`,
       token,
     );
+  const [user, first] = await Promise.all([
+    github(gh.user, "/user", token),
+    readComments(1),
+  ]);
+  for (let page = 1; page <= 5; page++) {
+    const comments = page === 1 ? first : await readComments(page);
     const mine = comments.find(
       (comment) =>
         comment.id &&
