@@ -269,9 +269,15 @@ try {
         await operator.page.reload();
         await openForm(operator.page);
         const form = dialog(operator.page);
+        // The dialog recenters when the GitHub list replaces its placeholders.
+        // Wait for that row before clicking the copy saved in the workspace.
         await form
+          .getByRole("region", { name: "On GitHub" })
           .getByRole("button", { name: /acme\/secret/ })
-          .first()
+          .waitFor();
+        await form
+          .getByRole("region", { name: "In this workspace" })
+          .getByRole("button", { name: /acme\/secret/ })
           .click();
         await form.getByText("Lux sends this code to").waitFor();
         await operator.context.close();
