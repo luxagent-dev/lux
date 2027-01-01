@@ -333,6 +333,14 @@ test("only the dialog's folder can style the dialog", () => {
     "#activity .control-tooltip > button { opacity: 1; }",
     "#activity .arc-button > svg { opacity: 1; }",
     "#activity .lux-icon { opacity: 1; }",
+    "#activity button[type=button] { opacity: 1; }",
+    "#activity [type='button'] { opacity: 1; }",
+    '#activity [aria-label^="Close"]:hover { opacity: 1; }',
+    "#activity .arc-button[type=button] { opacity: 1; }",
+    "#activity [data-side] > svg[aria-hidden] { opacity: 1; }",
+    "#activity :is(.note, [type=button]) { opacity: 1; }",
+    "#activity :is(.note > p, div > button[type=button]) { opacity: 1; }",
+    '#activity [aria-label="Close (x)"] { opacity: 1; }',
     "main [role=dialog] { border: 0; }",
     "main { .dialog-footer { gap: 0; } }",
     "@media (width < 600px) { .dialog-close { opacity: 1; } }",
@@ -362,6 +370,12 @@ test("only the dialog's folder can style the dialog", () => {
 #activity button:not(.dialog-close) { opacity: 1; }
 #activity .arc-button:not(.dialog-close) { opacity: 1; }
 #activity .note .arc-button { opacity: 1; }
+#activity button[type=button]:not(.dialog-close) { opacity: 1; }
+#activity .note [type=button] { opacity: 1; }
+#activity .note[data-open] { opacity: 1; }
+#activity :is(.note > p, .note [type=button]) { opacity: 1; }
+#activity :is(.note, .hint)[title] { opacity: 1; }
+main button[type=button] { opacity: 1; }
 .dialog-bodyguard { opacity: 1; }
 `,
   );

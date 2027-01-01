@@ -14,14 +14,41 @@ const END = "<!-- /components -->";
 const ATTRIBUTE = /\[(?:"[^"]*"|'[^']*'|[^\]"'])*\]/g;
 const NOT = /:not\((?:[^()]|\([^()]*\))*\)/g;
 // What a selector can call a part of the dialog without its own class: any
-// element, a tag, such as h2 or :is(h2, p), or a class of the shared controls
-// that the close button is made of.
-const TAG = "(?:h2|p|div|span|button|svg|path)";
-const SHARED =
-  "\\.(?:arc-(?:button|ghost|square)|control-tooltip|lux-icon)(?![\\w-])";
-const BARE = new RegExp(
-  `^(?:${TAG}|\\*|:(?:is|where)\\([^)]*(?:(?<![\\w.#-])${TAG}\\b|${SHARED})[^)]*\\))?(?:${SHARED})*(?::(?!is|where)[\\w-]+(?:\\([^)]*\\))?)*$`,
-);
+// element, a tag, or a class of the shared controls that the close button is
+// made of, each with or without attributes and states.
+const BARE =
+  /^(?:h2|p|div|span|button|svg|path|\*)?(?:\.(?:arc-(?:button|ghost|square)|control-tooltip|lux-icon)(?![\w-]))*(?:::?[\w-]+(?:\((?:[^()]|\([^()]*\))*\))?)*$/;
+const ONE_OF = /:(?:is|where)\(((?:[^()]|\([^()]*\))*)\)/g;
+/** The elements of a selector and the signs between them, in turn. */
+function stepsOf(selector) {
+  let depth = 0;
+  let outside = "";
+  for (const character of selector) {
+    if (/[)\]]/.test(character)) depth--;
+    outside += depth ? "_" : character;
+    if (/[([]/.test(character)) depth++;
+  }
+  const steps = [];
+  let from = 0;
+  for (const match of outside.matchAll(/\s*([\s>+~])\s*/g)) {
+    steps.push(selector.slice(from, match.index), match[1]);
+    from = match.index + match[0].length;
+  }
+  return [...steps, selector.slice(from)];
+}
+
+function isBare(step) {
+  const element = step.replace(ATTRIBUTE, "");
+  const choices = [...element.matchAll(ONE_OF)].map(([, list]) => list);
+  return (
+    BARE.test(element.replace(ONE_OF, "")) &&
+    choices.every((list) =>
+      selectors(list).some((choice) =>
+        stepsOf(choice).every((part, index) => index % 2 || isBare(part)),
+      ),
+    )
+  );
+}
 
 export function files(root, directory, pattern) {
   return readdirSync(join(root, directory), {
@@ -105,7 +132,7 @@ function* rules(source) {
 function stylesDialog(selector, { windows, part }) {
   const reached = selector.replace(NOT, "");
   if (part.test(reached)) return true;
-  const steps = reached.split(/\s*([\s>+~])\s*(?![^([]*[)\]])/);
+  const steps = stepsOf(reached);
   const isWindow = (step) =>
     !/\.(?:connected-panel|settings-surface)\b/.test(step) &&
     windows.some((id) =>
@@ -114,14 +141,13 @@ function stylesDialog(selector, { windows, part }) {
   const subject = steps.at(-1);
   if (isWindow(subject)) return true;
   if (steps.at(-2) === ">" && isWindow(steps.at(-3))) return true;
-  if (/:not\([^)]*\.dialog-close/.test(selector) || !BARE.test(subject))
+  if (/:not\([^)]*\.dialog-close/.test(selector) || !isBare(subject))
     return false;
   const holder = steps
     .slice(0, -1)
     .findLast(
       (step) =>
-        /[.#[]|^(?:form|ul|ol|dl|table|label)\b/.test(step) &&
-        !(step && BARE.test(step)),
+        /[.#[]|^(?:form|ul|ol|dl|table|label)\b/.test(step) && !isBare(step),
     );
   return !!holder && isWindow(holder);
 }
