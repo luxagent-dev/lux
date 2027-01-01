@@ -16758,3 +16758,48 @@ fieldset.fix-settings {
     min-height: var(--space-10);
   }
 }
+
+.repo-picker {
+  display: flex;
+  min-width: 0;
+  width: 54%;
+  align-items: center;
+}
+.repo-picker > button:first-child {
+  flex: 1;
+  justify-content: flex-start;
+  min-width: 0;
+  font-size: var(--text-menu);
+  color: var(--console-nav);
+}
+.repo-options {
+  padding: var(--space-2);
+}
+.repo-scroll {
+  margin-top: var(--space-2);
+  overflow-y: auto;
+  max-height: 48dvh;
+}
+.repo-options .repo-option {
+  display: flex;
+  width: 100%;
+  height: auto;
+  min-height: var(--space-10);
+  padding: var(--space-2);
+  text-align: left;
+  white-space: normal;
+  font-size: var(--text-menu);
+  font-weight: var(--font-weight-normal);
+  font-variant-numeric: tabular-nums;
+}
+.repo-option .arc-item-value,
+.repo-tick {
+  flex: none;
+}
+.repo-tick {
+  width: var(--space-4);
+}
+.finding-list-facts .repo-name {
+  max-width: 55%;
+  flex-shrink: 0;
+}

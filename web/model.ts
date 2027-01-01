@@ -263,7 +263,7 @@ export type FindingQueue = {
     name: string;
     category: "open" | "done" | "canceled";
   }[];
-  projects: { id: string; name: string; origin: string }[];
+  projects: { id: string; name: string; origin: string; openCount?: number }[];
   tags: string[];
 };
 export type FindingQueueHistoryItem = Pick<

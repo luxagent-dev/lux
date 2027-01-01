@@ -10,7 +10,10 @@ export const findingViewQuerySchema = findingQueueQueryBaseSchema
     includeClosed: true,
     site: true,
   })
-  .extend({ snooze: z.enum(["active", "snoozed", "all"]).optional() })
+  .extend({
+    repositoryIds: z.string().optional(),
+    snooze: z.enum(["active", "snoozed", "all"]).optional(),
+  })
   .strict()
   .refine(validFindingDates, "Choose a valid created date range.")
   .refine(

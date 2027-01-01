@@ -495,6 +495,8 @@ export async function createLux(
             .filter(
               (finding) =>
                 (!query.projectId || finding.projectId === query.projectId) &&
+                (typeof query.repositoryIds !== "string" ||
+                  query.repositoryIds.split(",").includes(finding.projectId)) &&
                 (!query.site || siteProjects.has(finding.projectId)),
             )
             .filter(
@@ -538,7 +540,17 @@ export async function createLux(
             pageSize: query.pageSize,
             total: items.length,
             workflow: defaultWorkflow,
-            projects,
+            tags: [],
+            projects: projects.map((p) => ({
+              ...p,
+              openCount: findings.filter(
+                (f) =>
+                  f.projectId === p.id &&
+                  !["fixed", "invalid", "duplicate"].includes(
+                    f.queueState || "",
+                  ),
+              ).length,
+            })),
           });
         }
         const groupingId = path.match(

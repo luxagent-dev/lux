@@ -225,6 +225,14 @@ export function FindingList({
             </span>
             <span className="finding-list-facts">
               <SeverityMark level={item.severity} />
+              {!match && item.projectName && (
+                <span
+                  className="finding-list-area repo-name"
+                  title={item.projectName}
+                >
+                  {item.projectName}
+                </span>
+              )}
               {item.repairProgress && !match ? (
                 <RepairProgress progress={item.repairProgress} />
               ) : (

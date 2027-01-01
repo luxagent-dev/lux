@@ -1,3 +1,4 @@
+import { RepositoryPicker } from "./inbox-repositories.tsx";
 import { Readout } from "./uiarc/animated-counter/animated-counter";
 import ArcButton from "./uiarc/button/button";
 import {
@@ -27,7 +28,6 @@ import {
   useEffect,
   useRef,
   useState,
-  useContext,
   type ReactNode,
 } from "react";
 import { Button, LinkButton } from "./arc/button.tsx";
@@ -38,7 +38,6 @@ import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Menu } from "./arc/menu.tsx";
 import { Pagination } from "@cloudflare/kumo/components/pagination";
 import {
-  CloseIcon,
   BugIcon,
   FilterIcon,
   SearchIcon,
@@ -67,7 +66,7 @@ import {
 } from "./finding-view-memory.ts";
 import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
 import { FindingRowsPlaceholder } from "./finding-list-placeholder.tsx";
-import { VisibleSidebarProject, ControlTooltip } from "./ui.tsx";
+import { ControlTooltip } from "./ui.tsx";
 import { DialogFrame } from "./dialog/dialog.tsx";
 import { DeferredContent, lazy } from "./deferred.tsx";
 const FindingQueueSettingsDialog = lazy(() =>
@@ -142,6 +141,11 @@ const feedStatus = (status: Status) =>
       ? undefined
       : status;
 // The list and its CSV export read the same filters.
+function repositoryQuery(ids: string) {
+  return ids.includes(",")
+    ? { repositoryIds: ids }
+    : { projectId: ids || undefined };
+}
 function listQuery(
   search: string,
   projectId: string,
@@ -157,7 +161,7 @@ function listQuery(
     createdTo: filters.createdTo,
     timeZone: filters.timeZone,
     search: search.trim().slice(0, 200),
-    projectId: projectId || undefined,
+    ...repositoryQuery(projectId),
     state: filters.state || undefined,
     priority: filters.priority || undefined,
     severity: filters.severity || undefined,
@@ -332,7 +336,7 @@ export function FindingInbox({
   const applyView = (query: FindingViewQuery) => {
     setSort(query.sort);
     setSearch(query.search);
-    setProjectId(query.projectId || "");
+    setProjectId(query.repositoryIds || query.projectId || "");
     setFilters({
       createdPeriod: query.createdPeriod,
       createdFrom: query.createdFrom,
@@ -450,7 +454,7 @@ export function FindingInbox({
     createdTo: filters.createdTo,
     timeZone: filters.timeZone,
     search: search.trim().slice(0, 200),
-    projectId: projectId || undefined,
+    ...repositoryQuery(projectId),
     state: filters.state || undefined,
     priority: filters.priority || undefined,
     severity: filters.severity || undefined,
@@ -863,8 +867,6 @@ export function FindingInbox({
     changeFilters({ ...noFilters, timeZone: filters.timeZone });
   };
   const selectedWorkspace = workspaces.find((w) => w.owner === workspaceOwner);
-  const projectName =
-    queue?.projects?.find((p) => p.id === projectId)?.name || "Project";
   const unread = notifications.filter((n) => !n.readAt).length;
   const changeWorkspace = (owner: string) => {
     if (!owner || owner === workspaceOwner) return;
@@ -991,7 +993,7 @@ export function FindingInbox({
       ? `${filters.createdFrom || "Any time"} to ${filters.createdTo || "now"}`
       : datePeriodLabels[filters.createdPeriod];
   // Everything that makes this list differ from the open findings.
-  const projectInSidebar = useContext(VisibleSidebarProject) === projectId;
+
   const chips: FilterChip[] = [
     ...(status !== "needs_review"
       ? [
@@ -1010,19 +1012,6 @@ export function FindingInbox({
             text: `“${search}”`,
             name: `Clear search: ${search}`,
             off: () => setSearch(""),
-          },
-        ]
-      : []),
-    ...(projectId
-      ? [
-          {
-            key: "project",
-            text: projectName,
-            name: `Remove project filter: ${projectName}`,
-            off: () => {
-              setProjectId("");
-              setPage(1);
-            },
           },
         ]
       : []),
@@ -1223,26 +1212,19 @@ export function FindingInbox({
             </span>
           ) : null}
         </h1>
-        {projectInSidebar && projectId ? (
-          <ControlTooltip
-            label={`Remove project filter: ${projectName}`}
-            portal
-          >
-            <ArcButton
-              size="sm"
-              variant="ghost"
-              iconOnly
-              className="clear-project"
-              aria-label={`Remove project filter: ${projectName}`}
-              onClick={() => {
-                setProjectId("");
-                setPage(1);
-              }}
-            >
-              <CloseIcon />
-            </ArcButton>
-          </ControlTooltip>
-        ) : null}
+        {!selecting && (
+          <RepositoryPicker
+            projects={queue?.projects ?? []}
+            value={projectId}
+            change={(ids) => {
+              const { projectId: _, repositoryIds: __, ...rest } = viewQuery;
+              window.location.hash = findingViewHash(
+                { ...rest, ...repositoryQuery(ids) },
+                workspaceOwner,
+              );
+            }}
+          />
+        )}
         {selecting ? (
           <>
             <ArcButton
@@ -1457,14 +1439,7 @@ export function FindingInbox({
           setMutation({ state: "settled", message, failed: Number(!!failed) })
         }
       />
-      <FilterChips
-        chips={
-          projectInSidebar
-            ? chips.filter((chip) => chip.key !== "project")
-            : chips
-        }
-        clear={clear}
-      />
+      <FilterChips chips={chips} clear={clear} />
       <div
         className="finding-inbox-list"
         aria-busy={loading || undefined}
@@ -1752,21 +1727,6 @@ export function FindingInbox({
           >
             {panel.kind === "filters" ? (
               <div className="finding-inbox-fields">
-                <Select
-                  label="Project"
-                  aria-label="Filter by project"
-                  placeholder="All projects"
-                  value={panel.project || null}
-                  items={{
-                    "": "All projects",
-                    ...Object.fromEntries(
-                      (queue?.projects || []).map((p) => [p.id, p.name]),
-                    ),
-                  }}
-                  onValueChange={(v) =>
-                    setPanel({ ...panel, project: String(v || "") })
-                  }
-                />
                 <FindingDateFields
                   value={panel.draft}
                   change={(dates) =>

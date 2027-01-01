@@ -3857,7 +3857,7 @@ function SidebarProjects({
           aria-expanded={shown}
           onClick={() => setShown(!shown)}
         >
-          <span>Projects</span>
+          <span>Repositories</span>
           <FoldIcon />
         </ArcButton>
         {add ? (
@@ -3879,8 +3879,12 @@ function SidebarProjects({
               <ControlTooltip label={project.name} portal onlyWhenClipped>
                 <Sidebar.MenuButton
                   icon={FolderIcon}
-                  active={selected === project.id}
-                  aria-current={selected === project.id ? "page" : undefined}
+                  active={selected.split(",").includes(project.id)}
+                  aria-current={
+                    selected.split(",").includes(project.id)
+                      ? "page"
+                      : undefined
+                  }
                   href={href(project.id)}
                   onClick={follow(() => {
                     openProject(project.id);
