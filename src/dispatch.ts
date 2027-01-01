@@ -386,10 +386,13 @@ export async function runScheduleQueue(captured: number, started = Date.now()) {
   // Mark all waits of a workspace, because the one that started leaves the
   // queue. Without a hosted place there was no turn, so its place stays. Each
   // turn is later than the one before, or the last in line could lose a draw
-  // against a workspace that went first. Failures do draw, or the same few
-  // broken directories would use up the lookups of every dispatch.
+  // against a workspace that went first. Failures go last and draw, or the same
+  // few broken directories would use up the lookups of every dispatch.
   const places = new Map(
-    rows.map(({ owner }, i) => [owner, failed.has(owner) ? -Math.random() : i]),
+    rows.map(({ owner }, i) => [
+      owner,
+      failed.has(owner) ? rows.length + Math.random() : i,
+    ]),
   );
   const turns = [...served].sort((a, b) => places.get(a)! - places.get(b)!);
   await database().query(
