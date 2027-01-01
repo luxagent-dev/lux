@@ -93,7 +93,7 @@ test("the credits page asks Stripe for both answers together", async (t) => {
 
     const quiet = await account();
     await read(quiet);
-    const { waits } = await queryWaits(t, () => billingStatus(quiet), 20);
+    const { waits } = await queryWaits(t, () => billingStatus(quiet));
     assert.equal(waits, 2);
   } finally {
     process.off("unhandledRejection", note);

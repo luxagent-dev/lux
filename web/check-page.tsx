@@ -24,6 +24,7 @@ import {
   MinusIcon,
   PullRequestIcon,
 } from "./icons.tsx";
+import { keptReads, useKept } from "./kept-reads.ts";
 import { dollars, type RequestFn } from "./model.ts";
 import { Waiting } from "./loading.tsx";
 import { ControlTooltip, Disclosure, EmptyState, SpendMeter } from "./ui.tsx";
@@ -36,19 +37,22 @@ const bugCount = (n: number) => `${n} ${n === 1 ? "bug" : "bugs"}`;
 
 // Reads now, then again while active and someone can see the page.
 export function usePolled<T>(
+  request: RequestFn,
+  key: string,
   load: () => Promise<T>,
   wait: (value: T) => number | undefined,
 ) {
-  const [value, setValue] = useState<T>();
+  const reads = keptReads(request);
+  const value = useKept<T>(request, key);
   const [error, setError] = useState("");
   const read = useCallback(async () => {
     try {
-      setValue(await load());
+      await reads.read(key, load);
       setError("");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Cannot reach Lux.");
     }
-  }, [load]);
+  }, [reads, key, load]);
   useEffect(() => {
     void read();
   }, [read]);
@@ -149,7 +153,7 @@ export function CheckPage({
     value: check,
     error,
     read,
-  } = usePolled(load, (next) =>
+  } = usePolled(request, `test:${id}`, load, (next) =>
     next.state === "waiting" ? 15000 : unfinished(next) ? 5000 : undefined,
   );
   const [chosen, setChosen] = useState<string>();
