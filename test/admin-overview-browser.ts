@@ -433,7 +433,13 @@ try {
   assert.notEqual(first, second, "The time axis did not move.");
   passed("time axis streams", `${first} -> ${second}`);
 
-  // A refresh lands without reloading the page.
+  // Let one live refresh land, then keep that sample for the comparisons.
+  const polling = "**/api/operator/overview?window=1h";
+  let sample: string | undefined;
+  await page.route(polling, async (route) => {
+    sample ??= await (await route.fetch()).text();
+    await route.fulfill({ contentType: "application/json", body: sample });
+  });
   const loaded = await page
     .locator("main.overview")
     .getAttribute("data-generated-at");
@@ -536,6 +542,12 @@ try {
 
   // Inspect the right edge from a lower track without reframing the bars.
   await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector(".overview-requests svg g[clip-path] > g")
+        ?.getAttribute("transform") === "translate(0 0)",
+  );
   const lower = page.locator(".overview-chart").last();
   await lower.evaluate((node) => node.scrollIntoView({ block: "center" }));
   const geometry = () =>
@@ -570,6 +582,7 @@ try {
   await tooltip.waitFor({ state: "hidden" });
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.unroute(polling);
 
   // A check is one tier in one exact UTC bucket. Empty full checks are
   // common between deployments, even when the site is healthy.
