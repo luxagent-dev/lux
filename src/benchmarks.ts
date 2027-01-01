@@ -1,0 +1,391 @@
+import { runFinished } from "./run-transitions.ts";
+import * as z from "zod";
+import {
+  benchmarkMarkSchema,
+  type BenchmarkResult,
+  type Benchmarks,
+} from "./benchmark-inputs.ts";
+import { runCost } from "./costs.ts";
+import type { CustomerAccess } from "./customer-access.ts";
+import { ensure, type Run } from "./domain.ts";
+import { jsonBody } from "./request-body.ts";
+import { identityKind } from "./identity.ts";
+import { log } from "./operational-logs.ts";
+import { operatorRole, requireOperator } from "./operator-access.ts";
+import { admitOperator } from "./operator-admins.ts";
+import { publicPull } from "./outcome-github.ts";
+import { PostgresStore } from "./postgres.ts";
+import {
+  currentWorkspaceRequest,
+  requireWorkspaceGrant,
+} from "./workspace-request.ts";
+
+const CATALOG = "__public_catalog__";
+
+// The workspaces a person belongs to. Opening a run still checks their role.
+const MEMBER_OF = `(owner=$1 OR EXISTS(SELECT FROM lux_workspace_members m
+  JOIN lux_workspaces w ON w.owner=m.owner AND w.deleted_at IS NULL
+  WHERE m.owner=r.owner AND m.actor=$1 AND m.revoked_at IS NULL))`;
+
+export async function readBenchmarks(
+  store: PostgresStore,
+): Promise<Benchmarks> {
+  await requireOperator(store, "read");
+  const [runs, results] = await Promise.all([
+    store.query(
+      `SELECT r.run_id AS id,r.repository,r.language,r.effort,
+        (SELECT data->>'createdAt' FROM lux_records WHERE owner=r.owner AND kind='run' AND id=r.run_id) AS "startedAt",
+        (SELECT string_agg(DISTINCT model, ', ' ORDER BY model) FROM lux_model_usage WHERE owner=r.owner AND run_id=r.run_id) AS model,r.usd_micros::float8 AS "usdMicros",
+        r.check_usd_micros::float8 AS "checkUsdMicros",
+        (r.owner IS NOT NULL AND ${MEMBER_OF}) AS "canOpen"
+       FROM lux_benchmark_runs r ORDER BY "startedAt" DESC NULLS LAST,r.marked_at DESC,r.run_id`,
+      [store.owner],
+    ),
+    store.query(
+      `SELECT b.id::text AS id,b.run_id AS "runId",b.result,b.title,b.author,
+        coalesce(b.fix_model,(
+          SELECT string_agg(DISTINCT u.model, ', ' ORDER BY u.model)
+          FROM lux_outcome_publications l JOIN lux_model_usage u ON u.owner=l.owner AND u.run_id=l.run_id
+          JOIN lux_outcome_pulls published ON published.id=l.pull_id
+          WHERE l.discovery_run_id=b.run_id AND l.finding_id=b.finding_id
+            AND published.number=p.number AND published.repository=p.repository
+        )) AS fix_model,b.fix_effort,p.merged_at,
+        coalesce(p.current_repository,p.repository) AS repository,p.number,p.state,p.opened_at
+       FROM lux_benchmark_results b LEFT JOIN lux_outcome_pulls p ON p.id=b.pull_id
+       ORDER BY p.opened_at DESC NULLS LAST,p.number DESC,b.id`,
+    ),
+  ]);
+  return {
+    runs: runs.rows,
+    results: results.rows.map((row) => ({
+      id: row.id,
+      runId: row.runId,
+      result: row.result,
+      pull: row.title
+        ? {
+            url: `https://github.com/${row.repository}/pull/${row.number}`,
+            repository: row.repository,
+            number: row.number,
+            title: row.title,
+            author: row.author,
+            fixModel: row.fix_model,
+            fixEffort: row.fix_effort,
+            mergedAt: row.merged_at?.toISOString() ?? null,
+            state: row.state,
+            openedAt: row.opened_at?.toISOString() ?? null,
+          }
+        : null,
+    })),
+  };
+}
+
+// The signed-in person, when they may mark runs. Admin access belongs to them,
+// whichever workspace is open.
+export async function benchmarkAdmin(store: PostgresStore) {
+  if (identityKind() !== "clerk") return null;
+  const person = currentWorkspaceRequest()?.actor ?? store.owner;
+  const role = await operatorRole(store, person);
+  return role && role !== "viewer" ? person : null;
+}
+
+// The run, if this person can open it in its own workspace.
+async function openRun(store: PostgresStore, id: string) {
+  const { rows } = await store.query(
+    `SELECT r.owner FROM lux_records r WHERE r.kind='run' AND r.id=$2 AND r.owner IN (
+       SELECT $1 UNION SELECT owner FROM lux_workspace_members WHERE actor=$1 AND revoked_at IS NULL)`,
+    [store.owner, id],
+  );
+  const owner = rows[0]?.owner as string | undefined;
+  ensure(owner, "Run not found.", 404);
+  const workspace = new PostgresStore(owner, store.pool);
+  const request = currentWorkspaceRequest();
+  if (owner !== store.owner) {
+    ensure(request, "Run not found.", 404);
+    await requireWorkspaceGrant(workspace, {
+      ...request,
+      owner,
+      company: true,
+      method: "GET",
+      path: `/api/runs/${id}`,
+    });
+  }
+  const run = await workspace.get("run", id);
+  ensure(
+    run.investigation &&
+      !run.investigation.private &&
+      !run.snapshot.project.privateRepository,
+    "Only a run on a public repository can be a benchmark.",
+    409,
+  );
+  ensure(
+    !run.pullRequest &&
+      !run.fixCheck &&
+      !run.nativeCheck &&
+      !run.repair &&
+      runFinished(run),
+    "Only a finished investigation can be a benchmark.",
+    409,
+  );
+  return { workspace, run, repository: run.investigation.repository };
+}
+
+async function findingIds(workspace: PostgresStore, runId: string) {
+  const { rows } = await workspace.query(
+    "SELECT id FROM lux_records WHERE owner=$1 AND kind='finding' AND data->>'runId'=$2",
+    [workspace.owner, runId],
+  );
+  return rows.map((row) => row.id as string);
+}
+
+const estimate = async (workspace: PostgresStore, run: Run) => {
+  const cost = await runCost(workspace, run);
+  return cost.status === "estimated" ? cost.totalEstimatedMicros : null;
+};
+
+// The run, and the checks of its findings, which are runs of their own.
+async function costs(workspace: PostgresStore, run: Run, findings: string[]) {
+  const { rows } = await workspace.query(
+    `SELECT id FROM lux_records WHERE owner=$1 AND kind='run'
+      AND data->'nativeCheck'->>'findingId'=ANY($2)`,
+    [workspace.owner, findings],
+  );
+  let checks: number | null = 0;
+  for (const { id } of rows) {
+    const cost = await estimate(workspace, await workspace.get("run", id));
+    checks = cost === null || checks === null ? null : checks + cost;
+  }
+  return { run: await estimate(workspace, run), checks };
+}
+
+const described = publicPull.extend({
+  base: publicPull.shape.base.extend({
+    repo: publicPull.shape.base.shape.repo.extend({
+      language: z.string().nullish(),
+    }),
+  }),
+  title: z.string().min(1),
+  user: z.object({ login: z.string().min(1) }),
+});
+type Reference = { repository: string; number: number };
+
+// Read without credentials, so a private pull request can't be saved.
+async function readPull({ repository, number }: Reference) {
+  const name = `${repository}#${number}`;
+  const response = await fetch(
+    `https://api.github.com/repos/${repository}/pulls/${number}`,
+    {
+      signal: AbortSignal.timeout(5000),
+      cache: "no-store",
+      headers: {
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+    },
+  ).catch(() => undefined);
+  ensure(
+    response?.status !== 404,
+    `GitHub has no public pull request ${name}.`,
+    400,
+  );
+  ensure(response?.ok, "GitHub didn't answer. Try again in a minute.", 503);
+  const pull = described.safeParse(await response.json().catch(() => null));
+  ensure(
+    pull.success &&
+      pull.data.number === number &&
+      pull.data.base.repo.full_name.toLowerCase() === repository,
+    `Lux couldn't read ${name}.`,
+    400,
+  );
+  const { data } = pull;
+  return {
+    repository,
+    number,
+    language: data.base.repo.language,
+    title: data.title.slice(0, 300),
+    author: data.user.login,
+    state: data.merged_at ? "merged" : data.state,
+    openedAt: data.created_at,
+    mergedAt: data.merged_at,
+  };
+}
+export type SavedPull = Omit<
+  Awaited<ReturnType<typeof readPull>>,
+  "state" | "language"
+> & {
+  state: string;
+};
+
+/** Adds a pull request to the ones Lux keeps up to date, and returns its row. */
+export async function trackPull(
+  store: Pick<PostgresStore, "query">,
+  pull: SavedPull,
+  discovery: "lux" | "unknown",
+) {
+  const key = [CATALOG, pull.repository, pull.number];
+  await store.query(
+    `INSERT INTO lux_outcome_pulls(owner,repository,number,context,discovery,fix,state,opened_at,merged_at)
+     SELECT $1,$2,$3,'unknown',$4,'unknown',$5,$6,$7
+     WHERE NOT EXISTS(SELECT FROM lux_outcome_pulls WHERE owner=$1 AND current_repository=$2 AND number=$3)
+     ON CONFLICT DO NOTHING`,
+    [...key, discovery, pull.state, pull.openedAt, pull.mergedAt],
+  );
+  const { rows } = await store.query(
+    `SELECT id FROM lux_outcome_pulls WHERE owner=$1 AND number=$3
+       AND (repository=$2 OR current_repository=$2) ORDER BY id LIMIT 1`,
+    key,
+  );
+  return rows[0].id as string;
+}
+
+// What the run page shows before someone saves. A pull request that Lux opened
+// for a finding is filled in.
+async function readMark(store: PostgresStore, id: string) {
+  const { workspace } = await openRun(store, id);
+  const [marked, saved, published] = await Promise.all([
+    store.query("SELECT FROM lux_benchmark_runs WHERE run_id=$1", [id]),
+    store.query(
+      `SELECT b.finding_id,b.result,coalesce(p.current_repository,p.repository)||'#'||p.number AS pull
+       FROM lux_benchmark_results b LEFT JOIN lux_outcome_pulls p ON p.id=b.pull_id
+       WHERE b.run_id=$1 AND b.finding_id IS NOT NULL`,
+      [id],
+    ),
+    workspace.query(
+      `SELECT DISTINCT ON (l.finding_id) l.finding_id,coalesce(p.current_repository,p.repository)||'#'||p.number AS pull
+       FROM lux_outcome_publications l JOIN lux_outcome_pulls p ON p.owner=l.owner AND p.id=l.pull_id
+       WHERE l.owner=$1 AND l.discovery_run_id=$2 ORDER BY l.finding_id,l.published_at DESC`,
+      [workspace.owner, id],
+    ),
+  ]);
+  return {
+    marked: marked.rowCount === 1,
+    results: saved.rows.map((row) => ({
+      findingId: row.finding_id as string,
+      result: row.result as BenchmarkResult,
+      pull: row.pull as string | null,
+    })),
+    published: Object.fromEntries(
+      published.rows.map((row) => [row.finding_id, row.pull]),
+    ) as Record<string, string>,
+  };
+}
+export type BenchmarkMark = Awaited<ReturnType<typeof readMark>>;
+
+async function saveMark(store: PostgresStore, id: string, raw: unknown) {
+  const { results } = benchmarkMarkSchema.parse(raw);
+  const { workspace, run, repository } = await openRun(store, id);
+  const findings = await findingIds(workspace, id);
+  const chosen = results.map((item) => item.findingId);
+  ensure(
+    new Set(chosen).size === chosen.length &&
+      chosen.every((finding) => findings.includes(finding)),
+    "A finding doesn't belong to this run.",
+    400,
+  );
+  const links = results.flatMap(({ pull }) => pull ?? []);
+  ensure(
+    new Set(links.map((pull) => `${pull.repository}#${pull.number}`)).size ===
+      links.length,
+    "Two findings have the same pull request.",
+    400,
+  );
+  ensure(
+    links.every((pull) => pull.repository === repository.toLowerCase()),
+    `Every pull request has to be in ${repository}.`,
+    400,
+  );
+  const [cost, pulls] = await Promise.all([
+    costs(workspace, run, findings),
+    Promise.all(
+      results.map(async ({ pull }) => (pull ? readPull(pull) : undefined)),
+    ),
+  ]);
+  // One save at a time, so two people can't add the same pull request.
+  const benchmarks = new PostgresStore("__benchmarks__", store.pool);
+  await benchmarks.transaction(async () => {
+    // Access can change while GitHub is answering.
+    await requireOperator(store, "edit");
+    await openRun(store, id);
+    await benchmarks.query(
+      `INSERT INTO lux_benchmark_runs(run_id,owner,repository,usd_micros,check_usd_micros,language)
+       VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(run_id) DO UPDATE SET owner=$2,repository=$3,
+         language=coalesce($6,lux_benchmark_runs.language),usd_micros=coalesce($4,lux_benchmark_runs.usd_micros),
+         check_usd_micros=coalesce($5,lux_benchmark_runs.check_usd_micros)`,
+      [
+        id,
+        workspace.owner,
+        repository.toLowerCase(),
+        cost.run,
+        cost.checks,
+        pulls.find((p) => p?.language)?.language ?? null,
+      ],
+    );
+    await benchmarks.query(
+      "DELETE FROM lux_benchmark_results WHERE run_id=$1 AND finding_id IS NOT NULL",
+      [id],
+    );
+    for (const [index, item] of results.entries()) {
+      const pull = pulls[index];
+      // An imported pull request has no finding yet. It joins this one.
+      const added = await benchmarks.query(
+        `INSERT INTO lux_benchmark_results(run_id,finding_id,result,pull_id,title,author)
+         VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(pull_id) DO UPDATE SET
+           run_id=$1,finding_id=$2,result=$3,title=$5,author=$6
+         WHERE lux_benchmark_results.finding_id IS NULL
+           AND (lux_benchmark_results.run_id IS NULL OR lux_benchmark_results.run_id=$1)
+         RETURNING id`,
+        [
+          id,
+          item.findingId,
+          item.result,
+          pull ? await trackPull(benchmarks, pull, "lux") : null,
+          pull?.title ?? null,
+          pull?.author ?? null,
+        ],
+      );
+      ensure(
+        added.rowCount === 1,
+        `${pull?.repository}#${pull?.number} already belongs to another run.`,
+        409,
+      );
+    }
+  });
+}
+
+export async function benchmarksAPI(
+  request: Request,
+  store: PostgresStore,
+  path: string,
+  access?: CustomerAccess,
+) {
+  const id = path.match(
+    /^\/api\/operator\/benchmarks(?:\/([a-f0-9-]{36}))?$/,
+  )?.[1];
+  if (!id && path !== "/api/operator/benchmarks") return;
+  const { method } = request;
+  if (id) ensure(z.uuid().safeParse(id).success, "Run not found.", 404);
+  ensure(
+    method === "GET" || (id && ["PUT", "DELETE"].includes(method)),
+    "Method not allowed.",
+    405,
+  );
+  await admitOperator(store, access);
+  ensure(identityKind() === "clerk", "Not found.", 404);
+  const send = (data: unknown) =>
+    Response.json(data, { headers: { "Cache-Control": "no-store" } });
+  if (!id) return send(await readBenchmarks(store));
+  // A person decides which bugs are real, so agents only read the list.
+  ensure(!access, "Mark a benchmark from its run page.", 403);
+  await requireOperator(store, "edit");
+  if (method === "PUT") await saveMark(store, id, await jsonBody(request));
+  else if (method === "DELETE") {
+    await openRun(store, id);
+    await store.query("DELETE FROM lux_benchmark_runs WHERE run_id=$1", [id]);
+  }
+  if (method !== "GET")
+    log.info("Benchmark changed", {
+      actor: store.owner,
+      runId: id,
+      removed: method === "DELETE",
+    });
+  return send(await readMark(store, id));
+}
