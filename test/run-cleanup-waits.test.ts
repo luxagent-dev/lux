@@ -1,5 +1,5 @@
-// Failures: whether runs are cleaned up waits for three reads, one after another,
-// each time a run page opens or something is deleted; a worker, resource or
+// Failures: whether runs are cleaned up takes three questions, one after another,
+// and a transaction that deletes something can't ask them together; a worker, resource or
 // session counts for another run; unfinished cleanup looks complete.
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -58,7 +58,7 @@ test("the cleanup of several runs is read in one wait", async (t) => {
     });
     const runs = [clean, working, open, left];
     await Promise.all(runs.map(() => f.pool.query("SELECT 1")));
-    const { result, waits } = await queryWaits(t, () =>
+    const { result, waits, statements } = await queryWaits(t, () =>
       runsCleanup(f.store, runs),
     );
     assert.deepEqual(
@@ -79,6 +79,8 @@ test("the cleanup of several runs is read in one wait", async (t) => {
       await cleanupConfirmed(f.store, { projectId: project.id }),
       false,
     );
+    assert(result[0]!.worker!.expires_at > new Date());
+    assert.equal(statements.length, 1);
     await f.store.transaction(async () =>
       assert.equal(
         (await runsCleanup(f.store, [clean]))[0]!.cleanupComplete,

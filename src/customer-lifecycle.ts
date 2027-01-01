@@ -51,44 +51,43 @@ export async function runCleanup(store: PostgresStore, id: string) {
 export async function runsCleanup(store: PostgresStore, runs: CleanupRun[]) {
   if (!runs.length) return [];
   const ids = runs.map((run) => run.id);
-  const [workerRows, resourceRows, sessionRows] = await Promise.all([
-    store.query(
-      "SELECT run_id,state,machine_id,expires_at FROM lux_jobs WHERE owner=$1 AND run_id=ANY($2::uuid[])",
-      [store.owner, ids],
-    ),
-    store.query(
-      "SELECT data FROM lux_records WHERE owner=$1 AND kind='resource' AND data->>'runId'=ANY($2::text[]) ORDER BY sequence",
-      [store.owner, ids],
-    ),
-    store.query(
-      "SELECT run_id,session_id,closed FROM lux_sessions WHERE owner=$1 AND run_id=ANY($2::uuid[])",
-      [store.owner, ids],
-    ),
-  ]);
-  const workers = new Map<
-    string,
-    { state: string; machine_id: string | null; expires_at: Date }
-  >();
-  for (const row of workerRows.rows) {
-    const { run_id, state, machine_id, expires_at } = row;
-    workers.set(run_id, { state, machine_id, expires_at });
-  }
-  const resourcesByRun = new Map<string, Resource[]>();
-  for (const { data } of resourceRows.rows) {
-    const resource = data as Resource;
-    const group = resourcesByRun.get(resource.runId) || [];
-    group.push(resource);
-    resourcesByRun.set(resource.runId, group);
-  }
-  const sessionsByRun = new Map<
-    string,
-    { session_id: string; closed: boolean }[]
-  >();
-  for (const { run_id, session_id, closed } of sessionRows.rows) {
-    const group = sessionsByRun.get(run_id) || [];
-    group.push({ session_id, closed });
-    sessionsByRun.set(run_id, group);
-  }
+  // One question, because this often runs inside a transaction, where questions
+  // can only follow each other.
+  const { rows } = await store.query(
+    `SELECT
+      (SELECT coalesce(json_agg(json_build_object('run_id',run_id,'state',state,
+          'machine_id',machine_id,'expires_at',expires_at)),'[]')
+        FROM lux_jobs WHERE owner=$1 AND run_id=ANY($2::uuid[])) AS workers,
+      (SELECT coalesce(json_agg(data ORDER BY sequence),'[]')
+        FROM lux_records WHERE owner=$1 AND kind='resource' AND data->>'runId'=ANY($2::text[])) AS resources,
+      (SELECT coalesce(json_agg(json_build_object('run_id',run_id,'session_id',session_id,'closed',closed)),'[]')
+        FROM lux_sessions WHERE owner=$1 AND run_id=ANY($2::uuid[])) AS sessions`,
+    [store.owner, ids],
+  );
+  const saved = rows[0] as {
+    workers: {
+      run_id: string;
+      state: string;
+      machine_id: string | null;
+      expires_at: string;
+    }[];
+    resources: Resource[];
+    sessions: { run_id: string; session_id: string; closed: boolean }[];
+  };
+  const workers = new Map(
+    saved.workers.map(({ run_id, state, machine_id, expires_at }) => [
+      run_id,
+      { state, machine_id, expires_at: new Date(expires_at) },
+    ]),
+  );
+  const resourcesByRun = new Map(ids.map((id) => [id, [] as Resource[]]));
+  for (const resource of saved.resources)
+    resourcesByRun.get(resource.runId)?.push(resource);
+  const sessionsByRun = new Map(
+    ids.map((id) => [id, [] as { session_id: string; closed: boolean }[]]),
+  );
+  for (const { run_id, session_id, closed } of saved.sessions)
+    sessionsByRun.get(run_id)?.push({ session_id, closed });
   return runs.map((run) => {
     const worker = workers.get(run.id) || null;
     const resources = resourcesByRun.get(run.id) || [];
