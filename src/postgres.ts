@@ -206,6 +206,13 @@ export class PostgresStore implements Storage {
       return work();
     });
   }
+  // Like withLock, for work that never takes the account lock itself. A
+  // transaction can use it too: nobody who has this lock waits for the account.
+  async withOwnLock<T>(name: string, work: () => Promise<T>): Promise<T> {
+    if (!this.context.getStore()) return this.withLock(name, work);
+    await this.query("SELECT pg_advisory_xact_lock(hashtext($1))", [name]);
+    return work();
+  }
   // Serialize account commands and admission checks, not external test work.
   private async lockAccount() {
     const transaction = this.context.getStore()!;

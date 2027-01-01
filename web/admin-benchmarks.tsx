@@ -7,7 +7,8 @@ import {
   type Benchmarks,
   type BenchmarkFilters,
 } from "../src/benchmark-inputs.ts";
-import { useState } from "react";
+import { adminRequest } from "./admin-form.tsx";
+import { useEffect, useState } from "react";
 import { Button } from "./arc/button.tsx";
 import { EmptyState } from "./arc/empty-state.tsx";
 import { SearchField } from "./arc/field.tsx";
@@ -29,7 +30,60 @@ const statuses: Record<string, string> = {
   closed: "Closed",
   draft: "Draft",
 };
-export default function AdminBenchmarks({ data }: { data: Benchmarks }) {
+export default function AdminBenchmarks({
+  data: initial,
+  owner,
+  csrf,
+}: {
+  data: Benchmarks;
+  owner: string;
+  csrf: string;
+}) {
+  const [data, setData] = useState(initial);
+  useEffect(() => {
+    const request = adminRequest(owner, csrf);
+    let stopped = false,
+      fetching = false,
+      failures = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    let nextAttempt = 0;
+    async function refresh() {
+      clearTimeout(timer);
+      if (stopped || document.hidden || fetching) return;
+      const wait = nextAttempt - Date.now();
+      if (wait > 0) {
+        timer = setTimeout(refresh, wait);
+        return;
+      }
+      fetching = true;
+      try {
+        const snapshot = await request<Benchmarks>("/api/operator/benchmarks");
+        if (stopped) return;
+        if (!Array.isArray(snapshot?.runs) || !Array.isArray(snapshot.results))
+          throw new Error("Incomplete benchmark response.");
+        setData(snapshot);
+        failures = 0;
+      } catch {
+        failures++;
+      } finally {
+        fetching = false;
+        if (!stopped) {
+          const delay = Math.min(120000, 15000 * 2 ** failures);
+          nextAttempt = Date.now() + (failures ? delay : 1000);
+          if (!document.hidden) timer = setTimeout(refresh, delay);
+        }
+      }
+    }
+    void refresh();
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [owner, csrf]);
   const params = useSearchParams();
   const runs = new Map(data.runs.map((r) => [r.id, r]));
   const all = data.results.flatMap((r) =>

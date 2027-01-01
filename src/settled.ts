@@ -38,6 +38,8 @@ export async function claimTogether<T>(
   try {
     while (started.length < limit && !failed) {
       if (running.size >= atOnce) await Promise.race(running.keys());
+      // One of them may have failed meanwhile.
+      if (failed) break;
       const busy = group ? [...running.values()] : [];
       const item = await claim(busy);
       if (item !== undefined) {

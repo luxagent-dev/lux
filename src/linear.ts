@@ -7,7 +7,12 @@ import {
   linearLinkSchema,
   linearProjectSchema,
 } from "./linear-inputs.ts";
-import { requireAccountNotDeleted } from "./account-status.ts";
+import {
+  isCustomerOperation,
+  requireAccountNotDeleted,
+  withCustomerOperation,
+  withInternalCleanup,
+} from "./account-status.ts";
 import { createHash, randomBytes } from "node:crypto";
 import * as z from "zod";
 import { fullUrl } from "./http-url.ts";
@@ -220,16 +225,21 @@ export async function accessToken(store: PostgresStore) {
           : undefined,
     };
   };
-  // Most reads find a current token. Take the account lock only to refresh, so
-  // reading from Linear doesn't wait for other work in the account.
+  // Most reads find a current token. Only a refresh takes a lock, and it is the
+  // token's own, so the account doesn't wait for Linear.
   const [, current] = await Promise.all([
     requireAccountNotDeleted(store),
     read(),
   ]);
   ensure(current.row, "Connect Linear in Settings first.", 409);
   if (current.token) return current.token;
-  return store.transaction(async () => {
-    await requireAccountNotDeleted(store);
+  // Access can end while this waits for its turn or for the answer, so check it
+  // again each time. Only the save itself isn't a change a person made.
+  const allowed = isCustomerOperation()
+    ? () => withCustomerOperation(() => requireAccountNotDeleted(store))
+    : () => requireAccountNotDeleted(store);
+  const refresh = async () => {
+    await allowed();
     // Another request may have refreshed the token while this one waited.
     const { row, token: refreshed } = await read();
     ensure(row, "Connect Linear in Settings first.", 409);
@@ -247,20 +257,36 @@ export async function accessToken(store: PostgresStore) {
         }),
       );
     } catch (cause) {
+      const latest = await read();
+      if (latest.token && latest.row.refresh_box !== row.refresh_box)
+        return latest.token;
       if (cause instanceof UserError) throw cause;
       throw new UserError("Linear is unavailable. Try again.", 502, { cause });
     }
-    await store.query(
-      "UPDATE lux_linear_connections SET access_box=$2,refresh_box=$3,expires_at=$4,updated_at=now() WHERE owner=$1",
+    // Someone may have connected Linear again meanwhile. Keep their token.
+    const saved = await store.query(
+      "UPDATE lux_linear_connections SET access_box=$2,refresh_box=$3,expires_at=$4,updated_at=now() WHERE owner=$1 AND refresh_box=$5 AND NOT EXISTS(SELECT FROM lux_openai_keys WHERE owner=$1 AND deleted_at IS NOT NULL)",
       [
         store.owner,
         seal(token.access_token, `${store.owner}:linear:access`),
         seal(token.refresh_token, `${store.owner}:linear:refresh`),
         new Date(Date.now() + token.expires_in * 1000),
+        row.refresh_box,
       ],
     );
-    return token.access_token;
-  });
+    if (saved.rowCount) return token.access_token;
+    const latest = await read();
+    await allowed();
+    ensure(latest.token, "Connect Linear in Settings first.", 409);
+    return latest.token;
+  };
+  const token = await withInternalCleanup(() =>
+    store.withOwnLock(`linear-token:${store.owner}`, refresh),
+  );
+  // The old token no longer works, so the new one is saved even for someone who
+  // lost access meanwhile. They don't get it.
+  await allowed();
+  return token;
 }
 export async function linearStatus(store: PostgresStore) {
   const row = (

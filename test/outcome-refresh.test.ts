@@ -1,3 +1,5 @@
+import { readBenchmarks } from "../src/benchmarks.ts";
+import { benchmarkTotals } from "../src/benchmark-inputs.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PostgresStore } from "../src/postgres.ts";
@@ -50,7 +52,7 @@ test("refresh deduplicates pages, follows the public timeline and ignores stale 
   const history = async () =>
     (await pool.query("SELECT * FROM lux_outcome_decisions ORDER BY kind"))
       .rows;
-  assert.equal((await pool.query(outcomeDueSql)).rowCount, 0);
+  assert.equal((await pool.query(outcomeDueSql())).rowCount, 0);
   await pool.query(
     "INSERT INTO lux_outcome_pulls(owner,repository,number,context,discovery,fix) VALUES('__public_catalog__','org/project',42,'organic','unknown','unknown')",
   );
@@ -148,7 +150,7 @@ test("refresh deduplicates pages, follows the public timeline and ignores stale 
       new Response(null, { status: 429, headers: { "retry-after": "120" } }),
   );
   assert.ok(
-    (await pool.query(outcomeDueSql)).rows[0].greatest.getTime() >
+    (await pool.query(outcomeDueSql())).rows[0].greatest.getTime() >
       Date.now() + 110000,
   );
   assert.equal((await current()).attempts, 2);
@@ -292,4 +294,51 @@ test("first lookup follows GitHub's numeric redirect only for the public base it
   assert.equal(result.repository, "org/old");
   assert.equal(result.current_repository, "org/project");
   assert.equal(result.github_id, "345");
+});
+
+test("an external benchmark merge reaches stored rows and totals without a browser or webhook", async (t) => {
+  const db = await performanceDatabase();
+  t.after(db.close);
+  const { pool } = db;
+  const owner = "clerk:user_viewer";
+  await pool.query(
+    "INSERT INTO lux_operators(owner,role) VALUES($1,'viewer')",
+    [owner],
+  );
+  const store = new PostgresStore(owner, pool);
+  await pool.query(`WITH tracked AS (
+    INSERT INTO lux_outcome_pulls(owner,repository,number,context,discovery,fix,state,checked_at,due_at,pull_etag)
+    VALUES('__public_catalog__','org/project',42,'organic','unknown','unknown','open',now()-interval '3 minutes',now()+interval '12 hours','"open"') RETURNING id
+  ) INSERT INTO lux_benchmark_results(pull_id,result,title,author) SELECT id,'confirmed','Leap day','casey' FROM tracked`);
+  assert.equal(benchmarkTotals(await readBenchmarks(store)).pending, 1);
+  assert.ok(
+    (await pool.query(outcomeDueSql())).rows.some(
+      (r) => r.greatest <= new Date(),
+    ),
+  );
+  let reads = 0;
+  const merged = "2026-10-10T18:01:00Z";
+  const tick = () =>
+    refreshOutcomes(pool, Date.now() + 5000, async (url, init) => {
+      if (String(url).includes("/timeline")) return Response.json([]);
+      reads++;
+      assert.equal(new Headers(init?.headers).get("if-none-match"), '"open"');
+      return Response.json({
+        ...pull,
+        state: "closed",
+        updated_at: merged,
+        merged_at: merged,
+        closed_at: merged,
+        merge_commit_sha: head,
+      });
+    });
+  await Promise.all([tick(), tick()]);
+  await tick();
+  assert.equal(reads, 1);
+  const data = await readBenchmarks(store);
+  assert.equal(data.results[0]?.pull?.state, "merged");
+  assert.equal(benchmarkTotals(data).merged, 1);
+  assert.equal(benchmarkTotals(data).pending, 0);
+  assert.equal(benchmarkTotals(data).median, 60000);
+  assert.equal((await pool.query(outcomeDueSql())).rowCount, 0);
 });

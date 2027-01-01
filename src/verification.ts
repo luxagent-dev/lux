@@ -1,6 +1,7 @@
 import type { Storage } from "./storage.ts";
 import { nativeExecution, prepareNativeFix } from "./native-execution.ts";
 import { prepareFix } from "./fix-check.ts";
+import { allSettled } from "./settled.ts";
 import { verificationMinutesSchema } from "./verification-settings.ts";
 
 // A review and its admission use this same effective limit. Per-check choice ->
@@ -9,15 +10,23 @@ import { verificationMinutesSchema } from "./verification-settings.ts";
 export async function prepareVerification(
   store: Storage,
   findingId: string,
-  defaults: { verificationMaxMinutes?: number } = {},
+  limits:
+    | { verificationMaxMinutes?: number }
+    | Promise<{ verificationMaxMinutes?: number }> = {},
   minutes?: number,
 ) {
-  const finding = await store.get("finding", findingId);
+  const [finding, defaults] = await Promise.all([
+    store.get("finding", findingId),
+    limits,
+  ]);
   const source = await store.get("run", finding.runId);
-  const prepared = await (nativeExecution(source)
-    ? prepareNativeFix(store, findingId)
-    : prepareFix(store, findingId));
-  const agent = await store.get("agent", source.agentId);
+  const prepare = async () =>
+    nativeExecution(source)
+      ? prepareNativeFix(store, findingId, { occurrence: finding, source })
+      : prepareFix(store, findingId);
+  const currentAgent = async () => store.get("agent", source.agentId);
+  // What is wrong with the finding is reported before a missing agent.
+  const [prepared, agent] = await allSettled([prepare(), currentAgent()]);
   prepared.snapshot.agent.maxMinutes = verificationMinutesSchema.parse(
     minutes ??
       agent.verificationMaxMinutes ??
