@@ -43,12 +43,7 @@ import {
 } from "./review-comparison.tsx";
 import { ReviewHeading } from "./check-list.tsx";
 import { keptReads } from "./kept-reads.ts";
-import {
-  Pending,
-  PlaceholderButton,
-  PlaceholderRows,
-  Waiting,
-} from "./loading.tsx";
+import { Pending, Placeholder, PlaceholderRows, Waiting } from "./loading.tsx";
 import {
   arrangeFixes,
   fixesKey,
@@ -179,9 +174,17 @@ export function Reviews({
     (!connection && !source.connectionError) || (waiting && !repository);
   const picker =
     arriving && !sourceOpen ? (
-      <Pending inline>
-        <PlaceholderButton width={120} />
-      </Pending>
+      <Button
+        variant="secondary"
+        className="review-source-trigger"
+        aria-label="Loading repositories"
+        disabled
+      >
+        <ServiceLogo service="github" />
+        <Pending inline>
+          <Placeholder width={72} />
+        </Pending>
+      </Button>
     ) : connection?.installations.length ? (
       <Popover
         modal

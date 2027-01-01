@@ -211,6 +211,29 @@ async function switches(width: number) {
   await page.close();
 }
 
+// A first visit to Fixes holds the place of the toolbar and the list.
+async function firstFixes(width: number) {
+  const { page, errors } = await open(width, "reviews");
+  const places = () =>
+    page
+      .locator(".fix-toolbar > :first-child, .fix-toolbar > :last-child")
+      .evaluateAll((items) =>
+        items.map((item) => {
+          const { x, y } = item.getBoundingClientRect();
+          return [Math.round(x), Math.round(y)];
+        }),
+      );
+  await page.getByRole("button", { name: "Loading repositories" }).waitFor();
+  assert.equal(await page.getByText("Loading GitHub").count(), 0);
+  await page.getByRole("status", { name: "Loading fixes" }).waitFor();
+  const waiting = await places();
+  assert.equal(waiting.length, 2);
+  await page.getByText("Lux fix 9").waitFor();
+  assert.deepEqual(await places(), waiting, "The toolbar stays in place");
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
 async function refreshes(width: number) {
   const { page, server, errors } = await open(width, "#checks");
   await show(page, "12", "3");
@@ -264,6 +287,7 @@ try {
   for (const width of [390, 1440]) {
     await Promise.all([
       switches(width),
+      firstFixes(width),
       refreshes(width),
       failures(width),
       disconnected(width),
