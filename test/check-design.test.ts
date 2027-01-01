@@ -333,6 +333,16 @@ test("only the dialog's folder can style the dialog", () => {
     "#activity .control-tooltip > button { opacity: 1; }",
     "#activity .arc-button > svg { opacity: 1; }",
     "#activity .lux-icon { opacity: 1; }",
+    "#activity button[type=button] { opacity: 1; }",
+    "#activity [type='button'] { opacity: 1; }",
+    '#activity [aria-label^="Close"]:hover { opacity: 1; }',
+    "#activity .arc-button[type=button] { opacity: 1; }",
+    "#activity [data-side] > svg[aria-hidden] { opacity: 1; }",
+    "#activity :is(.note, [type=button]) { opacity: 1; }",
+    "#activity :is(.note > p, div > button[type=button]) { opacity: 1; }",
+    '#activity [aria-label="Close (x)"] { opacity: 1; }',
+    '#activity button[title="a, b"] { opacity: 1; }',
+    '[id="activity"] button { opacity: 1; }',
     "main [role=dialog] { border: 0; }",
     "main { .dialog-footer { gap: 0; } }",
     "@media (width < 600px) { .dialog-close { opacity: 1; } }",
@@ -362,6 +372,12 @@ test("only the dialog's folder can style the dialog", () => {
 #activity button:not(.dialog-close) { opacity: 1; }
 #activity .arc-button:not(.dialog-close) { opacity: 1; }
 #activity .note .arc-button { opacity: 1; }
+#activity button[type=button]:not(.dialog-close) { opacity: 1; }
+#activity .note [type=button] { opacity: 1; }
+#activity .note[data-open] { opacity: 1; }
+#activity :is(.note > p, .note [type=button]) { opacity: 1; }
+#activity :is(.note, .hint)[title] { opacity: 1; }
+main button[type=button] { opacity: 1; }
 .dialog-bodyguard { opacity: 1; }
 `,
   );
@@ -404,4 +420,41 @@ test("the list of components in the guide follows their folders", () => {
     /\| \[`Sample`\]\(web\/note\/note\.tsx\) +\| A short note under a title\. +\|/,
   );
   assert.ok(check().passed);
+});
+
+test("a new class of the dialog is its own as soon as it exists", () => {
+  const styles = join(root, "web/dialog/dialog.css");
+  const code = join(root, "web/dialog/dialog.tsx");
+  const page = join(root, "web/workspace.css");
+  // One has the dialog's name, and dialog.tsx draws the other.
+  appendFileSync(
+    styles,
+    ".dialog-note { opacity: 1; }\n.dialog-body .aside-note { opacity: 1; }\n.dialog-body .guest { opacity: 1; }\n",
+  );
+  writeFileSync(
+    code,
+    readFileSync(code, "utf8").replace(
+      'className="dialog-footer"',
+      'className="dialog-footer aside-note dialog-unstyled"',
+    ),
+  );
+  // A window can show something that has a class of its own.
+  appendFileSync(page, ".guest { opacity: 1; }\n");
+  writeFileSync(
+    join(root, "web/sample.tsx"),
+    component("guest", "div").replace("Text", "An aside-note here"),
+  );
+  const own = check();
+  assert.ok(own.passed, own.text);
+
+  appendFileSync(
+    page,
+    ".dialog-note { top: 0; }\n.aside-note { top: 0; }\n.dialog-unstyled { top: 0; }\n",
+  );
+  writeFileSync(join(root, "web/sample.tsx"), component("aside-note", "div"));
+  const { text } = check();
+  assert.match(text, /"\.dialog-note top" is not an approved dialog style/);
+  assert.match(text, /"\.dialog-unstyled top" is not an approved dialog style/);
+  assert.match(text, /"\.aside-note top" is not an approved dialog style/);
+  assert.match(text, /sample\.tsx:1 aside-note: use DialogFrame/);
 });
