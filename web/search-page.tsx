@@ -15,7 +15,7 @@ import { searchPath } from "./workspace-api.ts";
 import { replaceAddress } from "./address.ts";
 import { Button } from "./arc/button.tsx";
 import { EmptyState } from "./arc/empty-state.tsx";
-import { SearchField } from "./uiarc/search-field/search-field";
+import { SearchField } from "./arc/field.tsx";
 import { FilterChips } from "./filter-chips.tsx";
 import { FilterTabs } from "./filter-tabs.tsx";
 import { FindingRowsPlaceholder } from "./finding-list-placeholder.tsx";
@@ -423,8 +423,7 @@ export function SearchPage({
         data-by-key={byKey || undefined}
       >
         <SearchField
-          hideLabel
-          ref={field}
+          inputRef={field}
           label="Search this workspace"
           placeholder="Search this workspace"
           maxLength={SEARCH_LENGTH}
