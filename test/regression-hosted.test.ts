@@ -29,7 +29,7 @@ import {
   verifyGithubWebhook,
 } from "../src/github-deployments.ts";
 import { saveWebhook, queueRunNotifications } from "../src/outgoing-webhook.ts";
-import { enqueueScheduled } from "../src/hosted-runs.ts";
+import { startScheduled } from "./scheduled-start.ts";
 
 class NoModel extends AgentsAPI {
   override async create(): Promise<never> {
@@ -368,7 +368,7 @@ test(
         let run: Run;
         if (deploymentRun) run = deploymentRun;
         else if (scheduled) {
-          await enqueueScheduled(store, saved.id);
+          await startScheduled(store, saved.id);
           run = (await store.list("run")).find((r) => r.agentId === saved.id)!;
         } else {
           const key = randomUUID();
@@ -558,7 +558,7 @@ test(
       await execute("failed", true);
       assert.equal((await store.get("agent", saved.id)).intervalMinutes, 0);
       const runCount = (await store.list("run")).length;
-      await enqueueScheduled(store, saved.id);
+      await startScheduled(store, saved.id);
       assert.equal((await store.list("run")).length, runCount);
       // A deployment uses the same saved procedure and keeps its run limit.
       await pool.query(

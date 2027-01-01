@@ -11,8 +11,8 @@ import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { failure, hostedAPI } from "../src/hosted-api.ts";
-import { enqueueScheduled } from "../src/hosted-runs.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
+import { startScheduled } from "./scheduled-start.ts";
 
 const restricted = {
   task: "Find one bug while signed in.",
@@ -152,7 +152,7 @@ test(
       const started = await call("POST", `/agents/${legacy.id}/runs`, {});
       assert.equal(started.status, 409);
       assert.match(message(started.detail), /hosted sandbox/);
-      await enqueueScheduled(store, legacy.id);
+      await startScheduled(store, legacy.id);
       const stopped = await store.get("agent", legacy.id);
       assert.equal(stopped.cronExpression, undefined);
       assert.equal(stopped.nextRunAt, undefined);

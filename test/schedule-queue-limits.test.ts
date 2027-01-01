@@ -69,6 +69,7 @@ async function brokenCompanies(
   at: ReturnType<typeof clock>,
   from: number,
   to: number,
+  changes: object = {},
 ) {
   const transport = globalThis.fetch;
   t.mock.method(globalThis, "fetch", (...args: Parameters<typeof fetch>) => {
@@ -85,7 +86,7 @@ async function brokenCompanies(
     const account = await directoryCompany(store, boss, i);
     const w = await workspace(f, owner);
     t.after(w.clear);
-    await directoryGrant(store, boss, await w.agent(at), account);
+    await directoryGrant(store, boss, await w.agent(at, changes), account);
     owners.push(owner);
   }
   return owners;
@@ -383,17 +384,13 @@ async function checkLost(t: TestContext, f: Fixture) {
 // Operators hear of a queue that stands still and of times that Lux let pass,
 // not of a long queue or a workspace that uses all of its own slots.
 async function checkAlert(t: TestContext, f: Fixture) {
-  process.env.LUX_SCHEDULE_QUEUE = "on";
-  t.after(() => {
-    delete process.env.LUX_SCHEDULE_QUEUE;
-  });
   const overdue = async () =>
     (
       await operationalHealth(new PostgresStore("__operations__", f.pool))
     ).backlogs.find((item) => item.stage === "schedule")!.overdue;
   const at = clock(t);
   // The health query reads PostgreSQL's own clock.
-  const real = performance.timeOrigin + performance.now();
+  const real = Math.floor(performance.timeOrigin + performance.now());
   at.due = Math.floor(real / MINUTE) * MINUTE - 40 * MINUTE;
   const time = new Date(at.due);
   at.cronExpression = `${time.getUTCMinutes()} ${time.getUTCHours()} * * *`;
@@ -412,7 +409,7 @@ async function checkAlert(t: TestContext, f: Fixture) {
   // First its own limit holds the time up, then Lux never gives it a turn.
   const first = await w.agent(at, { nextRunAt: at.now });
   await captureScheduleWaits(f.pool, at.now);
-  await enqueueScheduled(w.store, first, false, undefined, at.now);
+  await enqueueScheduled(w.store, first, at.now);
   assert.equal(await w.runs(), 1);
   for (const full of [true, false]) {
     await w.store.update("agent", id, { nextRunAt: at.due - 30 * MINUTE });
@@ -430,4 +427,36 @@ async function checkAlert(t: TestContext, f: Fixture) {
     "UPDATE lux_schedule_waits SET missed_at=missed_at-3700000",
   );
   assert.equal(await overdue(), 0, "an hour later");
+
+  // A plain interval has no end to its wait. Its starts can fail for ever.
+  at.now = real;
+  const every = { cronExpression: undefined, intervalMinutes: 1440 };
+  const long = { ...every, nextRunAt: real - 70 * MINUTE };
+  const queued = await workspace(f);
+  t.after(queued.clear);
+  await queued.agent(at, long);
+  await captureScheduleWaits(f.pool, at.now);
+  assert.equal(await overdue(), 0, "70 minutes in the queue");
+  await queued.clear();
+  await brokenCompanies(t, f, at, 45, 46, {
+    ...every,
+    nextRunAt: real - 50 * MINUTE,
+  });
+  await tick(f);
+  assert.equal(await overdue(), 0, "failures for 50 minutes");
+  await brokenCompanies(t, f, at, 46, 47, long);
+  await tick(f);
+  assert.equal(await overdue(), 1, "a directory that fails for 70 minutes");
+
+  const slow = await workspace(f);
+  t.after(slow.clear);
+  await slow.agent(at, long);
+  await f.pool
+    .query(`CREATE FUNCTION slow_run() RETURNS trigger LANGUAGE plpgsql AS
+    $$ BEGIN RAISE EXCEPTION 'canceling statement due to statement timeout' USING ERRCODE='57014'; END $$;
+    CREATE TRIGGER slow_run BEFORE INSERT ON lux_records FOR EACH ROW WHEN (NEW.kind='run') EXECUTE FUNCTION slow_run()`);
+  await tick(f);
+  await f.pool.query("DROP FUNCTION slow_run CASCADE");
+  assert.equal(await slow.runs(), 0);
+  assert.equal(await overdue(), 2, "a database that times out");
 }

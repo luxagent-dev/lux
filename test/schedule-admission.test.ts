@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
-import { enqueueScheduled } from "../src/hosted-runs.ts";
 import { PostgresStore } from "../src/postgres.ts";
 import { seal } from "../src/secrets.ts";
+import { startScheduled } from "./scheduled-start.ts";
 
 test(
   "only admitted starts appear in run outcomes",
@@ -52,7 +52,7 @@ test(
       const id = made.data.agent.id;
       const due = async () => {
         await store.update("agent", id, { nextRunAt: Date.now() - 1000 });
-        await enqueueScheduled(store, id);
+        await startScheduled(store, id);
       };
       const outcomes = async () =>
         (

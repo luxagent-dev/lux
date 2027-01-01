@@ -10,9 +10,9 @@ import { seal } from "../src/secrets.ts";
 import { authenticateCustomer } from "../src/customer-access.ts";
 import { callCustomerTool } from "../src/customer-mcp.ts";
 import { PostgresStore } from "../src/postgres.ts";
-import { enqueueScheduled } from "../src/hosted-runs.ts";
 import { workspaceAutomationAccess } from "../src/service-accounts.ts";
 import { revokeActorWorkspaces } from "../src/workspaces.ts";
+import { startScheduled } from "./scheduled-start.ts";
 
 const f = await enterpriseFixture("service-accounts");
 const storage = await enterpriseStorage();
@@ -347,7 +347,7 @@ try {
   const expectStopped = async (agentId: string) => {
     await store.update("agent", agentId, { nextRunAt: Date.now() - 1 });
     await assert.rejects(() => identity(agentId), { status: 403 });
-    await enqueueScheduled(store, agentId);
+    await startScheduled(store, agentId);
     const stopped = await store.get("agent", agentId);
     assert.equal(stopped.intervalMinutes, 0);
     assert.match(
@@ -409,7 +409,7 @@ try {
     ).status,
     200,
   );
-  await enqueueScheduled(store, agent.data.id);
+  await startScheduled(store, agent.data.id);
   assert.equal((await store.get("agent", agent.data.id)).intervalMinutes, 0);
   assert.equal((await store.list("run")).length, 0);
   // A finding belongs to the original run. A new check uses the agent's

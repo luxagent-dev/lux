@@ -74,34 +74,15 @@ export function runFollowUpBatch<Row extends { owner: string }>(
   });
 }
 
-export function runScheduleBatch<
-  Schedule extends {
-    owner: string;
-    id: string;
-    standby?: boolean;
-    directory?: boolean;
-  },
->(
-  rows: Schedule[],
+export function runScheduleBatch<Row extends { owner: string }>(
+  rows: Row[],
   deadline: number,
-  start: (row: Schedule) => Promise<unknown>,
+  start: (row: Row) => Promise<unknown>,
 ) {
   const budget = { deadline, failuresLeft: maxOwners, parallelReads: false };
   return directoryBudget.run(budget, async () => {
-    const pending = rows.filter((row) => !row.standby);
-    const standby = rows.filter((row) => row.standby);
+    const pending = rows.slice();
     while (pending.length) {
-      // Once no directory calls remain, spend those checks on waits
-      // instead. The hint can postpone a check, never authorize a start.
-      if (!budget.failuresLeft && standby.length) {
-        for (let i = pending.length - 1; i >= 0 && standby.length; i--) {
-          if (!pending[i]!.directory || pending[i]!.standby) continue;
-          while (standby[0]?.directory) standby.shift();
-          if (!standby.length) break;
-          pending.splice(i, 1);
-          pending.push(standby.shift()!);
-        }
-      }
       // After three failures, schedules without a directory still run.
       const batch = takeBatch(pending, Math.max(1, budget.failuresLeft));
       await Promise.all(batch.map(start));
@@ -109,12 +90,6 @@ export function runScheduleBatch<
       // remains. Its first start probed membership alone in case of outage.
       // Overlap the two reads on subsequent starts, keeping starts serial.
       budget.parallelReads = batch.length === 1 && budget.failuresLeft >= 2;
-    }
-    // Only renew waits, never admit extra starts. Stay inside the original
-    // lookup deadline and failure budget.
-    for (const row of standby.slice(0, 2)) {
-      if (Date.now() >= deadline) break;
-      await start(row);
     }
   });
 }

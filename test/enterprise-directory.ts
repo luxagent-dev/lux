@@ -14,7 +14,7 @@ const native = nativeIdentityFixture(user);
 const { enterpriseFixture } = await import("./enterprise-fixture.ts");
 const { enterpriseStorage } = await import("./enterprise-storage.ts");
 const { PostgresStore } = await import("../src/postgres.ts");
-const { enqueueScheduled } = await import("../src/hosted-runs.ts");
+const { startScheduled } = await import("./scheduled-start.ts");
 const { clerkWebhook } = await import("../src/clerk-webhook.ts");
 const { digest, seal } = await import("../src/secrets.ts");
 const f = await enterpriseFixture("directory");
@@ -106,13 +106,13 @@ try {
         guard = setTimeout(resolve, 3000);
       });
     try {
-      await assert.rejects(enqueueScheduled(store, due.id), { status: 503 });
+      await assert.rejects(startScheduled(store, due.id), { status: 503 });
     } finally {
       clearTimeout(guard);
       native.state.waitForMembership = undefined;
     }
     // A second start in this tick must not wait on the same directory.
-    await assert.rejects(enqueueScheduled(store, due.id), { status: 503 });
+    await assert.rejects(startScheduled(store, due.id), { status: 503 });
     assert.equal(native.state.clerkRequests - before, 1);
     assert.deepEqual(await store.get("agent", due.id), due);
     assert.deepEqual(await store.list("run"), []);
@@ -120,13 +120,13 @@ try {
   // Fail first at dispatch, then during admission. Neither consumes the run.
   for (const after of [0, 1]) {
     native.state.membershipFailureAfter = after;
-    await assert.rejects(enqueueScheduled(store, due.id), { status: 503 });
+    await assert.rejects(startScheduled(store, due.id), { status: 503 });
     assert.deepEqual(await store.get("agent", due.id), due);
     assert.equal((await store.list("run")).length, 0);
   }
   native.state.membershipFailureAfter = undefined;
   native.state.deprovisioned = "unknown";
-  await assert.rejects(enqueueScheduled(store, due.id), { status: 503 });
+  await assert.rejects(startScheduled(store, due.id), { status: 503 });
   assert.deepEqual(await store.get("agent", due.id), due);
   assert.equal((await store.list("run")).length, 0);
   native.state.deprovisioned = false;
@@ -135,7 +135,7 @@ try {
   native.state.waitForMembership = async () => {
     if (++checks === 2) native.state.membershipRole = "org:member";
   };
-  await enqueueScheduled(store, due.id);
+  await startScheduled(store, due.id);
   assert.equal(checks, 2);
   assert.equal((await store.get("agent", due.id)).nextRunAt, undefined);
   assert.equal((await store.list("run")).length, 0);
@@ -146,14 +146,14 @@ try {
     nextRunAt: due.nextRunAt,
     scheduleDisabledReason: undefined,
   });
-  await enqueueScheduled(store, due.id);
+  await startScheduled(store, due.id);
   assert.deepEqual(
     (await store.list("run")).map((run) => run.startedBy),
     [`service:${account.data.id}`],
   );
   await store.update("agent", due.id, { nextRunAt: Date.now() - 1000 });
   native.state.membershipRole = "org:member";
-  await enqueueScheduled(store, due.id);
+  await startScheduled(store, due.id);
   const disabled = await store.get("agent", due.id);
   assert.equal(disabled.cronExpression, undefined);
   assert.equal(disabled.nextRunAt, undefined);
@@ -166,10 +166,16 @@ try {
 
   // A full batch stays due throughout the outage. The next tick must
   // reach a later cron in another workspace before its time is missed.
-  const { dueSchedules } = await import("../src/dispatch.ts");
+  const { queuedSchedules } = await import("../src/dispatch.ts");
+  const { captureScheduleWaits } = await import("../src/schedule-waits.ts");
   const blocked = `workspace:${randomUUID()}`;
   const other = `workspace:${randomUUID()}`;
   const later = randomUUID();
+  for (const owner of [blocked, other])
+    await store.query(
+      "INSERT INTO lux_workspaces(owner,name,owner_actor) VALUES($1,'Offline','clerk:user_batch')",
+      [owner],
+    );
   await store.query(
     `INSERT INTO lux_records(owner,kind,id,data)
      SELECT $1,'agent',gen_random_uuid(),$2::jsonb FROM generate_series(1,20)
@@ -182,21 +188,22 @@ try {
       { cronExpression: "0 * * * *", nextRunAt: Date.now() - 1 },
     ],
   );
-  const first = await dueSchedules(0);
-  const second = await dueSchedules(1);
-  for (const rows of [first, second]) {
+  for (let tick = 0; tick < 2; tick++) {
+    const captured = Date.now();
+    await captureScheduleWaits(store, captured);
+    const rows = await queuedSchedules(captured);
     assert.equal(rows.length, 20);
-    assert.equal(rows.filter((row) => row.owner === blocked).length, 19);
-    assert.ok(rows.some((row) => row.id === later && !row.defer));
+    // One turn for each of the two workspaces, then the rest.
+    assert.ok(rows.slice(0, 2).some((row) => row.id === later));
   }
-  assert.deepEqual(
-    new Set([first[0]!.owner, second[0]!.owner]),
-    new Set([blocked, other]),
-  );
-  await store.query(
-    "DELETE FROM lux_records WHERE kind='agent' AND owner IN ($1,$2)",
-    [blocked, other],
-  );
+  await store.query("DELETE FROM lux_records WHERE owner IN ($1,$2)", [
+    blocked,
+    other,
+  ]);
+  await store.query("DELETE FROM lux_workspaces WHERE owner IN ($1,$2)", [
+    blocked,
+    other,
+  ]);
 
   const { directoryAutomation } = await import("./directory-automation.ts");
   await directoryAutomation(store, native.state);

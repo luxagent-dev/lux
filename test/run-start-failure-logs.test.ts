@@ -10,12 +10,12 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { Pool } from "pg";
 import { migrate } from "../scripts/migrate.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
-import { enqueueScheduled } from "../src/hosted-runs.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import { Runner } from "../src/runner.ts";
 import { seal } from "../src/secrets.ts";
 import { dispatchVanilla } from "../src/vanilla.ts";
+import { startScheduled } from "./scheduled-start.ts";
 
 test(
   "a run that could not start logs what the provider answered",
@@ -116,7 +116,7 @@ test(
     await refused.store.update("agent", scheduled.id, {
       nextRunAt: Date.now() - 1000,
     });
-    await enqueueScheduled(refused.store, scheduled.id);
+    await startScheduled(refused.store, scheduled.id);
     const skipped = logged("A scheduled run could not start");
     assert.equal(skipped.owner, refused.store.owner);
     assert.match(JSON.stringify(skipped.detail), new RegExp(scheduled.id));

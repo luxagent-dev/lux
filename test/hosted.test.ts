@@ -22,7 +22,6 @@ import { seal, unseal } from "../src/secrets.ts";
 import {
   enqueue as nativeEnqueue,
   command,
-  enqueueScheduled,
   continueRun,
   usageLedger,
 } from "../src/hosted-runs.ts";
@@ -53,6 +52,7 @@ import { WORKER_PROTOCOL } from "../src/worker-protocol.ts";
 import { accountProvider } from "../src/account-openai.ts";
 import { saveTrace, traceStep, spanId, evidenceTrace } from "../src/traces.ts";
 import { runCleanup } from "../src/customer-lifecycle.ts";
+import { startScheduled } from "./scheduled-start.ts";
 
 test("paused input uses saved time without extending active or exhausted runs", () => {
   const run = { state: "paused" as const, deadline: 50, remainingMs: 100 };
@@ -3142,7 +3142,7 @@ test(
         )
       ).rows[0]!.cents;
       await withoutHostedLimits(alice, agent.id, () =>
-        enqueueScheduled(alice, agent.id),
+        startScheduled(alice, agent.id),
       );
       assert.equal((await alice.get("agent", agent.id)).intervalMinutes, 0);
       assert.equal((await alice.get("agent", agent.id)).nextRunAt, undefined);
@@ -3163,7 +3163,7 @@ test(
         platformBefore,
       );
       await withoutHostedLimits(alice, agent.id, () =>
-        enqueueScheduled(alice, agent.id),
+        startScheduled(alice, agent.id),
       );
       assert.equal((await alice.list("run")).length, 5);
 
@@ -3185,8 +3185,8 @@ test(
       });
       await withoutHostedLimits(alice, agent.id, () =>
         Promise.all([
-          enqueueScheduled(alice, agent.id),
-          enqueueScheduled(new PostgresStore(owner), agent.id),
+          startScheduled(alice, agent.id),
+          startScheduled(new PostgresStore(owner), agent.id),
         ]),
       );
       assert.equal((await alice.list("run")).length, 6);
@@ -3237,7 +3237,7 @@ test(
         nextRunAt: Date.now() - 1,
       });
       await withoutHostedLimits(alice, agent.id, () =>
-        enqueueScheduled(alice, agent.id),
+        startScheduled(alice, agent.id),
       );
       assert.equal(
         (await alice.get("agent", agent.id)).intervalMinutes,
@@ -3255,7 +3255,7 @@ test(
           lastScheduledRunAt: 1,
         });
         await withoutHostedLimits(alice, agent.id, () =>
-          enqueueScheduled(alice, agent.id),
+          startScheduled(alice, agent.id),
         );
         assert.equal((await alice.get("agent", agent.id)).intervalMinutes, 0);
         assert.match(

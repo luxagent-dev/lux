@@ -29,7 +29,7 @@ const missed = "The scheduled time was missed.";
 
 test("the schedule queue starts each recorded time at most once", async (t) => {
   const f = await queueFixture(t);
-  await t.test("off by default", (t) => checkSwitch(t, f));
+  await t.test("records that cannot be written", (t) => checkUnrecorded(t, f));
   await t.test("a crash between any two steps", (t) => checkCrashes(t, f));
   await t.test("reasons that block a start", (t) => checkBlocked(t, f));
   await t.test("late, missing and stale records", (t) => checkRecords(t, f));
@@ -37,25 +37,17 @@ test("the schedule queue starts each recorded time at most once", async (t) => {
   await t.test("branch waits", (t) => checkBranches(t, f));
 });
 
-async function checkSwitch(t: TestContext, f: Fixture) {
+// Nothing may start while the records cannot be written. A time that was seen
+// before keeps its wait.
+async function checkUnrecorded(t: TestContext, f: Fixture) {
   const at = clock(t);
   const w = await workspace(f);
   t.after(w.clear);
-  // First seen on time, then left waiting longer than the usual two minutes.
-  await w.agent(at);
-  await captureScheduleWaits(f.pool, at.now);
-  for (let i = 0; i < 4; i++) {
-    at.now += MINUTE;
+  const id = await w.agent(at);
+  for (let i = 0; i < 5; i++) {
     await captureScheduleWaits(f.pool, at.now);
+    at.now += MINUTE;
   }
-  const id = (await w.store.list("agent"))[0]!.id;
-  const before = process.env.LUX_SCHEDULE_QUEUE;
-  t.after(() => {
-    if (before === undefined) delete process.env.LUX_SCHEDULE_QUEUE;
-    else process.env.LUX_SCHEDULE_QUEUE = before;
-  });
-  process.env.LUX_SCHEDULE_QUEUE = "on";
-  // Nothing may start while the records cannot be written.
   await f.pool.query("ALTER TABLE lux_schedule_waits RENAME TO unavailable");
   await dispatchTick(noHostedWorkers);
   await f.pool.query("ALTER TABLE unavailable RENAME TO lux_schedule_waits");
@@ -64,13 +56,6 @@ async function checkSwitch(t: TestContext, f: Fixture) {
   assert.equal((await w.read(id)).skippedScheduledRuns, undefined);
   await dispatchTick(noHostedWorkers);
   assert.equal(await w.runs(), 1);
-  // Without the switch the same wait is too old to start.
-  await w.finish();
-  delete process.env.LUX_SCHEDULE_QUEUE;
-  const old = await w.agent(at);
-  await dispatchTick(noHostedWorkers);
-  assert.equal(await w.runs(), 1);
-  assert.equal((await w.read(old)).lastScheduleSkipReason, missed);
 }
 
 // End the database connection after each write in turn, for a start on the
@@ -117,8 +102,7 @@ async function checkCrashes(t: TestContext, f: Fixture) {
     const one = { keys: 1, credits: credits ? 1 : 0 };
     const captured = at.now;
     await captureScheduleWaits(f.pool, captured);
-    const admit = () =>
-      enqueueScheduled(w.store, id, false, undefined, captured);
+    const admit = () => enqueueScheduled(w.store, id, captured);
     const saved = await w.read(id);
     const balance = async () =>
       (
@@ -223,7 +207,7 @@ async function checkBlocked(t: TestContext, f: Fixture) {
     await captureScheduleWaits(f.pool, captured);
     assert.equal((await queuedSchedules(captured))[0]!.id, id, name);
     await change(w, id);
-    await enqueueScheduled(w.store, id, false, undefined, captured).catch(
+    await enqueueScheduled(w.store, id, captured).catch(
       (error: { status?: number }) => assert.equal(error.status, 404, name),
     );
     const starts = name === "no change" ? 1 : 0;
@@ -248,7 +232,7 @@ async function checkBlocked(t: TestContext, f: Fixture) {
         "UPDATE lux_workspaces SET deleted_at=now() WHERE owner=$1",
         [w.owner],
       );
-    await enqueueScheduled(w.store, id, false, undefined, at.now);
+    await enqueueScheduled(w.store, id, at.now);
     assert.equal(await w.runs(), deleted ? 0 : 1, `deleted: ${deleted}`);
     await w.clear();
   }
@@ -258,7 +242,7 @@ async function checkBlocked(t: TestContext, f: Fixture) {
   const unseen = await stale.agent(at);
   await captureScheduleWaits(f.pool, at.now);
   const start = (captured: number) =>
-    enqueueScheduled(stale.store, unseen, false, undefined, captured);
+    enqueueScheduled(stale.store, unseen, captured);
   await start(at.now + MINUTE);
   assert.equal(await stale.runs(), 0);
   assert.equal((await stale.read(unseen)).nextRunAt, at.due);
@@ -271,7 +255,7 @@ async function checkBlocked(t: TestContext, f: Fixture) {
   const earlier = await moved.agent(at);
   await captureScheduleWaits(f.pool, at.now);
   await moved.store.update("agent", earlier, { nextRunAt: at.due + 1000 });
-  await enqueueScheduled(moved.store, earlier, false, undefined, at.now);
+  await enqueueScheduled(moved.store, earlier, at.now);
   assert.equal(await moved.runs(), 0);
   assert.equal((await moved.read(earlier)).nextRunAt, at.due + 1000);
   await moved.clear();
@@ -328,7 +312,7 @@ async function checkBlocked(t: TestContext, f: Fixture) {
     if (i < 5) at.now += MINUTE;
   }
   for (const { name, w, id } of ended) {
-    await enqueueScheduled(w.store, id, false, undefined, at.now);
+    await enqueueScheduled(w.store, id, at.now);
     assert.equal(await w.runs(), name === "none" ? 1 : 0, name);
     assert.notEqual((await w.read(id)).nextRunAt, at.due, name);
   }

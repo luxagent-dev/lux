@@ -7,18 +7,14 @@ import { settleReservation } from "../src/account-allowances.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import {
-  AutomationLookupError,
-  runScheduleBatch,
-  withAutomationDispatch,
-} from "../src/automation-grants.ts";
-import { dueSchedules } from "../src/dispatch.ts";
+import { AutomationLookupError } from "../src/automation-grants.ts";
 import { PostgresStore } from "../src/postgres.ts";
-import { enqueueScheduled, startQueuedRun } from "../src/hosted-runs.ts";
+import { startQueuedRun } from "../src/hosted-runs.ts";
 import { seal } from "../src/secrets.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { enterpriseStorage } from "./enterprise-storage.ts";
 import { publicGithub } from "./public-github.ts";
+import { scheduleTick, startScheduled } from "./scheduled-start.ts";
 
 test(
   "investigations take turns on the branch they read",
@@ -358,7 +354,7 @@ test(
             ]);
           }
           await release();
-          await enqueueScheduled(store, b);
+          await startScheduled(store, b);
           assert.equal((await store.active())[0]?.scheduled, true);
           await startQueuedRun(store, b);
           assert.equal(
@@ -395,7 +391,7 @@ test(
         await store.query("DELETE FROM lux_project_limits WHERE owner=$1", [
           store.owner,
         ]);
-        await enqueueScheduled(store, b);
+        await startScheduled(store, b);
         assert.equal((await store.active())[0]?.scheduled, true);
         await startQueuedRun(store, b);
         const agent = await store.get("agent", b);
@@ -419,7 +415,7 @@ test(
             intervalMinutes: 1440,
             nextRunAt: original,
           });
-          await enqueueScheduled(store, id);
+          await startScheduled(store, id);
           const waiting = await store.get("agent", id);
           assert.equal(waiting.scheduleWaitingSince, original);
           const due = Date.now() + delay;
@@ -432,7 +428,7 @@ test(
           assert.equal(edit.status, 200, JSON.stringify(edit.data));
           assert.equal(edit.data.nextRunAt, due);
           t.mock.method(Date, "now", () => due);
-          await enqueueScheduled(store, id);
+          await startScheduled(store, id);
           const saved = await store.get("agent", id);
           assert.equal(saved.skippedScheduledRuns, undefined);
           assert.equal(saved.scheduleWaitingSince, due);
@@ -454,22 +450,27 @@ test(
           intervalMinutes: 1440,
           nextRunAt: due,
         });
-        await enqueueScheduled(store, b);
+        await startScheduled(store, b);
         assert.equal((await store.get("agent", b)).scheduleWaitingSince, due);
         assert.equal((await store.list("run")).length, 1);
         const original = due - 2 * 60 * 60000;
-        await store.update("agent", b, {
-          scheduleWaitingSince: original,
-          nextRunAt: Date.now() - 1,
-        });
-        await enqueueScheduled(store, b);
+        const again = async (since: number) => {
+          const nextRunAt = Date.now() - 1;
+          await store.update("agent", b, {
+            scheduleWaitingSince: since,
+            nextRunAt,
+            scheduleBranchRetryAt: nextRunAt,
+          });
+        };
+        await again(original);
+        await startScheduled(store, b);
         assert.equal(
           (await store.get("agent", b)).scheduleWaitingSince,
           original,
         );
         await release();
-        await store.update("agent", b, { nextRunAt: Date.now() - 1 });
-        await enqueueScheduled(store, b);
+        await again(original);
+        await startScheduled(store, b);
         const saved = await store.get("agent", b);
         assert.equal(saved.scheduleWaitingSince, undefined);
         assert.equal(saved.skippedScheduledRuns, undefined);
@@ -498,36 +499,33 @@ test(
         };
         const late = await schedule();
         const alreadyLate = await schedule();
-        const deferred = await schedule();
-        await enqueueScheduled(store, deferred, true);
         const tomorrow = await schedule();
         const weekly = await schedule(String(time.getUTCDay()));
         assert.equal((await start(await create("main"))).status, 201);
-        for (const id of [tomorrow, weekly]) await enqueueScheduled(store, id);
+        for (const id of [tomorrow, weekly]) await startScheduled(store, id);
         now += 3 * minute;
-        await enqueueScheduled(store, alreadyLate);
+        await startScheduled(store, alreadyLate);
         assert.equal(
           (await store.get("agent", alreadyLate)).lastScheduleSkipReason,
           "The scheduled time was missed.",
         );
         await release();
-        const missed = async (id: string) => {
-          await enqueueScheduled(store, id);
+        const missed = async (
+          id: string,
+          reason = "The scheduled time was missed.",
+        ) => {
+          await startScheduled(store, id);
           const saved = await store.get("agent", id);
           assert.equal(saved.skippedScheduledRuns, 1);
-          assert.equal(
-            saved.lastScheduleSkipReason,
-            "The scheduled time was missed.",
-          );
+          assert.equal(saved.lastScheduleSkipReason, reason);
           assert.equal(saved.scheduleWaitingSince, undefined);
           assert.equal((await store.active()).length, 0);
         };
         await missed(late);
-        await missed(deferred);
         now = due + 24 * 60 * minute;
-        await missed(tomorrow);
+        await missed(tomorrow, "A matching run was still active.");
         now += 60 * minute;
-        await missed(weekly);
+        await missed(weekly, "A matching run was still active.");
       },
     );
     await t.test(
@@ -549,22 +547,16 @@ test(
           const id = await create("main");
           ids.push(id);
           await store.update("agent", id, { cronExpression, nextRunAt: due });
-          await enqueueScheduled(store, id);
+          await startScheduled(store, id);
           assert.equal(
             (await store.get("agent", id)).scheduleWaitingSince,
             due,
           );
         }
         await release();
-        for (const [tick, id] of ids.entries()) {
+        for (const id of ids) {
           now += 3 * minute;
-          const rows = await dueSchedules(tick);
-          assert.equal(rows.length, Math.min(20, ids.length - tick));
-          await withAutomationDispatch(() =>
-            runScheduleBatch(rows, now + 9000, (row) =>
-              enqueueScheduled(store, row.id, row.defer),
-            ),
-          );
+          await scheduleTick();
           const active = await store.active();
           assert.deepEqual(
             active.map((run) => run.agentId),
@@ -607,7 +599,7 @@ test(
             intervalMinutes: 1440,
             nextRunAt: due - 120000 - i,
           });
-          await enqueueScheduled(store, id);
+          await startScheduled(store, id);
           assert.equal(
             (await store.get("agent", id)).scheduleWaitingSince,
             due - 120000 - i,
@@ -630,16 +622,7 @@ test(
           intervalMinutes: 1440,
           nextRunAt: due,
         });
-        const dispatch = async (tick: number) => {
-          const rows = await dueSchedules(tick);
-          assert.equal(rows.length, 20);
-          await withAutomationDispatch(() =>
-            runScheduleBatch(rows, Date.now() + 9000, (row) =>
-              enqueueScheduled(new PostgresStore(row.owner), row.id, row.defer),
-            ),
-          );
-        };
-        await dispatch(0);
+        await scheduleTick();
         assert.deepEqual(
           (await other.store.active()).map((r) => r.agentId),
           [independent],
@@ -661,7 +644,7 @@ test(
           "UPDATE lux_records SET data=data||jsonb_build_object('nextRunAt',$2::bigint) WHERE owner=$1 AND kind='agent' AND data ? 'scheduleWaitingSince'",
           [store.owner, due],
         );
-        await dispatch(1);
+        await scheduleTick();
         assert.deepEqual(
           (await store.active()).map((r) => r.agentId),
           [waiting.at(-1), earlier],
