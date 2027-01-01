@@ -491,12 +491,13 @@ async function saveMark(store: PostgresStore, id: string, raw: unknown) {
     // An in-flight claim predates this mark. Invalidate it so the old
     // response cannot put the pull back to sleep without checking its body.
     await benchmarks.query(
-      `UPDATE lux_outcome_pulls p SET lease=NULL,urgent=true,due_at=least(due_at,now()),history_due=false,pull_etag=NULL
+      `UPDATE lux_outcome_pulls p SET lease=NULL,urgent=true,history_due=false,pull_etag=NULL,
+       due_at=CASE WHEN p.attempts>0 THEN p.due_at ELSE least(p.due_at,now()) END
        FROM lux_outcome_publications l JOIN lux_benchmark_results b
          ON b.run_id=l.discovery_run_id AND b.finding_id=l.finding_id
        WHERE l.owner=$1 AND l.discovery_run_id=$2 AND p.owner=l.owner AND p.id=l.pull_id
          AND p.github_id IS NOT NULL AND p.fix='lux' AND coalesce(p.current_repository,p.repository)=$3
-         AND b.pull_id IS NULL AND b.result<>'false_positive' AND (p.lease IS NOT NULL OR p.attempts=0)`,
+         AND b.pull_id IS NULL AND b.result<>'false_positive'`,
       [workspace.owner, id, repository.toLowerCase()],
     );
   });

@@ -138,7 +138,31 @@ test("historical public fixes link once through the existing queue without a web
   await pool.query(
     "DROP FUNCTION lux_detach_benchmark_pull() CASCADE; DELETE FROM lux_migrations WHERE version=119",
   );
+  await pool.query(
+    "UPDATE lux_outcome_pulls SET lease=$1,history_due=true WHERE number=2",
+    [randomUUID()],
+  );
+  const pending = await pool.query(
+    "UPDATE lux_outcome_pulls SET attempts=1,history_due=true,due_at=now()+interval '5 minutes' WHERE number=3 RETURNING due_at::text",
+  );
   await migrate(pool);
+  assert.equal(
+    (
+      await pool.query(
+        "SELECT FROM lux_outcome_pulls WHERE number=2 AND lease IS NULL AND NOT history_due AND due_at<=now()",
+      )
+    ).rowCount,
+    1,
+  );
+  assert.deepEqual(
+    (
+      await pool.query(
+        "SELECT due_at::text FROM lux_outcome_pulls WHERE number=3 AND attempts=1 AND NOT history_due",
+      )
+    ).rows,
+    pending.rows,
+  );
+  await pool.query("UPDATE lux_outcome_pulls SET due_at=now() WHERE number=3");
   const requested = new Set<number>();
   const tick = () =>
     refreshOutcomes(pool, Date.now() + 5000, async (input, init) => {

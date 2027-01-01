@@ -8,8 +8,13 @@ import { PostgresStore } from "../src/postgres.ts";
 import { withWorkspaceRequest } from "../src/workspace-request.ts";
 import { performanceDatabase } from "./performance-database.ts";
 
-for (const history of [false, true])
-  test(`marking during a leased ${history ? "merged timeline" : "pull read"} wakes the linker`, async (t) => {
+for (const phase of [
+  "leased pull read",
+  "leased merged timeline",
+  "merged timeline backoff",
+])
+  test(`marking during ${phase} wakes the linker`, async (t) => {
+    const history = phase !== "leased pull read";
     const db = await performanceDatabase();
     t.after(db.close);
     const { pool } = db;
@@ -85,6 +90,27 @@ for (const history of [false, true])
       closed = history,
       updated = at,
       gets = 0;
+    if (phase === "merged timeline backoff") {
+      await refreshOutcomes(
+        pool,
+        Date.now() + 5000,
+        async () => new Response(null, { status: 502 }),
+      );
+      const retry = async () =>
+        (
+          await pool.query(
+            "SELECT due_at::text,history_due FROM lux_outcome_pulls WHERE attempts=1",
+          )
+        ).rows[0];
+      const before = await retry();
+      assert.equal(before.history_due, true);
+      await withWorkspaceRequest(req, owner, undefined, () =>
+        benchmarksAPI(req, store, path),
+      );
+      marked = true;
+      assert.deepEqual(await retry(), { ...before, history_due: false });
+      await pool.query("UPDATE lux_outcome_pulls SET due_at=now()");
+    }
     const tick = () =>
       refreshOutcomes(pool, Date.now() + 5000, async (url) => {
         const timeline = String(url).includes("/timeline");
