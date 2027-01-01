@@ -55,11 +55,11 @@ test("a preview check starts after two GitHub answers", async (t) => {
             ? "files"
             : "repository",
       );
+      const answer = commit && pulls(commit);
+      // A failure comes before every other answer.
+      if (answer instanceof Response) return answer;
       await answers.work();
-      if (commit) {
-        const answer = pulls(commit);
-        return answer instanceof Response ? answer : Response.json(answer);
-      }
+      if (answer) return Response.json(answer);
       return url.pathname.endsWith("/files")
         ? Response.json(
             [
