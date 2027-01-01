@@ -341,6 +341,8 @@ test("only the dialog's folder can style the dialog", () => {
     "#activity :is(.note, [type=button]) { opacity: 1; }",
     "#activity :is(.note > p, div > button[type=button]) { opacity: 1; }",
     '#activity [aria-label="Close (x)"] { opacity: 1; }',
+    '#activity button[title="a, b"] { opacity: 1; }',
+    '[id="activity"] button { opacity: 1; }',
     "main [role=dialog] { border: 0; }",
     "main { .dialog-footer { gap: 0; } }",
     "@media (width < 600px) { .dialog-close { opacity: 1; } }",
@@ -433,7 +435,7 @@ test("a new class of the dialog is its own as soon as it exists", () => {
     code,
     readFileSync(code, "utf8").replace(
       'className="dialog-footer"',
-      'className="dialog-footer aside-note"',
+      'className="dialog-footer aside-note dialog-unstyled"',
     ),
   );
   // A window can show something that has a class of its own.
@@ -445,10 +447,14 @@ test("a new class of the dialog is its own as soon as it exists", () => {
   const own = check();
   assert.ok(own.passed, own.text);
 
-  appendFileSync(page, ".dialog-note { top: 0; }\n.aside-note { top: 0; }\n");
+  appendFileSync(
+    page,
+    ".dialog-note { top: 0; }\n.aside-note { top: 0; }\n.dialog-unstyled { top: 0; }\n",
+  );
   writeFileSync(join(root, "web/sample.tsx"), component("aside-note", "div"));
   const { text } = check();
   assert.match(text, /"\.dialog-note top" is not an approved dialog style/);
+  assert.match(text, /"\.dialog-unstyled top" is not an approved dialog style/);
   assert.match(text, /"\.aside-note top" is not an approved dialog style/);
   assert.match(text, /sample\.tsx:1 aside-note: use DialogFrame/);
 });

@@ -73,13 +73,13 @@ function windowIds(root) {
   );
 }
 
-/** Split a selector list at its own commas, not at those inside :is(). */
+/** Split a selector list at its own commas, not at those inside () or []. */
 export function selectors(list) {
   let depth = 0;
   const parts = [""];
   for (const character of list) {
-    if (character === "(") depth++;
-    if (character === ")") depth--;
+    if (/[([]/.test(character)) depth++;
+    if (/[)\]]/.test(character)) depth--;
     if (character === "," && !depth) parts.push("");
     else parts[parts.length - 1] += character;
   }
@@ -147,15 +147,17 @@ function stylesDialog(selector, { windows, part }) {
     .slice(0, -1)
     .findLast(
       (step) =>
-        /[.#[]|^(?:form|ul|ol|dl|table|label)\b/.test(step) && !isBare(step),
+        /[.#[]|^(?:form|ul|ol|dl|table|label)\b/.test(step) &&
+        (isWindow(step) || !isBare(step)),
     );
   return !!holder && isWindow(holder);
 }
 
 /**
  * What only the dialog's own folder may style: its windows, by id, and its
- * classes. A class in dialog.css is the dialog's when its name says so or when
- * dialog.tsx draws it. The others there belong to what a window shows.
+ * classes. A class in either file is the dialog's when its name says so, and
+ * any other when dialog.css styles it and dialog.tsx draws it. The rest of
+ * dialog.css is about what a window shows.
  */
 export function dialogParts(root) {
   const read = (file) => readFileSync(join(root, DIALOG, file), "utf8");
@@ -171,10 +173,12 @@ export function dialogParts(root) {
       ),
     ),
   );
-  const names = [...new Set(styled)].filter(
-    (name) => /(?:^|-)dialog(?:-|$)/.test(name) || drawn.has(name),
-  );
-  const className = `(?:${names.join("|")})(?![\\w-])`;
+  const named = (name) => /(?:^|-)dialog-|-dialog$/.test(name);
+  const names = new Set([
+    ...styled.filter((name) => named(name) || drawn.has(name)),
+    ...[...drawn].filter(named),
+  ]);
+  const className = `(?:${[...names].join("|")})(?![\\w-])`;
   return {
     windows: windowIds(root),
     className,
