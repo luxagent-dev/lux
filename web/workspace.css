@@ -11105,6 +11105,53 @@ input[type="search"]::-webkit-search-cancel-button {
     max-height: 70dvh;
   }
 }
+/* A popover with a preview opens beside what it explains, on a phone below it
+   and as wide as the screen. */
+.arc-popover-beside > .arc-popover {
+  max-width: var(--available-width);
+}
+@media (max-width: 640px) {
+  .arc-popover-beside > .arc-popover {
+    width: var(--available-width);
+    max-height: var(--available-height);
+  }
+}
+.arc-popover-heading {
+  display: flex;
+  min-height: calc(var(--text-xl) * 1.5);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-3);
+}
+.arc-popover-heading > h2 {
+  margin: 0;
+}
+.arc-popover-more {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+.arc-popover-more > div {
+  min-height: 0;
+  overflow: hidden;
+  padding-top: var(--space-2);
+}
+.arc-popover-more[data-grown] {
+  transition:
+    grid-template-rows 200ms var(--ease-out),
+    opacity 200ms var(--ease-out);
+}
+@starting-style {
+  .arc-popover-more[data-grown] {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .arc-popover-more[data-grown] {
+    transition: none;
+  }
+}
 .arc-separator {
   height: 1px;
   margin: calc(var(--u) * 0.25);

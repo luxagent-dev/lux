@@ -119,9 +119,10 @@
 .control-tooltip:has(> .dialog-close) {
   --close: calc(var(--u) * 1.75);
 }
-/* In a window it is level with the title's first line, with the X on the
-   window's right padding. */
-.dialog-heading > .control-tooltip:has(> .dialog-close) {
+/* In a window or popover it is level with the title's first line, with the X on
+   the right padding. */
+:is(.dialog-heading, .arc-popover-heading)
+  > .control-tooltip:has(> .dialog-close) {
   flex: none;
   height: calc(var(--text-xl) * 1.5);
   align-items: center;
