@@ -288,6 +288,16 @@ export async function workspaceDirectoryAPI(
         "Require company SSO before enabling directory sync.",
         409,
       );
+      const ownerActor = (
+        await store.query(
+          "SELECT owner_actor FROM lux_workspaces WHERE owner=$1",
+          [store.owner],
+        )
+      ).rows[0].owner_actor;
+      // What is wrong with the connection is reported first, so a failure here
+      // counts only after that.
+      const ownerMember = nativeMember(binding.organization_id, ownerActor);
+      ownerMember.catch(() => {});
       const connection =
         await clerkClient().enterpriseConnections.getEnterpriseConnection(
           binding.connection_id,
@@ -299,13 +309,7 @@ export async function workspaceDirectoryAPI(
         "Disable just-in-time provisioning in Clerk before enabling directory sync.",
         409,
       );
-      const ownerActor = (
-        await store.query(
-          "SELECT owner_actor FROM lux_workspaces WHERE owner=$1",
-          [store.owner],
-        )
-      ).rows[0].owner_actor;
-      const member = await nativeMember(binding.organization_id, ownerActor);
+      const member = await ownerMember;
       ensure(
         member && input.roles[member.role] === "admin",
         "Keep the workspace owner mapped to administrator.",
