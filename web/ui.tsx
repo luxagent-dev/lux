@@ -620,7 +620,6 @@ export function containTabFocus(
 
 /** True inside a settings page, where settings surfaces render inline. */
 export const InlineId = createContext("");
-export const VisibleSidebarProject = createContext("");
 export const SettingsPageContext = createContext(false);
 
 /**

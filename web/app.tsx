@@ -6,7 +6,8 @@ import { createPortal } from "react-dom";
 import { Popover } from "./arc/popover.tsx";
 import { RunFindings, RunSeverity } from "./run-findings.tsx";
 import { InfoIcon } from "./icons.tsx";
-import { InlineId, VisibleSidebarProject } from "./ui";
+import { InlineId } from "./ui";
+import { pickedIds, repositoryName } from "./picked-repositories.ts";
 import { ProjectDetail, openDetail, backToList } from "./settings-detail";
 
 import {
@@ -303,7 +304,7 @@ import {
   forgetFindingView,
   openFindingsRoute,
   projectHref,
-  projectInAddress,
+  projectsInAddress,
   findingListHref,
 } from "./finding-view-memory.ts";
 import { FindingCrumbs } from "./finding-crumbs.tsx";
@@ -746,9 +747,11 @@ export function Dashboard({
   const [search, setSearch] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
   const [refreshSlot, setRefreshSlot] = useState<HTMLElement | null>(null);
-  const [projectFilter, setProjectFilter] = useState(() =>
-    starting ? "" : projectInAddress(),
+  const [picked, setPicked] = useState(() =>
+    starting ? "" : projectsInAddress(),
   );
+  // Agents and Runs show one project or all of them.
+  const projectFilter = picked.includes(",") ? "" : picked;
   const [agentView, setAgentView] = useState<AgentStatus>("active");
   const [agentSort, setAgentSort] = useState<AgentListOrder>("custom");
   // On wide screens the list can stay alongside an agent.
@@ -1407,7 +1410,7 @@ export function Dashboard({
     };
     syncRoute();
     // The list reads it too, but the sidebar marks the project from the start.
-    if (projectInAddress()) setProjectFilter(projectInAddress());
+    if (projectsInAddress()) setPicked(projectsInAddress());
     window.addEventListener("hashchange", syncRoute);
     window.addEventListener("popstate", syncPathRoute);
     return () => {
@@ -1703,9 +1706,10 @@ export function Dashboard({
   };
 
   // How many open findings this person has not read, beside Findings in the
-  // sidebar and where a finding would open. A role that cannot save what it
-  // reads has no unread findings.
+  // sidebar. A role that cannot save what it reads has no unread findings.
   const [unreadFindings, setUnreadFindings] = useState<number>();
+  // The same for the list on screen, with its filters.
+  const [listUnread, setListUnread] = useState<number>();
   const marksRead =
     !!state &&
     state.role !== "billing" &&
@@ -1816,7 +1820,7 @@ export function Dashboard({
         state && state.role !== "billing"
           ? {
               items: state.projects,
-              selected: section === "findings" ? projectFilter : "",
+              selected: section === "findings" ? picked : "",
               href: (id) => {
                 const key = projectNumbers?.[id];
                 return selectedSlug && key
@@ -2166,12 +2170,14 @@ export function Dashboard({
     setSearch,
     clearSearch: () => {
       setSearch("");
-      setProjectFilter("");
+      setPicked("");
       setRunPage(1);
       searchInput.current?.focus();
     },
     projectFilter,
-    setProjectFilter,
+    picked,
+    setPicked,
+    setListUnread,
     agentView,
     agentSort,
     runFilters,
@@ -2971,7 +2977,7 @@ export function Dashboard({
                     request={request}
                     label="Filter by project"
                     value={projectFilter}
-                    onChange={setProjectFilter}
+                    onChange={setPicked}
                     optional
                     initialItems={Object.fromEntries(
                       state.projects.map((p) => [p.id, p.name]),
@@ -2982,7 +2988,7 @@ export function Dashboard({
                     aria-label="Filter by project"
                     value={projectFilter || null}
                     onValueChange={(value) => {
-                      setProjectFilter(String(value ?? ""));
+                      setPicked(String(value ?? ""));
                       setRunPage(1);
                     }}
                     placeholder="All projects"
@@ -3051,7 +3057,7 @@ export function Dashboard({
                 {starting ? (
                   <RoutePlaceholder route={route} />
                 ) : findingSplit && route.name === "findings" ? (
-                  <NoFindingSelected unread={marksRead ? unreadFindings : 0} />
+                  <NoFindingSelected unread={marksRead ? listUnread : 0} />
                 ) : route.name === "usage" ? (
                   <UsagePage
                     state={state}
@@ -3483,12 +3489,6 @@ function WorkspaceFrame({
 }) {
   const [open, setOpen] = useRemembered("lux-sidebar-open");
   const projectGroup = useRemembered("lux-projects-open");
-  const visibleProject =
-    open &&
-    projectGroup[0] &&
-    projects?.items.some((item) => item.id === projects.selected)
-      ? projects.selected
-      : "";
   const ready = useClientReady();
   // On a phone the sidebar is a drawer, which never starts open.
   const phone = useMediaQuery("(max-width: 899px)");
@@ -3561,9 +3561,7 @@ function WorkspaceFrame({
           actions={actions}
           accountAction={accountAction}
         />
-        <VisibleSidebarProject.Provider value={phone ? "" : visibleProject}>
-          {children}
-        </VisibleSidebarProject.Provider>
+        {children}
         {starting ? (
           <>
             <StartingPage />
@@ -3767,7 +3765,7 @@ export function WorkspaceLoading({ slug }: { slug?: string } = {}) {
           ? undefined
           : {
               items: [],
-              selected: projectInAddress(),
+              selected: projectsInAddress(),
               href: projectHref,
               open: () => undefined,
             }
@@ -3831,6 +3829,7 @@ function pageCopy(
 
 type SidebarProjectsProps = {
   items: State["projects"];
+  /** See pickedIds. */
   selected: string;
   href: (id: string) => string;
   open: (id: string) => void;
@@ -3838,7 +3837,7 @@ type SidebarProjectsProps = {
   add?: () => void;
 };
 
-// The findings of one project, one click away.
+// The findings of one repository or app, one click away.
 function SidebarProjects({
   items,
   selected,
@@ -3848,6 +3847,7 @@ function SidebarProjects({
   projectGroup: [shown, setShown],
 }: SidebarProjectsProps & { projectGroup: ReturnType<typeof useRemembered> }) {
   const { isMobile, setOpenMobile } = useSidebar();
+  const picked = pickedIds(selected);
   if (!items.length && !add) return null;
   return (
     <Sidebar.Group className="sidebar-projects">
@@ -3876,13 +3876,19 @@ function SidebarProjects({
         <Sidebar.Menu>
           {items.map((project) => (
             <Sidebar.MenuItem key={project.id}>
-              <ControlTooltip label={project.name} portal onlyWhenClipped>
+              <ControlTooltip
+                label={repositoryName(project.name)}
+                portal
+                onlyWhenClipped
+              >
                 <Sidebar.MenuButton
                   icon={FolderIcon}
-                  active={selected.split(",").includes(project.id)}
+                  active={picked.includes(project.id)}
                   aria-current={
-                    selected.split(",").includes(project.id)
-                      ? "page"
+                    picked.includes(project.id)
+                      ? picked.length > 1
+                        ? "true"
+                        : "page"
                       : undefined
                   }
                   href={href(project.id)}
@@ -3892,7 +3898,7 @@ function SidebarProjects({
                   })}
                 >
                   <span className="project-name" data-tooltip-label="">
-                    {project.name}
+                    {repositoryName(project.name)}
                   </span>
                 </Sidebar.MenuButton>
               </ControlTooltip>
@@ -4293,7 +4299,10 @@ function WorkspaceView(props: {
   setSearch: (value: string) => void;
   clearSearch: () => void;
   projectFilter: string;
-  setProjectFilter: (value: string) => void;
+  /** See pickedIds. */
+  picked: string;
+  setPicked: (value: string) => void;
+  setListUnread: (count: number | undefined) => void;
   agentView: AgentStatus;
   agentSort: AgentListOrder;
   runFilters: RunHistoryFilters;
@@ -6774,8 +6783,9 @@ function FindingsView({
       openWorkspace={props.workspaceOwner}
       search={props.search}
       setSearch={props.setSearch}
-      projectId={props.projectFilter}
-      setProjectId={props.setProjectFilter}
+      picked={props.picked}
+      setPicked={props.setPicked}
+      setUnread={props.setListUnread}
       empty={
         !allowed(props.state, "write") ||
         props.state.agents.length ||

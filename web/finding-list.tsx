@@ -11,6 +11,7 @@ import {
   MoreIcon,
   UserPlusIcon,
 } from "./icons.tsx";
+import { repositoryName } from "./picked-repositories.ts";
 import { ControlTooltip } from "./ui.tsx";
 import { SeverityMark } from "./severity-mark.tsx";
 import { findingHref } from "./finding-address.ts";
@@ -225,12 +226,12 @@ export function FindingList({
             </span>
             <span className="finding-list-facts">
               <SeverityMark level={item.severity} />
-              {!match && item.projectName && (
+              {match ? null : (
                 <span
-                  className="finding-list-area repo-name"
-                  title={item.projectName}
+                  className="finding-list-area finding-list-repository"
+                  title={repositoryName(item.projectName)}
                 >
-                  {item.projectName}
+                  {repositoryName(item.projectName)}
                 </span>
               )}
               {item.repairProgress && !match ? (

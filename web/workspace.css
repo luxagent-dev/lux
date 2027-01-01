@@ -11279,6 +11279,7 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 .sidebar-projects .project-name {
   overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 @media (pointer: coarse) {
@@ -11457,6 +11458,69 @@ input[type="search"]::-webkit-search-cancel-button {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* It keeps its left edge whatever it names, and the X its place at the end. */
+.repository-filter {
+  display: flex;
+  width: 54%;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+}
+.repository-filter > .control-tooltip {
+  min-width: 0;
+}
+.repository-filter .arc-button {
+  max-width: 100%;
+  font-size: var(--text-menu);
+}
+.repository-filter-clear {
+  flex: none;
+}
+.repository-filter-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.repository-options {
+  display: flex;
+  max-height: inherit;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2);
+}
+.repository-options > .arc-input {
+  flex: none;
+}
+.repository-options-list {
+  max-height: 48dvh;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.repository-option {
+  width: 100%;
+  height: auto;
+  min-height: var(--space-10);
+  padding: var(--space-2);
+  font-size: var(--text-menu);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  white-space: normal;
+}
+.repository-option:focus-visible {
+  outline-offset: -2px;
+}
+.repository-option[aria-selected="true"] {
+  background: var(--console-active);
+  color: var(--color-strong);
+}
+.repository-option .arc-item-value {
+  flex: none;
+}
+/* The mark's column is kept, so choosing never moves a count. */
+.repository-option-mark {
+  flex: none;
+  width: var(--space-4);
+}
 .finding-inbox-owner {
   margin-left: calc(var(--u) * 0.5);
   color: var(--color-subtle);
@@ -11580,6 +11644,10 @@ input[type="search"]::-webkit-search-cancel-button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.finding-list-repository {
+  flex: none;
+  max-width: 55%;
 }
 .finding-list-age {
   /* Above the row's menu, which is invisible until the age gives way to it. */
@@ -16757,49 +16825,4 @@ fieldset.fix-settings {
     align-items: center;
     min-height: var(--space-10);
   }
-}
-
-.repo-picker {
-  display: flex;
-  min-width: 0;
-  width: 54%;
-  align-items: center;
-}
-.repo-picker > button:first-child {
-  flex: 1;
-  justify-content: flex-start;
-  min-width: 0;
-  font-size: var(--text-menu);
-  color: var(--console-nav);
-}
-.repo-options {
-  padding: var(--space-2);
-}
-.repo-scroll {
-  margin-top: var(--space-2);
-  overflow-y: auto;
-  max-height: 48dvh;
-}
-.repo-options .repo-option {
-  display: flex;
-  width: 100%;
-  height: auto;
-  min-height: var(--space-10);
-  padding: var(--space-2);
-  text-align: left;
-  white-space: normal;
-  font-size: var(--text-menu);
-  font-weight: var(--font-weight-normal);
-  font-variant-numeric: tabular-nums;
-}
-.repo-option .arc-item-value,
-.repo-tick {
-  flex: none;
-}
-.repo-tick {
-  width: var(--space-4);
-}
-.finding-list-facts .repo-name {
-  max-width: 55%;
-  flex-shrink: 0;
 }

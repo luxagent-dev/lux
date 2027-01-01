@@ -1,6 +1,7 @@
 import { findingFilters } from "../src/page-query.ts";
 import { openWorkspace } from "./workspace-api.ts";
 import { dashboardHash, openedFindingQueue } from "./address.ts";
+import { pickedIds } from "./picked-repositories.ts";
 import { validTimeZone } from "../src/time-zone.ts";
 // What the findings list last showed in this tab: its filters (as the list's
 // own address), its page and its scroll position. An open finding has its own
@@ -224,15 +225,16 @@ export const projectHref = (id: string, owner?: string) =>
   })}`;
 
 /**
- * The project whose findings the address asks for, or nothing. The list says so
- * when a damaged link names no real one.
+ * The projects whose findings the address asks for, as pickedIds reads them.
+ * The list says so when a damaged link names no real one.
  */
-export const projectInAddress = () => {
+export const projectsInAddress = () => {
   const hash = dashboardHash();
-  const id = hash.startsWith("#findings?")
-    ? new URLSearchParams(hash.split("?")[1]).get("projectId")
-    : "";
-  return id && PROJECT_ID.test(id) ? id : "";
+  const query = new URLSearchParams(
+    hash.startsWith("#findings?") ? hash.split("?")[1] : "",
+  );
+  const picked = query.get("projectIds") || query.get("projectId") || "";
+  return pickedIds(picked).every((id) => PROJECT_ID.test(id)) ? picked : "";
 };
 const PROJECT_ID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -247,7 +249,7 @@ export function openFindingsRoute(
   search?: string,
   owner = project?.owner,
 ) {
-  if (project && !search && projectInAddress() === project.id) {
+  if (project && !search && projectsInAddress() === project.id) {
     const hash = dashboardHash();
     const query = new URLSearchParams(hash.slice(hash.indexOf("?") + 1));
     if (!query.has("workspaceOwner") || query.get("workspaceOwner") === owner) {

@@ -1,4 +1,6 @@
-import { RepositoryPicker } from "./inbox-repositories.tsx";
+import { navigate } from "./model.ts";
+import { pickedQuery } from "./picked-repositories.ts";
+import { RepositoryFilter } from "./repository-filter.tsx";
 import { Readout } from "./uiarc/animated-counter/animated-counter";
 import ArcButton from "./uiarc/button/button";
 import {
@@ -37,12 +39,7 @@ import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Menu } from "./arc/menu.tsx";
 import { Pagination } from "@cloudflare/kumo/components/pagination";
-import {
-  BugIcon,
-  FilterIcon,
-  SearchIcon,
-  WarningIcon,
-} from "./icons.tsx";
+import { BugIcon, FilterIcon, SearchIcon, WarningIcon } from "./icons.tsx";
 import {
   FilterChips,
   severityLabels,
@@ -109,7 +106,7 @@ type Changes = {
   snoozedUntil?: string | null;
 };
 type Panel =
-  | { kind: "filters"; draft: Filters; project: string }
+  | { kind: "filters"; draft: Filters }
   | { kind: "notifications" }
   | {
       kind: "manage" | "assign" | "priority";
@@ -141,14 +138,9 @@ const feedStatus = (status: Status) =>
       ? undefined
       : status;
 // The list and its CSV export read the same filters.
-function repositoryQuery(ids: string) {
-  return ids.includes(",")
-    ? { repositoryIds: ids }
-    : { projectId: ids || undefined };
-}
 function listQuery(
   search: string,
-  projectId: string,
+  picked: string,
   filters: Filters,
   sort: FindingViewQuery["sort"],
   status: Status,
@@ -161,7 +153,7 @@ function listQuery(
     createdTo: filters.createdTo,
     timeZone: filters.timeZone,
     search: search.trim().slice(0, 200),
-    ...repositoryQuery(projectId),
+    ...pickedQuery(picked),
     state: filters.state || undefined,
     priority: filters.priority || undefined,
     severity: filters.severity || undefined,
@@ -199,10 +191,12 @@ const roleLabel: Record<FindingWorkspace["role"], string> = {
   member: "Member",
 };
 
-const markRead = (queue: FindingQueue, ids: Set<string>): FindingQueue =>
-  queue.items.some((item) => ids.has(item.id) && !item.readAt)
+const markRead = (queue: FindingQueue, ids: Set<string>): FindingQueue => {
+  const read = queue.items.filter((item) => ids.has(item.id) && !item.readAt);
+  return read.length
     ? {
         ...queue,
+        unread: queue.unread - read.length,
         items: queue.items.map((item) =>
           ids.has(item.id) && !item.readAt
             ? { ...item, readAt: new Date().toISOString() }
@@ -210,6 +204,7 @@ const markRead = (queue: FindingQueue, ids: Set<string>): FindingQueue =>
         ),
       }
     : queue;
+};
 
 /** The open findings, in the usual order. */
 const usualView = () =>
@@ -228,8 +223,9 @@ export function FindingInbox({
   openWorkspace,
   search,
   setSearch,
-  projectId,
-  setProjectId,
+  picked,
+  setPicked,
+  setUnread,
   empty,
   restartNotice,
   hasFindings,
@@ -246,8 +242,11 @@ export function FindingInbox({
   openWorkspace?: string;
   search: string;
   setSearch: (v: string) => void;
-  projectId: string;
-  setProjectId: (v: string) => void;
+  /** See pickedIds. */
+  picked: string;
+  setPicked: (v: string) => void;
+  /** Called with how many findings of this list the person has not read. */
+  setUnread?: (count: number | undefined) => void;
   empty: ReactNode;
   restartNotice?: ReactNode;
   hasFindings: boolean;
@@ -336,7 +335,7 @@ export function FindingInbox({
   const applyView = (query: FindingViewQuery) => {
     setSort(query.sort);
     setSearch(query.search);
-    setProjectId(query.repositoryIds || query.projectId || "");
+    setPicked(query.projectIds?.join(",") || query.projectId || "");
     setFilters({
       createdPeriod: query.createdPeriod,
       createdFrom: query.createdFrom,
@@ -421,7 +420,7 @@ export function FindingInbox({
         linkWorkspace.current = view.workspaceOwner || "";
         if (view.workspaceOwner) setWorkspaceOwner(view.workspaceOwner);
         // A project link names a project of the open workspace.
-        else if (view.query.projectId) {
+        else if (view.query.projectId || view.query.projectIds) {
           localStorage.removeItem("lux-finding-workspace");
           setWorkspaceOwner(ownWorkspace.current);
         }
@@ -454,7 +453,7 @@ export function FindingInbox({
     createdTo: filters.createdTo,
     timeZone: filters.timeZone,
     search: search.trim().slice(0, 200),
-    ...repositoryQuery(projectId),
+    ...pickedQuery(picked),
     state: filters.state || undefined,
     priority: filters.priority || undefined,
     severity: filters.severity || undefined,
@@ -643,7 +642,11 @@ export function FindingInbox({
     if (!read) return;
     readTimes.current.set(read.id, Date.now());
     setQueue((current) => current && markRead(current, new Set([read.id])));
+    // On another page of the list, where only the count can show it.
+    if (!shown.current.ids.includes(read.id)) setRevision((v) => v + 1);
   }, [read]);
+  const unreadHere = queue?.unread;
+  useEffect(() => setUnread?.(unreadHere), [setUnread, unreadHere]);
   const loadWorkspaces = useCallback(async () => {
     const all = await request<FindingWorkspace[]>(
       "/api/findings/workspaces",
@@ -726,7 +729,7 @@ export function FindingInbox({
       const selectedIds = selection.current;
       const query = {
         ...(selectedIds.length ? { selectedIds } : {}),
-        ...listQuery(search, projectId, filters, sort, status, workspaceOwner),
+        ...listQuery(search, picked, filters, sort, status, workspaceOwner),
         page,
         pageSize: FINDINGS_PAGE,
       };
@@ -769,7 +772,7 @@ export function FindingInbox({
     typingDelay,
     request,
     search,
-    projectId,
+    picked,
     filters,
     sort,
     status,
@@ -780,19 +783,19 @@ export function FindingInbox({
     revision,
     outsideChanges,
   ]);
-  const searched = useRef({ search, projectId });
+  const searched = useRef({ search, picked });
   useEffect(() => {
     if (
       searched.current.search === search &&
-      searched.current.projectId === projectId
+      searched.current.picked === picked
     )
       return;
-    searched.current = { search, projectId };
+    searched.current = { search, picked };
     // A restored list arrives with its own page.
     if (restore.current) return;
     setPage(1);
     setSelected([]);
-  }, [search, projectId]);
+  }, [search, picked]);
   // Keep the list moving after the person opens another finding.
   const drafting = queue?.items.some(
     (item) =>
@@ -861,7 +864,7 @@ export function FindingInbox({
   };
   const clear = () => {
     setSearch("");
-    setProjectId("");
+    setPicked("");
     setSort("default");
     setStatus("needs_review");
     changeFilters({ ...noFilters, timeZone: filters.timeZone });
@@ -896,7 +899,7 @@ export function FindingInbox({
       ) && !!v,
   ) as [keyof Filters, string | boolean][];
   const hasDate = filters.createdPeriod !== "all";
-  const hasFilters = !!(search || projectId || active.length || hasDate);
+  const hasFilters = !!(search || picked || active.length || hasDate);
   const items = [...(queue?.items || [])];
   if (kept.view === `${viewHash} ${page}` && filters.unreadOnly)
     for (const { item, index } of kept.rows) {
@@ -992,8 +995,8 @@ export function FindingInbox({
     filters.createdPeriod === "custom"
       ? `${filters.createdFrom || "Any time"} to ${filters.createdTo || "now"}`
       : datePeriodLabels[filters.createdPeriod];
-  // Everything that makes this list differ from the open findings.
-
+  // Everything that makes this list differ from the open findings, beside the
+  // repositories, which the heading shows.
   const chips: FilterChip[] = [
     ...(status !== "needs_review"
       ? [
@@ -1055,6 +1058,7 @@ export function FindingInbox({
         ]
       : []),
   ];
+  const narrowed = chips.length > 0 || !!picked;
   const beginManage = (
     ids: string[],
     kind: "manage" | "assign" | "priority",
@@ -1163,7 +1167,7 @@ export function FindingInbox({
       const csv = await request<string>(
         "/api/findings/export",
         "POST",
-        listQuery(search, projectId, filters, sort, status, workspaceOwner),
+        listQuery(search, picked, filters, sort, status, workspaceOwner),
       );
       const url = URL.createObjectURL(
         new Blob([csv], { type: "text/csv;charset=utf-8" }),
@@ -1212,19 +1216,21 @@ export function FindingInbox({
             </span>
           ) : null}
         </h1>
-        {!selecting && (
-          <RepositoryPicker
-            projects={queue?.projects ?? []}
-            value={projectId}
-            change={(ids) => {
-              const { projectId: _, repositoryIds: __, ...rest } = viewQuery;
-              window.location.hash = findingViewHash(
-                { ...rest, ...repositoryQuery(ids) },
-                workspaceOwner,
-              );
-            }}
+        {queue && !selecting ? (
+          <RepositoryFilter
+            queue={queue}
+            picked={picked}
+            // A page of its own, as from the sidebar, so Back undoes it.
+            pick={(next) =>
+              navigate(
+                findingViewHash(
+                  { ...viewQuery, ...pickedQuery(next) },
+                  workspaceOwner,
+                ).slice(1),
+              )
+            }
           />
-        )}
+        ) : null}
         {selecting ? (
           <>
             <ArcButton
@@ -1342,7 +1348,6 @@ export function FindingInbox({
                 openFromMenu({
                   kind: "filters",
                   draft: { ...filters },
-                  project: projectId,
                 })
               }
             >
@@ -1355,14 +1360,14 @@ export function FindingInbox({
             >
               Saved views…
             </Menu.Item>
-            {chips.length && !readOnly ? (
+            {narrowed && !readOnly ? (
               <Menu.Item
                 onClick={() => views.current?.save(filterTrigger.current)}
               >
                 Save this view…
               </Menu.Item>
             ) : null}
-            {chips.length ? (
+            {narrowed ? (
               <Menu.Item onClick={() => views.current?.copyLink()}>
                 Copy view link
               </Menu.Item>
@@ -1669,7 +1674,6 @@ export function FindingInbox({
                       setPanel({
                         ...panel,
                         draft: { ...noFilters },
-                        project: "",
                       })
                     }
                   >
@@ -1682,7 +1686,6 @@ export function FindingInbox({
                     }
                     onClick={() => {
                       changeFilters(panel.draft);
-                      setProjectId(panel.project);
                       close();
                     }}
                   >
