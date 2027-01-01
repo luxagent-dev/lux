@@ -14,6 +14,7 @@ import {
   linearStatus,
 } from "./linear.ts";
 import { log, withLogContext } from "./operational-logs.ts";
+import { allSettled } from "./settled.ts";
 import { PostgresStore } from "./postgres.ts";
 
 // Two-way status sync for findings linked to Linear issues. Connections that
@@ -145,16 +146,21 @@ export async function reportFixCheckToLinear(
   status: FixRequestStatus,
 ) {
   if (status.state !== "passed" && status.state !== "still_broken") return;
-  if (await isPersonRemoved(store)) return;
-  if (!(await linearStatus(store)).syncsStatus) return;
-  const link = await linearLink(store, findingId);
-  if (!link) return;
+  const [removed, connection, link] = await Promise.all([
+    isPersonRemoved(store),
+    linearStatus(store),
+    linearLink(store, findingId),
+  ]);
+  if (removed || !connection.syncsStatus || !link) return;
   const token = await accessToken(store);
-  const data = await graphQL<{ issue: unknown }>(
-    token,
-    "query($id: String!) { issue(id: $id) { state { name type } team { states { nodes { id name type position } } } } }",
-    { id: link.id },
-  );
+  const [data, run] = await Promise.all([
+    graphQL<{ issue: unknown }>(
+      token,
+      "query($id: String!) { issue(id: $id) { state { name type } team { states { nodes { id name type position } } } } }",
+      { id: link.id },
+    ),
+    messageLink("linear", store, appOrigin(), "run", status.runId),
+  ]);
   if (!data.issue) return;
   const issue = teamStates.parse(data.issue);
   const passed = status.state === "passed";
@@ -166,30 +172,28 @@ export async function reportFixCheckToLinear(
         .filter((state) => state.type === move)
         .sort((a, b) => a.position - b.position)[0]
     : undefined;
-  if (target) {
-    // Record first, so the webhook echo of this change does nothing.
-    await saveIssueState(store, link.id, target);
-    await graphQL(
+  // Record first, so the webhook echo of this change does nothing.
+  if (target) await saveIssueState(store, link.id, target);
+  // The comment says what the check found, so it stands without the move.
+  await allSettled([
+    ...(target
+      ? [
+          graphQL(
+            token,
+            "mutation($id: String!, $stateId: String!) { issueUpdate(id: $id, input: { stateId: $stateId }) { success } }",
+            { id: link.id, stateId: target.id },
+          ),
+        ]
+      : []),
+    graphQL(
       token,
-      "mutation($id: String!, $stateId: String!) { issueUpdate(id: $id, input: { stateId: $stateId }) { success } }",
-      { id: link.id, stateId: target.id },
-    );
-  }
-  const run = await messageLink(
-    "linear",
-    store,
-    appOrigin(),
-    "run",
-    status.runId,
-  );
-  await graphQL(
-    token,
-    "mutation($issueId: String!, $body: String!) { commentCreate(input: { issueId: $issueId, body: $body }) { success } }",
-    {
-      issueId: link.id,
-      body: passed
-        ? `Lux checked the fix and the bug is gone. [View the check](${run})`
-        : `Lux checked the fix and the bug is still there. [View the check](${run})`,
-    },
-  );
+      "mutation($issueId: String!, $body: String!) { commentCreate(input: { issueId: $issueId, body: $body }) { success } }",
+      {
+        issueId: link.id,
+        body: passed
+          ? `Lux checked the fix and the bug is gone. [View the check](${run})`
+          : `Lux checked the fix and the bug is still there. [View the check](${run})`,
+      },
+    ),
+  ]);
 }
