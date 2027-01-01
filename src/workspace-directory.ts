@@ -27,7 +27,7 @@ import {
   defaultDirectoryRoles,
 } from "./workspace-directory-inputs.ts";
 import type { WorkspaceRole } from "./workspace-roles.ts";
-import { claimTogether } from "./settled.ts";
+import { allSettled, claimTogether } from "./settled.ts";
 import { DIRECTORY_POLICY_SQL } from "./administrator-conditions.ts";
 const send = (data: unknown) =>
   Response.json(data, { headers: { "Cache-Control": "no-store" } });
@@ -137,7 +137,8 @@ async function syncMember(
       );
       if (seen.rowCount) return;
     }
-    const answers = await Promise.all([
+    // Wait for both, also after a failure, so no question outlives this turn.
+    const answers = await allSettled([
       clerkClient()
         .users.getUser(requirePersonId(actor))
         .catch((error) => {

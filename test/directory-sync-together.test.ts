@@ -69,10 +69,11 @@ test("directory members are synced together without holding a company", async (t
             phone_numbers: [],
             web3_wallets: [],
           };
+      // A failure comes before the other answer.
+      if (!org && user === down)
+        return clerkReply({ errors: [{ code: "unavailable" }] }, 503);
       await answers.work(() => meanwhile(org));
-      return user === down
-        ? clerkReply({ errors: [{ code: "unavailable" }] }, 503)
-        : clerkReply(reply);
+      return clerkReply(reply);
     },
   );
   // Clerk's library keeps the fetch it finds when it loads.
@@ -243,6 +244,7 @@ test("directory members are synced together without holding a company", async (t
     down = "user_ana";
     const failed = randomUUID();
     await assert.rejects(event("org_0", "user_ana", failed));
+    assert.equal(answers.open, 0, "A question outlived its turn.");
     assert.equal((await access(first, "user_ana")).role, "admin");
     down = "";
     await event("org_0", "user_ana", failed);
