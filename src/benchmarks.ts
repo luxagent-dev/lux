@@ -324,8 +324,8 @@ export async function trackPull(
 ) {
   const linked = await store.query(
     `SELECT p.id FROM lux_benchmark_results b JOIN lux_outcome_pulls p ON p.id=b.pull_id
-     WHERE coalesce(p.current_repository,p.repository)=$1 AND p.number=$2`,
-    [pull.repository, pull.number],
+     WHERE coalesce(p.current_repository,p.repository)=$1 AND p.number=$2 AND p.owner<>$3`,
+    [pull.repository, pull.number, CATALOG],
   );
   if (linked.rows.length) return linked.rows[0].id as string;
   const key = [CATALOG, pull.repository, pull.number];
@@ -488,15 +488,15 @@ async function saveMark(store: PostgresStore, id: string, raw: unknown) {
         409,
       );
     }
-    // A publication may predate the mark. Ask the existing queue for a
-    // fresh body, even if the last public response had an ETag.
+    // An in-flight claim predates this mark. Invalidate it so the old
+    // response cannot put the pull back to sleep without checking its body.
     await benchmarks.query(
-      `UPDATE lux_outcome_pulls p SET urgent=true,due_at=least(due_at,now()),history_due=false,pull_etag=NULL
+      `UPDATE lux_outcome_pulls p SET lease=NULL,urgent=true,due_at=least(due_at,now()),history_due=false,pull_etag=NULL
        FROM lux_outcome_publications l JOIN lux_benchmark_results b
          ON b.run_id=l.discovery_run_id AND b.finding_id=l.finding_id
        WHERE l.owner=$1 AND l.discovery_run_id=$2 AND p.owner=l.owner AND p.id=l.pull_id
          AND p.github_id IS NOT NULL AND p.fix='lux' AND coalesce(p.current_repository,p.repository)=$3
-         AND b.pull_id IS NULL AND b.result<>'false_positive' AND p.lease IS NULL AND p.attempts=0`,
+         AND b.pull_id IS NULL AND b.result<>'false_positive' AND (p.lease IS NOT NULL OR p.attempts=0)`,
       [workspace.owner, id, repository.toLowerCase()],
     );
   });
