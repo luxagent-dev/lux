@@ -93,7 +93,7 @@ function overview(data: Benchmarks) {
       <div className="benchmark-pairs">
         {facts("Investigations", [
           ["Recorded runs", t.runs, "?runs"],
-          ["Findings", t.findings],
+          ["Reviewed findings", t.findings],
           ["Confirmed bugs", t.confirmed],
           [
             "False positive rate",
@@ -107,7 +107,7 @@ function overview(data: Benchmarks) {
           ],
           [
             "False positive coverage",
-            t.reviewed + " of " + t.findings + " findings",
+            t.reviewed + " of " + t.reviewTotal + " findings",
           ],
         ])}
         {facts("Pull requests", [
@@ -233,7 +233,11 @@ export function Panel({
           [
             "Run",
             run?.id.slice(0, 8) ?? missing,
-            run ? "?run=" + run.id : undefined,
+            run && item
+              ? "?run=" + run.id
+              : run?.canOpen
+                ? "/#run/" + run.id
+                : undefined,
           ],
           ["Started", day(run?.startedAt)],
           ["Model", run?.model ?? missing],

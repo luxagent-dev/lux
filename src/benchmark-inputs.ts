@@ -116,6 +116,8 @@ export function benchmarkTotals({ runs, results }: Benchmarks) {
   return {
     runs: runs.length,
     findings: checked.length,
+    reviewTotal: results.filter((r) => r.runId || r.result !== "unchecked")
+      .length,
     confirmed: confirmed.length,
     falsePositives: reviewed.filter((r) => r.result === "false_positive")
       .length,

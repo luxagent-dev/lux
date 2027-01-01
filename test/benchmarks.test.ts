@@ -58,6 +58,7 @@ test("unknown costs stay unknown, shared runs count once and unverified PRs neve
         result: "unchecked",
         pull: { ...pull, number: 4 },
       },
+      { id: "7", runId: run.id, result: "unchecked", pull: null },
       { id: "5", runId: run.id, result: "false_positive", pull: null },
       {
         id: "6",
@@ -70,6 +71,7 @@ test("unknown costs stay unknown, shared runs count once and unverified PRs neve
   assert.deepEqual(benchmarkTotals(data), {
     runs: 2,
     findings: 5,
+    reviewTotal: 6,
     confirmed: 4,
     falsePositives: 1,
     reviewed: 4,
@@ -252,9 +254,24 @@ test(
       );
       const items = [{ findingId, result: "confirmed", pull: pull.url }];
       await call(owner, "PUT", items);
+      const checkId = randomUUID();
+      await pool.query(
+        "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'run',$2,$3)",
+        [
+          owner,
+          checkId,
+          {
+            ...record,
+            id: checkId,
+            state: "running",
+            nativeCheck: { findingId },
+          },
+        ],
+      );
       await call(owner, "PUT", items);
       const data = await readBenchmarks(new PostgresStore(viewer, pool));
       assert.equal(data.runs.length, 1);
+      assert.equal(data.runs[0]?.checkUsdMicros, null);
       assert.equal(data.runs[0]?.language, "Go");
       assert.equal(data.results.length, 1);
       assert.equal(data.results[0]?.pull?.state, "open");

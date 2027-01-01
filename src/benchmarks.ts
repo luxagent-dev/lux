@@ -309,7 +309,7 @@ async function saveMark(store: PostgresStore, id: string, raw: unknown) {
       `INSERT INTO lux_benchmark_runs(run_id,owner,repository,usd_micros,check_usd_micros,language)
        VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(run_id) DO UPDATE SET owner=$2,repository=$3,
          language=coalesce($6,lux_benchmark_runs.language),usd_micros=coalesce($4,lux_benchmark_runs.usd_micros),
-         check_usd_micros=coalesce($5,lux_benchmark_runs.check_usd_micros)`,
+         check_usd_micros=$5`,
       [
         id,
         workspace.owner,
