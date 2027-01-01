@@ -1,6 +1,50 @@
 {
   "results": [
     {
+      "name": "320-light-agent-history",
+      "passed": true
+    },
+    {
+      "name": "320-light-repository-agent-history",
+      "passed": true
+    },
+    {
+      "name": "320-dark-agent-history",
+      "passed": true
+    },
+    {
+      "name": "320-dark-repository-agent-history",
+      "passed": true
+    },
+    {
+      "name": "390-light-agents",
+      "passed": true
+    },
+    {
+      "name": "390-light-runs",
+      "passed": true
+    },
+    {
+      "name": "390-light-invalid-project",
+      "passed": true
+    },
+    {
+      "name": "390-light-create",
+      "passed": true
+    },
+    {
+      "name": "390-light-join",
+      "passed": true
+    },
+    {
+      "name": "390-light-agent-history",
+      "passed": true
+    },
+    {
+      "name": "390-light-repository-agent-history",
+      "passed": true
+    },
+    {
       "name": "390-light-workspace",
       "passed": true
     },
@@ -17,11 +61,43 @@
       "passed": true
     },
     {
+      "name": "390-light-findings-code",
+      "passed": true
+    },
+    {
       "name": "390-light-section",
       "passed": true
     },
     {
       "name": "390-light-dialog",
+      "passed": true
+    },
+    {
+      "name": "390-dark-agents",
+      "passed": true
+    },
+    {
+      "name": "390-dark-runs",
+      "passed": true
+    },
+    {
+      "name": "390-dark-invalid-project",
+      "passed": true
+    },
+    {
+      "name": "390-dark-create",
+      "passed": true
+    },
+    {
+      "name": "390-dark-join",
+      "passed": true
+    },
+    {
+      "name": "390-dark-agent-history",
+      "passed": true
+    },
+    {
+      "name": "390-dark-repository-agent-history",
       "passed": true
     },
     {
@@ -41,11 +117,43 @@
       "passed": true
     },
     {
+      "name": "390-dark-findings-code",
+      "passed": true
+    },
+    {
       "name": "390-dark-section",
       "passed": true
     },
     {
       "name": "390-dark-dialog",
+      "passed": true
+    },
+    {
+      "name": "1440-light-agents",
+      "passed": true
+    },
+    {
+      "name": "1440-light-runs",
+      "passed": true
+    },
+    {
+      "name": "1440-light-invalid-project",
+      "passed": true
+    },
+    {
+      "name": "1440-light-create",
+      "passed": true
+    },
+    {
+      "name": "1440-light-join",
+      "passed": true
+    },
+    {
+      "name": "1440-light-agent-history",
+      "passed": true
+    },
+    {
+      "name": "1440-light-repository-agent-history",
       "passed": true
     },
     {
@@ -65,11 +173,43 @@
       "passed": true
     },
     {
+      "name": "1440-light-findings-code",
+      "passed": true
+    },
+    {
       "name": "1440-light-section",
       "passed": true
     },
     {
       "name": "1440-light-dialog",
+      "passed": true
+    },
+    {
+      "name": "1440-dark-agents",
+      "passed": true
+    },
+    {
+      "name": "1440-dark-runs",
+      "passed": true
+    },
+    {
+      "name": "1440-dark-invalid-project",
+      "passed": true
+    },
+    {
+      "name": "1440-dark-create",
+      "passed": true
+    },
+    {
+      "name": "1440-dark-join",
+      "passed": true
+    },
+    {
+      "name": "1440-dark-agent-history",
+      "passed": true
+    },
+    {
+      "name": "1440-dark-repository-agent-history",
       "passed": true
     },
     {
@@ -86,6 +226,10 @@
     },
     {
       "name": "1440-dark-finding-link",
+      "passed": true
+    },
+    {
+      "name": "1440-dark-findings-code",
       "passed": true
     },
     {

@@ -58,7 +58,9 @@ const views={
   reviews(){
     const [location,set]=React.useState(()=>reviewLocation(window.location.pathname));
     React.useEffect(()=>{const read=()=>set(reviewLocation(window.location.pathname));addEventListener("popstate",read);return()=>removeEventListener("popstate",read)},[]);
-    return <Reviews canDecide location={location} request={request}/>;
+    const [workspace,open]=React.useState("");window.openWorkspace=open;
+    const send=React.useCallback((path,...rest)=>request(workspace+path,...rest),[workspace]);
+    return <Reviews canDecide location={location} request={workspace?send:request}/>;
   },
   scope(){
     const [failed,set]=React.useState(0);window.fail=set;
@@ -254,12 +256,15 @@ function reviews() {
     patch: "@@ -1 +1,2 @@\n const a = 1;\n+const b = 2;",
   });
   const answer: Answer = (path, _method, body) => {
-    if (path === "/api/reviews")
+    if (path === "/api/deployments/github")
       return {
         configured: true,
         installations: [{ installation_id: 1, account_login: "owner" }],
+        rules: [],
       };
-    if (path === "/api/reviews/repositories")
+    if (path.startsWith("/api/deployments/github/preview-checks"))
+      return { checks: [] };
+    if (path.startsWith("/api/deployments/github/repositories"))
       return {
         repositories: [{ id: 1, full_name: "owner/shop" }],
         hasMore: false,
@@ -302,6 +307,25 @@ function reviews() {
   };
   return { state, answer };
 }
+await check(
+  "Another workspace never shows the last one's fixes",
+  async (page, _, open) => {
+    const { answer } = reviews();
+    await open("/reviews", (path, method, body) =>
+      path.startsWith("other:")
+        ? new Promise(() => {})
+        : answer(path, method, body),
+    );
+    await page.getByText("Fix 3", { exact: true }).waitFor();
+    await page.locator('[data-count="3"]').waitFor();
+    await page.evaluate(() => Reflect.get(window, "openWorkspace")("other:"));
+    await page.getByRole("status", { name: "Loading fixes" }).waitFor();
+    assert.equal(await page.getByText("Fix 3", { exact: true }).count(), 0);
+    assert.equal(await page.locator('[data-count="3"]').count(), 0);
+    assert.equal(await page.getByText("owner/shop").count(), 0);
+  },
+);
+
 const comeBack = (page: Page) =>
   page.evaluate(() => window.dispatchEvent(new Event("focus")));
 

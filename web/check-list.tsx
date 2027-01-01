@@ -14,8 +14,24 @@ import type { PreviewCheckView } from "../src/preview-checks.ts";
 import { checkSummary, unfinished, usePolled } from "./check-page.tsx";
 import { ServiceLogo } from "./icons.tsx";
 import { leaveFor } from "./leave.ts";
+import { useKept } from "./kept-reads.ts";
 import { navigate, relativeDate, type RequestFn } from "./model.ts";
 import { PlaceholderRows, Waiting } from "./loading.tsx";
+import {
+  CONNECTION,
+  keptRepositories,
+  latestPerPull,
+  loadTests,
+  readConnection,
+  readRepositories,
+  renewConnection,
+  TESTS,
+  useFixSource,
+  useReviewCounts,
+  type Connection,
+  type FixSource,
+  type Rule,
+} from "./review-source.ts";
 import {
   EmptyState,
   FilterTabs,
@@ -24,22 +40,12 @@ import {
   Stepper,
 } from "./ui.tsx";
 
-type Rule = {
-  id: string;
-  installation_id: number;
-  repository_id: number;
-  repository_name: string;
-  environment: string;
-  agent_id: string;
-  enabled: boolean;
-  max_runs_per_day: number;
-};
-type Settings = {
-  configured: boolean;
-  installations: { installation_id: number; account_login: string }[];
-  rules: Rule[];
-};
 type Repository = { id: number; full_name: string; installationId: number };
+
+const withAccount = (
+  installationId: number,
+  repositories: { id: number; full_name: string }[],
+): Repository[] => repositories.map((item) => ({ ...item, installationId }));
 
 const DEFAULT_DAILY_LIMIT = 3;
 const FIRST_REPOSITORIES = 5;
@@ -50,34 +56,27 @@ const failure = (cause: unknown) =>
 // The two halves of Reviews: tests of pull requests, and Lux's own fixes.
 export function ReviewHeading({
   current,
-  tests,
-  fixes,
   request,
+  source,
+  load = true,
 }: {
   current: "tests" | "fixes";
-  tests?: number;
-  fixes?: string;
-  request?: RequestFn;
+  request: RequestFn;
+  source: FixSource;
+  /** Left off on an open fix, which shows only the numbers already known. */
+  load?: boolean;
 }) {
-  const [testCount, setTestCount] = useState<number>();
-  useEffect(() => {
-    if (!request) return;
-    let current = true;
-    void request<{ checks: PreviewCheckView[] }>(
-      "/api/deployments/github/preview-checks?limit=50",
-    )
-      .then(({ checks }) => {
-        if (current) setTestCount(latestPerPull(checks).length);
-      })
-      .catch(() => {
-        if (current) setTestCount(undefined);
-      });
-    return () => {
-      current = false;
-    };
-  }, [request]);
-  const count = (value: number | string | undefined) =>
-    value === undefined ? null : <span aria-hidden="true" data-count={value} />;
+  const counts = useReviewCounts(request, source, load);
+  // The name keeps its bold width and the number its place, so a switch moves
+  // neither.
+  const label = (name: string, value: number | string | undefined) => (
+    <>
+      <span className="review-tab-name" data-name={name}>
+        {name}
+      </span>
+      <span aria-hidden="true" data-count={value ?? ""} />
+    </>
+  );
 
   const heading = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -95,8 +94,8 @@ export function ReviewHeading({
         label="Reviews"
         value={current}
         options={[
-          ["tests", <>Tests{count(tests ?? testCount)}</>],
-          ["fixes", <>Fixes{count(fixes)}</>],
+          ["tests", label("Tests", counts.tests)],
+          ["fixes", label("Fixes", counts.fixes)],
         ]}
         onChange={(next) => {
           if (next !== current)
@@ -118,23 +117,16 @@ export function CheckList({
   request: RequestFn;
   canEdit: boolean;
 }) {
-  const load = useCallback(
-    async () =>
-      (
-        await request<{ checks: PreviewCheckView[] }>(
-          "/api/deployments/github/preview-checks?limit=50",
-        )
-      ).checks,
-    [request],
-  );
-  const { value, error, read } = usePolled(load, (checks) =>
+  const source = useFixSource(request);
+  const load = useCallback(() => loadTests(request), [request]);
+  const { value, error, read } = usePolled(request, TESTS, load, (checks) =>
     checks.some(unfinished) ? 15000 : undefined,
   );
   const pulls = value && latestPerPull(value);
   return (
     <section className="checks" aria-label="Pull request tests">
       <header className="checks-heading">
-        <ReviewHeading current="tests" tests={pulls?.length} />
+        <ReviewHeading current="tests" request={request} source={source} />
       </header>
       {restartNotice}
       <CheckSetup agents={agents} request={request} canEdit={canEdit} />
@@ -169,23 +161,6 @@ export function CheckList({
   );
 }
 
-// One row per pull request: its newest commit. The host can deploy a commit
-// twice, so a skipped copy gives way to the check that ran.
-function latestPerPull(checks: PreviewCheckView[]) {
-  const rows = new Map<string, PreviewCheckView>();
-  for (const check of checks) {
-    if (!check.pullRequest) continue;
-    const key = `${check.repository}#${check.pullRequest.number}`;
-    const shown = rows.get(key);
-    if (
-      !shown ||
-      (shown.state === "skipped" && check.sha === shown.sha && check.runId)
-    )
-      rows.set(key, check);
-  }
-  return [...rows.values()];
-}
-
 function PullRow({ check }: { check: PreviewCheckView }) {
   const { tone, icon, text } = checkSummary(check);
   const { number, title } = check.pullRequest!;
@@ -215,40 +190,36 @@ function CheckSetup({
   request: RequestFn;
   canEdit: boolean;
 }) {
-  const [settings, setSettings] = useState<Settings>();
-  const [repositories, setRepositories] = useState<Repository[]>([]);
+  const settings = useKept<Connection>(request, CONNECTION);
+  const [repositories, setRepositories] = useState<Repository[]>(() =>
+    (settings?.installations ?? []).flatMap(({ installation_id }) =>
+      withAccount(installation_id, keptRepositories(request, installation_id)),
+    ),
+  );
   // The next page to read for each GitHub account that has more.
   const [pages, setPages] = useState<Record<number, number>>({});
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const read = useCallback(async () => {
-    const next = await request<Settings>("/api/deployments/github");
-    setSettings(next);
-    return next;
-  }, [request]);
-  const readRepositories = useCallback(
-    async (wanted: Record<number, number>) => {
+  const addRepositories = useCallback(
+    async (wanted: Record<number, number>, again = false) => {
       const found = await Promise.all(
         Object.entries(wanted).map(async ([installationId, page]) => ({
           installationId: Number(installationId),
           page,
-          ...(await request<{
-            repositories: { id: number; full_name: string }[];
-            hasMore: boolean;
-          }>(
-            `/api/deployments/github/repositories?installationId=${installationId}&page=${page}`,
-          )),
+          ...(await readRepositories(request, Number(installationId), page)),
         })),
       );
-      setRepositories((known) => {
+      setRepositories((shown) => {
+        // A repository that was removed on GitHub goes too.
+        const known = again ? [] : shown;
         const ids = new Set(known.map((item) => item.id));
         return [
           ...known,
           ...found.flatMap(({ installationId, repositories }) =>
-            repositories
-              .filter((item) => !ids.has(item.id))
-              .map((item) => ({ ...item, installationId })),
+            withAccount(installationId, repositories).filter(
+              (item) => !ids.has(item.id),
+            ),
           ),
         ];
       });
@@ -263,13 +234,14 @@ function CheckSetup({
     [request],
   );
   const start = useCallback(async () => {
-    const { installations } = await read();
-    await readRepositories(
+    const { installations } = await readConnection(request);
+    await addRepositories(
       Object.fromEntries(
         installations.map((item) => [item.installation_id, 1]),
       ),
+      true,
     );
-  }, [read, readRepositories]);
+  }, [request, addRepositories]);
   const loadError = useRead(start);
   const retry = loadError && <ReadError key="retry" {...loadError} />;
   if (!settings)
@@ -328,7 +300,7 @@ function CheckSetup({
       setError(failure(cause));
     } finally {
       // Show what is saved, also after a refused change.
-      await read().catch(() => undefined);
+      await renewConnection(request).catch(() => undefined);
       setBusy(false);
     }
   };
@@ -414,7 +386,7 @@ function CheckSetup({
           disabled={busy}
           onClick={() => {
             if (!all) return setAll(true);
-            void save(() => readRepositories(pages));
+            void save(() => addRepositories(pages));
           }}
         >
           More repositories

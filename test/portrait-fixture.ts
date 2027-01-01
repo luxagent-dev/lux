@@ -58,12 +58,15 @@ export async function portraitPreview(
       res.end(data);
       return;
     }
-    if (!url.pathname.startsWith("/api/reviews")) return original(req, res);
+    if (!/^\/api\/(reviews|deployments\/github)/.test(url.pathname))
+      return original(req, res);
     let result: unknown;
-    if (url.pathname === "/api/reviews")
+    if (url.pathname.endsWith("/preview-checks")) result = { checks: [] };
+    else if (url.pathname === "/api/deployments/github")
       result = {
         configured: true,
         installations: [{ installation_id: 42, account_login: "gholtzap" }],
+        rules: [],
       };
     else if (url.pathname.endsWith("/repositories"))
       result = {

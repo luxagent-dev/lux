@@ -88,15 +88,12 @@ test(
         (await f.pool.query("SELECT data FROM lux_records WHERE id=$1", [id]))
           .rows[0].data;
 
-      const { statements } = await queryWaits(
-        t,
-        () =>
-          receiveGithubWebhook(
-            new PostgresStore("__github__", f.pool),
-            "installation",
-            { action: "deleted", installation: { id: 12 } },
-          ),
-        0,
+      const { statements } = await queryWaits(t, () =>
+        receiveGithubWebhook(
+          new PostgresStore("__github__", f.pool),
+          "installation",
+          { action: "deleted", installation: { id: 12 } },
+        ),
       );
       const count = (text: string) =>
         statements.filter((sql) => sql.includes(text)).length;

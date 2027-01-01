@@ -20,6 +20,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
   chmod,
+  link,
   lstat,
   mkdir,
   mkdtemp,
@@ -258,6 +259,176 @@ test("missing outputs, conflicts, retries, and other runs are explicit", async (
   }
 });
 
+test("validates the entire manifest and expected file set before restoring", async (t) => {
+  const f = await fixture();
+  t.after(() => rm(f.base, { recursive: true, force: true }));
+  await cli(f, ["put"], {
+    INPUT_NAME: "receipt",
+    INPUT_PATH: "receipt.json",
+  });
+  const out = join(f.base, "out");
+  const manifest = join(f.store, "runs/100/receipt/.lux-store.json");
+  const meta = JSON.parse(await readFile(manifest, "utf8"));
+  const restore = (...args: string[]) =>
+    cli(f, ["get", "receipt", "--dir", out, ...args]);
+  for (const invalid of [
+    "../outside.json",
+    "/absolute.json",
+    "sub/../file.json",
+    "sub//file.json",
+    ".lux-store.json",
+    "sub/.lux-store.json",
+    "C:/file.json",
+    "sub/./file.json",
+    "file\0name",
+    1,
+    "sub\\file.json",
+    "receipt.json",
+  ]) {
+    await writeFile(
+      manifest,
+      JSON.stringify({ ...meta, files: ["receipt.json", invalid] }),
+    );
+    await assert.rejects(restore(), /Invalid artifact file path/);
+    await assert.rejects(stat(out), { code: "ENOENT" });
+  }
+  for (const change of [
+    { runId: 101 },
+    { name: "other" },
+    { expiresAt: "unknown" },
+    { files: [] },
+    { files: ["receipt.json", "receipt.json/child"] },
+    { files: ["child/file", "child"] },
+  ]) {
+    await writeFile(manifest, JSON.stringify({ ...meta, ...change }));
+    await assert.rejects(restore());
+    await assert.rejects(stat(out), { code: "ENOENT" });
+  }
+  await writeFile(
+    manifest,
+    JSON.stringify({ ...meta, files: ["receipt.json", "other.json"] }),
+  );
+  await assert.rejects(
+    restore("--file", "receipt.json"),
+    /Unexpected artifact files/,
+  );
+  await assert.rejects(stat(out), { code: "ENOENT" });
+});
+
+test("restores regular files without following source or destination links", async (t) => {
+  const f = await fixture();
+  t.after(() => rm(f.base, { recursive: true, force: true }));
+  await cli(f, ["put"], {
+    INPUT_NAME: "receipt",
+    INPUT_PATH: "receipt.json",
+  });
+  const out = join(f.base, "out");
+  const marker = join(f.workspace, "marker.json");
+  await writeFile(marker, "{}");
+  await symlink(f.workspace, out);
+  const restore = () => cli(f, ["get", "receipt", "--dir", out]);
+  await assert.rejects(restore(), /ENOTDIR|ELOOP/);
+  await rm(out);
+  await mkdir(out);
+  const output = join(out, "receipt.json");
+  await symlink(marker, output);
+  await restore();
+  assert((await lstat(output)).isFile());
+  assert.equal(await readFile(marker, "utf8"), "{}");
+  const payload = join(f.store, "runs/100/receipt/receipt.json");
+  await rm(payload);
+  await link(marker, payload);
+  await assert.rejects(restore(), /one link/);
+  await rm(payload);
+  await symlink(marker, payload);
+  await assert.rejects(restore(), /ELOOP/);
+  assert.equal(await readFile(output, "utf8"), '{"ok":true}\n');
+});
+
+test("listing and restoring require the original run and manifest", async (t) => {
+  const f = await fixture();
+  t.after(() => rm(f.base, { recursive: true, force: true }));
+  await cli(f, ["put"], { INPUT_NAME: "receipt", INPUT_PATH: "receipt.json" });
+  const run = join(f.store, "runs/100");
+  const manifest = join(run, "receipt/.lux-store.json");
+  const copy = join(f.base, "copy");
+  await writeFile(copy, await readFile(manifest));
+  await rm(manifest);
+  await symlink(copy, manifest);
+  for (const args of [["list"], ["get", "receipt"]])
+    await assert.rejects(cli(f, args), /ELOOP/);
+  await rm(manifest);
+  await writeFile(manifest, await readFile(copy));
+  await symlink(run, join(f.store, "runs/101"), "dir");
+  for (const args of [
+    ["list", "101"],
+    ["get", "receipt", "--run", "101"],
+  ])
+    await assert.rejects(cli(f, args), /ENOTDIR|ELOOP/);
+});
+
+test("jobs that save the same files at once all succeed, and a reader never misses them", async () => {
+  const f = await fixture();
+  try {
+    const save = () =>
+      cli(f, ["put"], {
+        INPUT_NAME: "queue-app",
+        INPUT_PATH: "receipt.json",
+        INPUT_KEEP: "true",
+      });
+    const saved = join(f.store, "runs/100/queue-app/.lux-store.json");
+    // Nothing is there yet, so all of these try to be first.
+    await Promise.all(Array.from({ length: 6 }, save));
+    const first = await readFile(saved, "utf8");
+    let writing = true;
+    const later = Promise.all(Array.from({ length: 6 }, save)).finally(() => {
+      writing = false;
+    });
+    let reads = 0;
+    while (writing) {
+      assert.equal(await readFile(saved, "utf8"), first);
+      reads++;
+      await new Promise((done) => setTimeout(done, 1));
+    }
+    await later;
+    assert(reads > 0);
+    assert.deepEqual(await readdir(join(f.store, "tmp")), []);
+    // A new attempt of the run still replaces the files.
+    await run("node", [script, "put"], {
+      cwd: f.workspace,
+      env: {
+        ...process.env,
+        LUX_CI_STORE: f.store,
+        GITHUB_RUN_ID: "100",
+        GITHUB_RUN_ATTEMPT: "2",
+        INPUT_NAME: "queue-app",
+        INPUT_PATH: "receipt.json",
+        INPUT_KEEP: "true",
+      },
+    });
+    assert.equal(JSON.parse(await readFile(saved, "utf8")).attempt, 2);
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+test("cleanup leaves a new empty folder for the job that is saving into it", async () => {
+  const f = await fixture();
+  try {
+    const [fresh, old] = ["200", "201"].map((id) => join(f.store, "runs", id));
+    for (const folder of [fresh!, old!])
+      await mkdir(folder, { recursive: true });
+    const past = new Date(Date.now() - 7 * 3600000);
+    await utimes(old!, past, past);
+    // Every save also cleans up.
+    await cli(f, ["put"], { INPUT_NAME: "any", INPUT_PATH: "receipt.json" });
+    assert((await stat(fresh!)).isDirectory());
+    await assert.rejects(stat(old!), { code: "ENOENT" });
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
 test("pattern downloads keep one folder per artifact", async () => {
   const f = await fixture();
   try {
@@ -271,7 +442,19 @@ test("pattern downloads keep one folder per artifact", async () => {
       INPUT_PATH: "receipt.json",
     });
     const out = join(f.base, "results");
-    await cli(f, ["get", "--pattern", "queue-validation-*-abc", "--dir", out]);
+    const restore = (file: string) =>
+      cli(f, [
+        "get",
+        "--pattern",
+        "queue-validation-*-abc",
+        "--dir",
+        out,
+        "--file",
+        file,
+      ]);
+    await assert.rejects(restore("other.json"), /Unexpected artifact files/);
+    await assert.rejects(stat(out), { code: "ENOENT" });
+    await restore("ci-budget.json");
     assert.deepEqual(await files(out), [
       "queue-validation-images-1-abc/ci-budget.json",
       "queue-validation-unit-1-abc/ci-budget.json",

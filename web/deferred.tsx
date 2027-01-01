@@ -55,7 +55,10 @@ export function loadOnce<T>(load: () => Promise<T>) {
   };
 }
 
-/** React's lazy, for a view inside DeferredContent. See loadOnce. */
+/**
+ * React's lazy, for a view inside DeferredContent. See loadOnce. Call ready()
+ * once the code has loaded early, and the view opens without a placeholder.
+ */
 export function lazy<T extends ComponentType<never>>(
   load: () => Promise<{ default: T }>,
 ) {
@@ -65,7 +68,9 @@ export function lazy<T extends ComponentType<never>>(
     return <View {...props} />;
   };
   // It takes the props of the view it loads.
-  return Deferred as unknown as T;
+  return Object.assign(Deferred as unknown as T, {
+    ready: () => void code(),
+  });
 }
 
 export function ViewFailure() {

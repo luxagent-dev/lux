@@ -26,10 +26,8 @@ test(
       const path = `/findings/${id}/queue`;
       const change = async (body: object) => {
         await f.pool.query("DELETE FROM lux_finding_activity");
-        const { statements } = await queryWaits(
-          t,
-          () => f.open(path, { method: "PUT", body }),
-          0,
+        const { statements } = await queryWaits(t, () =>
+          f.open(path, { method: "PUT", body }),
         );
         const { rows } = await f.pool.query(
           "SELECT owner,finding_id,actor_user_id,kind,from_value,to_value,reason FROM lux_finding_activity ORDER BY kind",

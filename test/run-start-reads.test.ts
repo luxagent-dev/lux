@@ -65,11 +65,7 @@ test("a start reads its settings once", { timeout: 60000 }, async (t) => {
         ).rows[0].cents,
       );
     const { project, agent } = await create("cart");
-    const { statements } = await queryWaits(
-      t,
-      () => enqueue(store, agent.id),
-      1,
-    );
+    const { statements } = await queryWaits(t, () => enqueue(store, agent.id));
     const reads = (rows: string[], text: string) =>
       rows.filter((row) => row.startsWith(text)).length;
     const locked = statements.slice(
