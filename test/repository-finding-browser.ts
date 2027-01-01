@@ -13,6 +13,7 @@ import { randomUUID } from "node:crypto";
 import type { Page } from "playwright";
 import { enterpriseBrowser } from "./enterprise-browser.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
+import { cancelInvestigation } from "./cancel-investigation.ts";
 import { publicGithub } from "./public-github.ts";
 
 const f = await enterpriseFixture("repository-finding");
@@ -395,7 +396,7 @@ try {
       .first()
       .waitFor();
     await page.locator("#new-agent").click();
-    const form = page.getByRole("dialog", { name: "New investigation" });
+    const form = page.locator("#new-investigation");
     await form
       .getByLabel("Public repository address")
       .fill(`${REPOSITORY}/tree/next`);
@@ -407,11 +408,18 @@ try {
     await form.getByText("northwind/invoices", { exact: true }).waitFor();
     assert.equal(await form.getByLabel("Branch").inputValue(), "next");
     if (scheme === "dark") {
-      await form.getByRole("button", { name: "Cancel" }).click();
+      await cancelInvestigation(page, form);
       await page.evaluate((hash) => {
         location.hash = hash;
       }, `#agent/${ids.branched}`);
-      await page.getByRole("button", { name: "Copy agent" }).click();
+      const copy = page.getByRole("button", {
+        name: "Copy agent",
+        exact: true,
+      });
+      await copy.waitFor();
+      assert.equal(new URL(page.url()).hash, `#agent/${ids.branched}`);
+      assert(await copy.isEnabled());
+      await copy.click();
       const copied = page.waitForResponse(
         (response) =>
           response.url().endsWith("/api/agents") &&

@@ -58,7 +58,7 @@ try {
     ["agents", "#agents"],
     ["agent", `#agent/${agent.id}`],
     ["runs", "#runs"],
-    ["run", `#run/${run.id}`, ".run-outcome-heading"],
+    ["run", `#run/${run.id}`, ".run-metadata"],
     ["findings", "#findings", ".finding-list:not(.pending) .finding-list-row"],
     ["finding", `#finding/${finding.id}`],
     ["reviews", "#reviews"],

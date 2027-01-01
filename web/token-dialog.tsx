@@ -1,3 +1,13 @@
+import RadioCards from "./uiarc/radio-cards/radio-cards";
+import { motion, AnimatePresence, useReducedMotion } from "motion/react";
+import { motionTokensV2 } from "./uiarc/lib/motion-tokens";
+import { HoldToConfirm } from "./uiarc/hold-to-confirm/hold-to-confirm";
+import { Checkbox as ArcCheckbox } from "./uiarc/checkbox/checkbox";
+import { Input as ArcInput } from "./uiarc/input/input";
+import { Button as ArcButton } from "./uiarc/button/button";
+import SegmentedControl from "./uiarc/segmented-control/segmented-control";
+import { CheckIcon, DownIcon, CloseIcon } from "./icons";
+import { SettingRoot } from "./ui";
 import {
   useCallback,
   useEffect,
@@ -8,7 +18,7 @@ import {
 } from "react";
 import { Button } from "@cloudflare/kumo/components/button";
 import { Checkbox } from "@cloudflare/kumo/components/checkbox";
-import { Dialog } from "@cloudflare/kumo/components/dialog";
+
 import { Empty } from "@cloudflare/kumo/components/empty";
 import { Input } from "@cloudflare/kumo/components/input";
 import { Radio } from "@cloudflare/kumo/components/radio";
@@ -20,7 +30,8 @@ import {
 } from "../src/customer-permissions.ts";
 import { CopyIcon, KeyIcon, PlusIcon } from "./icons.tsx";
 import { date, type RequestFn, type TokenRecord } from "./model.ts";
-import { Collapsible, DialogFrame, focusAfterKey } from "./ui.tsx";
+import { ControlTooltip, Collapsible, focusAfterKey } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 
 const expiryChoices = [1, 7, 30, 90] as const;
 const day = 86400000;
@@ -75,7 +86,9 @@ function transition(flow: TokenFlow, event: TokenEvent): TokenFlow {
     case "edit":
       return flow.step === "list" ? { step: "create" } : flow;
     case "cancel":
-      return flow.step === "create" ? { step: "list" } : flow;
+      return flow.step === "create" || flow.step === "result"
+        ? { step: "list" }
+        : flow;
     case "submit":
       return flow.step === "create" ? { step: "creating" } : flow;
     case "created":
@@ -107,6 +120,7 @@ type Revocation =
   | { status: "error"; id: string; message: string };
 
 export function TokenDialog({
+  inline = false,
   operator = false,
   tokenPath = "/api/tokens",
   allowedScopes,
@@ -117,6 +131,7 @@ export function TokenDialog({
 }: {
   request: RequestFn;
   close: () => void;
+  inline?: boolean;
   operator?: boolean;
   tokenPath?: string;
   allowedScopes?: readonly string[];
@@ -196,8 +211,9 @@ export function TokenDialog({
           : flow.step === "result"
             ? "copy-token"
             : undefined;
-    if (id) document.getElementById(id)?.focus();
-  }, [flow.step, failed]);
+    if (id && !(id === "new-token-button" && inline))
+      document.getElementById(id)?.focus();
+  }, [flow.step, failed, inline]);
   const create = async (event: FormEvent) => {
     event.preventDefault();
     if (flow.step !== "create" || pendingCreate.current) return;
@@ -228,6 +244,7 @@ export function TokenDialog({
         expires_at: result.expires_at,
         revoked_at: null,
       };
+      setInsert(record.id);
       setTokens((rows) => [
         record,
         ...rows
@@ -328,6 +345,434 @@ export function TokenDialog({
     (token) => !endedLabel(token) || revokedHere.includes(token.id),
   );
   const ended = tokens.filter((token) => !current.includes(token));
+  const [expanded, setExpanded] = useState<string>();
+  const [insert, setInsert] = useState<string>();
+  const reduced = useReducedMotion();
+  const motionProps = reduced ? { duration: 0 } : motionTokensV2.spring.morph;
+  const dismiss = () => {
+    if (creating) return;
+    if (flow.step === "result") setInsert(flow.result.id);
+    dispatch({ type: "cancel" });
+    if (flow.step === "result") {
+      setName("");
+      setDays("7");
+      setScopes(["read"]);
+      setAccess(levels[0]?.id ?? "custom");
+    }
+    requestAnimationFrame(() =>
+      document.getElementById("new-token-button")?.focus(),
+    );
+  };
+  const openForm = () => {
+    setExpanded(undefined);
+    startCreate();
+    requestAnimationFrame(() => {
+      nameField.current?.focus();
+      nameField.current?.scrollIntoView({ block: "nearest" });
+    });
+  };
+  if (inline && tokenPath === "/api/tokens" && !supportsRotation) {
+    const activeRows = tokens.filter((t) => !endedLabel(t));
+    const badges = (t: TokenRecord) => (
+      <span className="tk-tags">
+        {t.scopes.map((v) => (
+          <code key={v}>{v}</code>
+        ))}
+      </span>
+    );
+    const rowView = (t: TokenRecord) => {
+      const open = expanded === t.id,
+        ending = endedLabel(t),
+        pending = revocation.status === "pending";
+      const short = t.id.slice(-4);
+      const change = () => {
+        if (!pending) setExpanded(open ? undefined : t.id);
+      };
+      return (
+        <motion.li
+          className="token-entry"
+          key={t.id}
+          initial={
+            reduced || insert !== t.id
+              ? false
+              : { height: 0, opacity: 0, y: -8 }
+          }
+          animate={{ height: "auto", opacity: 1, y: 0 }}
+          transition={motionProps}
+          data-open={open}
+        >
+          {/* design-system: native button: A full-width disclosure controls its token detail region. */}
+          <button
+            className="tk-trigger"
+            type="button"
+            aria-expanded={open}
+            aria-controls={open ? "details-" + t.id : undefined}
+            onClick={change}
+            id={"trigger-" + t.id}
+          >
+            <span className="tk-name">
+              <strong>{t.name}</strong>
+              <code>ID …{short}</code>
+            </span>
+            {badges(t)}
+            <span className="tk-end token-expiry">
+              {ending || expiryLabel(t.expires_at)}
+              <small>{date(t.expires_at)}</small>
+            </span>
+            <DownIcon size={16} aria-hidden />
+          </button>
+          <AnimatePresence initial={false}>
+            {open && (
+              <motion.div
+                key="detail"
+                role="region"
+                aria-label={t.name + " details"}
+                id={"details-" + t.id}
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: "auto", opacity: 1 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={motionProps}
+                style={{ overflow: "hidden" }}
+              >
+                <div className="tk-detail">
+                  <dl>
+                    <div>
+                      <dt>Access</dt>
+                      <dd>{accessName(t.scopes, available)}</dd>
+                    </div>
+                    <div>
+                      <dt>Expires</dt>
+                      <dd>{new Date(t.expires_at).toLocaleString()}</dd>
+                    </div>
+                    <div>
+                      <dt>Status</dt>
+                      <dd>{ending || "Active"}</dd>
+                    </div>
+                    <div className="tk-mobile">
+                      <dt>Scopes</dt>
+                      <dd>{badges(t)}</dd>
+                    </div>
+                  </dl>
+                  {!ending ? (
+                    <div className="tk-line">
+                      <p>
+                        Requests using this token will stop working immediately.
+                      </p>
+                      <HoldToConfirm
+                        label="Hold to revoke"
+                        tone="neutral"
+                        confirmed={false}
+                        disabled={pending}
+                        duration={1200}
+                        onConfirm={() => {
+                          void revoke(t.id).then(() =>
+                            document
+                              .getElementById("trigger-" + t.id)
+                              ?.focus({ preventScroll: true }),
+                          );
+                        }}
+                      />
+                    </div>
+                  ) : (
+                    <p role="status">{ending}</p>
+                  )}
+                  {revocation.status === "error" && revocation.id === t.id && (
+                    <p role="alert">{revocation.message}</p>
+                  )}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </motion.li>
+      );
+    };
+    return (
+      <section
+        className="tk"
+        id="token-editor"
+        aria-label="Lux API tokens"
+        onKeyDown={(e) => {
+          if (e.key !== "Escape" || e.defaultPrevented) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (flow.step !== "list") dismiss();
+          else if (expanded) {
+            document.getElementById("trigger-" + expanded)?.focus();
+            setExpanded(undefined);
+          }
+        }}
+      >
+        <header>
+          <h1 id="workspace-settings-title">Lux API tokens</h1>
+          <p>Keep tokens out of browsers and source control.</p>
+        </header>
+        <div className="tk-studio">
+          {flow.step === "list" ? (
+            <div className="tk-line">
+              <p>
+                <strong>{activeRows.length}</strong> active{" "}
+                {activeRows.length === 1 ? "token" : "tokens"}
+              </p>
+              <ArcButton
+                id="new-token-button"
+                size="sm"
+                onClick={openForm}
+                disabled={revocation.status === "pending"}
+              >
+                <PlusIcon size={16} />
+                Create token
+              </ArcButton>
+            </div>
+          ) : null}
+          <AnimatePresence initial={false}>
+            {flow.step !== "list" && (
+              <motion.div
+                key="panel"
+                initial={{
+                  height: 32,
+                  clipPath: "inset(0 0 0 calc(100% - 129px) round 14px)",
+                }}
+                animate={{
+                  height: "auto",
+                  clipPath: "inset(0 0 0 0% round 14px)",
+                }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={motionProps}
+                className="tk-unfold"
+              >
+                <div className="tk-panel">
+                  <motion.div
+                    className="tk-title"
+                    initial={reduced ? false : { x: "74%" }}
+                    animate={{ x: 0 }}
+                    transition={motionProps}
+                  >
+                    <ControlTooltip portal label="Close">
+                      <ArcButton
+                        variant="ghost"
+                        iconOnly
+                        size="sm"
+                        aria-label="Close"
+                        disabled={creating}
+                        onClick={dismiss}
+                      >
+                        <CloseIcon size={16} />
+                      </ArcButton>
+                    </ControlTooltip>
+                    <h2>
+                      {flow.step === "result"
+                        ? "Token created"
+                        : "Create token"}
+                    </h2>
+                  </motion.div>
+                  {flow.step === "result" ? (
+                    <div role="group" aria-label="Token created">
+                      <label htmlFor="new-token">Secret token</label>
+                      <div className="tk-secret">
+                        {/* design-system: native textarea: Selecting the one-time value needs a read-only multiline control. */}
+                        <textarea
+                          rows={1}
+                          readOnly
+                          id="new-token"
+                          aria-label="New token (shown once)"
+                          autoComplete="off"
+                          spellCheck={false}
+                          ref={secret}
+                          value={flow.result.token}
+                          onFocus={(e) => e.currentTarget.select()}
+                        />
+                        <ControlTooltip portal label="Copy token">
+                          <ArcButton
+                            variant="ghost"
+                            id="copy-token"
+                            disabled={flow.copy === "pending"}
+                            iconOnly
+                            aria-label={
+                              flow.copy === "copied" ? "Copied" : "Copy token"
+                            }
+                            onClick={copy}
+                          >
+                            {flow.copy === "copied" ? (
+                              <CheckIcon size={16} />
+                            ) : (
+                              <CopyIcon size={16} />
+                            )}
+                          </ArcButton>
+                        </ControlTooltip>
+                      </div>
+                      <span role={flow.copy === "failed" ? "alert" : "status"}>
+                        {flow.copy === "failed"
+                          ? "Select and copy the token manually."
+                          : flow.copy === "copied"
+                            ? "Copied"
+                            : ""}
+                      </span>
+                      <div className="token-usage">
+                        <p>
+                          {accessName(flow.result.scopes, available)} · Expires{" "}
+                          {date(flow.result.expires_at)}
+                        </p>
+                        <p>Save it as LUX_TOKEN, then check that it works.</p>
+                        <pre>
+                          <code id="token-usage">{`curl -H "Authorization: Bearer $LUX_TOKEN" ${location.origin}/api/v1/account`}</code>
+                        </pre>
+                      </div>
+                      <div className="tk-line">
+                        <p>Copy this token now. You won’t see it again.</p>
+                        <ArcButton onClick={dismiss}>Done</ArcButton>
+                      </div>
+                    </div>
+                  ) : (
+                    <form onSubmit={create} aria-label="Create token">
+                      <fieldset disabled={creating}>
+                        <div className="tk-fields">
+                          <ArcInput
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter" && event.repeat)
+                                event.preventDefault();
+                            }}
+                            label="Token name"
+                            placeholder="Billing sync"
+                            required
+                            maxLength={100}
+                            ref={nameField}
+                            id="token-name"
+                            autoComplete="off"
+                            value={name}
+                            onChange={(e) => setName(e.target.value)}
+                          />
+                          <div>
+                            <span>Expires in</span>
+                            <SegmentedControl
+                              label="Expires in"
+                              options={expiryChoices.map((v) => ({
+                                value: String(v),
+                                label: v === 1 ? "1 day" : v + " days",
+                              }))}
+                              value={days}
+                              onValueChange={setDays}
+                            />
+                          </div>
+                        </div>
+                        {level ? (
+                          <RadioCards
+                            aria-label="Access"
+                            layout="list"
+                            disabled={creating}
+                            value={level.id}
+                            options={levels.map((option) => ({
+                              value: option.id,
+                              label: option.label,
+                              description: option.description,
+                            }))}
+                            onValueChange={(value) =>
+                              setAccess(value as AccessLevel["id"])
+                            }
+                          />
+                        ) : (
+                          <fieldset className="tk-permissions">
+                            <legend>Scopes</legend>
+                            {available.map((scope) => (
+                              <ArcCheckbox
+                                key={scope}
+                                label={scope}
+                                description={
+                                  permissionLabels[
+                                    scope as keyof typeof permissionLabels
+                                  ]
+                                }
+                                checked={scopes.includes(scope)}
+                                onCheckedChange={(checked) =>
+                                  setScopes((prev) =>
+                                    checked
+                                      ? [...prev, scope]
+                                      : prev.filter((s) => s !== scope),
+                                  )
+                                }
+                              />
+                            ))}
+                          </fieldset>
+                        )}
+                        {levels.length > 0 && (
+                          <ArcButton
+                            variant="ghost"
+                            type="button"
+                            size="sm"
+                            onClick={() => {
+                              if (level) {
+                                setScopes(level.scopes);
+                                setAccess("custom");
+                              } else
+                                setAccess(
+                                  accessLevelFor(scopes, available)?.id ??
+                                    levels[0]!.id,
+                                );
+                            }}
+                          >
+                            {level
+                              ? "Choose permissions one by one"
+                              : "Use an access level"}
+                          </ArcButton>
+                        )}
+                      </fieldset>
+                      {flow.step === "create" && flow.error && (
+                        <p role="alert">{flow.error}</p>
+                      )}
+                      <div className="tk-line">
+                        <small>
+                          Expires{" "}
+                          {date(
+                            new Date(
+                              Date.now() + Number(days) * day,
+                            ).toISOString(),
+                          )}
+                        </small>
+                        <div>
+                          <ArcButton
+                            type="button"
+                            variant="ghost"
+                            disabled={creating}
+                            onClick={dismiss}
+                          >
+                            Cancel
+                          </ArcButton>
+                          <ArcButton
+                            type="submit"
+                            loading={creating}
+                            id="create-token"
+                            disabled={
+                              !name.trim() || !chosenScopes.length || creating
+                            }
+                          >
+                            Generate token
+                          </ArcButton>
+                        </div>
+                      </div>
+                    </form>
+                  )}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+        {listLoad.status === "loading" && <p role="status">Loading tokens…</p>}
+        {listLoad.status === "error" && (
+          <p role="alert">
+            {listLoad.message}
+            <ArcButton onClick={() => void load()}>Retry</ArcButton>
+          </p>
+        )}
+        {listLoad.status === "ready" && !tokens.length && <p>No tokens yet</p>}
+        <ul aria-label="Active tokens">{current.map(rowView)}</ul>
+        {ended.length > 0 && (
+          <details>
+            <summary>Expired and revoked ({ended.length})</summary>
+            <ul>{ended.map(rowView)}</ul>
+          </details>
+        )}
+      </section>
+    );
+  }
   const row = (token: TokenRecord) => {
     const ending = endedLabel(token);
     const former = token.creators?.find((person) => !person.administrator);
@@ -359,15 +804,14 @@ export function TokenDialog({
                 Rotate
               </Button>
             ) : null}
-            <Button
-              variant="ghost"
+            <HoldToConfirm
+              label="Hold to revoke"
+              tone="neutral"
+              duration={1200}
+              confirmed={false}
               disabled={revocation.status === "pending"}
-              onClick={() => void revoke(token.id)}
-            >
-              {revocation.status === "pending" && revocation.id === token.id
-                ? "Revoking…"
-                : "Revoke"}
-            </Button>
+              onConfirm={() => void revoke(token.id)}
+            />
           </div>
         )}
         {!ending && (token.stopped || former) ? (
@@ -405,7 +849,7 @@ export function TokenDialog({
         ? "Copy it now. Lux won’t show it again."
         : undefined;
   return (
-    <Dialog.Root
+    <SettingRoot
       open
       onOpenChange={(open) => {
         if (!open) close();
@@ -643,6 +1087,6 @@ export function TokenDialog({
           </section>
         )}
       </DialogFrame>
-    </Dialog.Root>
+    </SettingRoot>
   );
 }

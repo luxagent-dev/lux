@@ -131,14 +131,14 @@ try {
         .locator('[data-design-ready="true"][data-design-state="populated"]')
         .waitFor();
       await page.frameLocator("iframe").locator("#new-agent").click();
-      await page.frameLocator("iframe").getByRole("dialog").waitFor();
+      await page.frameLocator("iframe").locator(".agent-create").waitFor();
       await page.getByRole("button", { name: "Reset preview" }).click();
       await page
         .frameLocator("iframe")
         .locator('[data-design-ready="true"]')
         .waitFor();
       assert.equal(
-        await page.frameLocator("iframe").getByRole("dialog").count(),
+        await page.frameLocator("iframe").locator(".agent-create").count(),
         0,
       );
       await page.getByRole("button", { name: "Copy link" }).click();

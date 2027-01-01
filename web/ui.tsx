@@ -1,3 +1,6 @@
+import { Readout } from "./uiarc/animated-counter/animated-counter";
+import Switch from "./uiarc/switch/switch";
+import Tooltip from "./uiarc/tooltip/tooltip";
 import {
   cloneElement,
   createContext,
@@ -22,7 +25,6 @@ import { Badge } from "@cloudflare/kumo/components/badge";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { sessionEndedUrl } from "../app/auth-redirect";
 import { Button } from "@cloudflare/kumo/components/button";
-import { Button as ArcButton } from "./arc/button.tsx";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Empty } from "@cloudflare/kumo/components/empty";
 import { Loader } from "@cloudflare/kumo/components/loader";
@@ -30,13 +32,13 @@ import { Collapsible as KumoCollapsible } from "@cloudflare/kumo/components/coll
 import {
   DownIcon,
   UpDownIcon,
-  CloseIcon as XIcon,
   MinusIcon,
   NextIcon,
   PlayIcon,
   PlusIcon,
 } from "./icons.tsx";
 import { spendMeterFill } from "./spend-meter.ts";
+import { DialogFrame } from "./dialog/dialog.tsx";
 
 const DisclosureTrigger = forwardRef<
   HTMLButtonElement,
@@ -251,7 +253,20 @@ export function IconLabelButton({
   );
 }
 
-export function ControlTooltip({
+export function ControlTooltip(props: Parameters<typeof LegacyTooltip>[0]) {
+  return props.onlyWhenClipped || props.portal ? (
+    <LegacyTooltip {...props} />
+  ) : (
+    <Tooltip
+      content={props.label}
+      descriptionId={props.children.props["data-ui-tooltip"]}
+      side={props.placement === "below" ? "bottom" : "top"}
+    >
+      {props.children}
+    </Tooltip>
+  );
+}
+function LegacyTooltip({
   label,
   children,
   portal = false,
@@ -548,7 +563,8 @@ export function useInertBackground(frame: HTMLElement | null) {
   }, [frame]);
 }
 
-let lastInputWasKey = false;
+/** Whether the last press was a key, not a pointer. */
+export let lastInputWasKey = false;
 if (typeof window !== "undefined") {
   window.addEventListener(
     "keydown",
@@ -603,6 +619,8 @@ export function containTabFocus(
 }
 
 /** True inside a settings page, where settings surfaces render inline. */
+export const InlineId = createContext("");
+export const VisibleSidebarProject = createContext("");
 export const SettingsPageContext = createContext(false);
 
 /**
@@ -640,158 +658,6 @@ export function SettingsSurface({
   );
 }
 
-type DialogFrameProps = {
-  id: string;
-  title: string;
-  headingIcon?: ReactNode;
-  headingAction?: ReactNode;
-  description?: ReactNode;
-  children?: ReactNode;
-  footer?: ReactNode;
-  onClose: () => void;
-  wide?: boolean;
-  closeDisabled?: boolean;
-  showCloseLabel?: boolean;
-  container?: HTMLElement | null;
-};
-
-export function DialogFrame({ wide, container, ...frame }: DialogFrameProps) {
-  return (
-    <Dialog
-      size={wide ? "xl" : "lg"}
-      className="lux-dialog"
-      container={container}
-    >
-      <OpenDialogFrame {...frame} />
-    </Dialog>
-  );
-}
-
-/** The small X of every window and panel. Name what it closes in aria-label. */
-export const CloseButton = forwardRef<
-  HTMLButtonElement,
-  Omit<ComponentProps<typeof ArcButton>, "ref" | "className" | "children">
->(function CloseButton(props, ref) {
-  return (
-    <ArcButton
-      {...props}
-      ref={ref}
-      variant="ghost"
-      shape="square"
-      className="dialog-close"
-      icon={<XIcon />}
-    />
-  );
-});
-
-// Some windows stay on the page while they are closed. Kumo draws what is
-// inside Dialog only while it is open, so this starts anew on each opening.
-function OpenDialogFrame({
-  id,
-  title,
-  headingIcon,
-  headingAction,
-  description,
-  children,
-  footer,
-  onClose,
-  closeDisabled = false,
-  showCloseLabel = false,
-}: Omit<DialogFrameProps, "wide" | "container">) {
-  const [frame, setFrame] = useState<HTMLDivElement | null>(null);
-  // A dialog focuses its first tab stop when it opens. Without a keyboard that
-  // is this frame, which hands the focus to the dialog, so a screen reader
-  // reads the title and the close button shows no outline or help.
-  const [takesFocus, setTakesFocus] = useState(() => !lastInputWasKey);
-  useInertBackground(frame);
-  useEffect(() => {
-    const dialog = frame?.closest<HTMLElement>(".lux-dialog");
-    if (!dialog) return;
-    const contain = (event: globalThis.KeyboardEvent) => {
-      if (event.target === dialog) containTabFocus(event);
-    };
-    // Only hold focus while a button is busy. At a limit, the browser
-    // needs the disabled button's position for the next Tab.
-    const pending = new MutationObserver(() => {
-      if (!button || button.disabled) return;
-      pending.disconnect();
-      if (document.activeElement === dialog) button.focus();
-    });
-    let button: HTMLButtonElement | undefined;
-    const holdFocus = (event: FocusEvent) => {
-      if (
-        !(event.target instanceof HTMLButtonElement) ||
-        !event.target.disabled ||
-        event.target.getAttribute("aria-busy") !== "true"
-      )
-        return;
-      button = event.target;
-      pending.disconnect();
-      pending.observe(button, { attributeFilter: ["disabled"] });
-      dialog.focus({ preventScroll: true });
-    };
-    dialog.addEventListener("focusout", holdFocus);
-    dialog.addEventListener("keydown", contain);
-    return () => {
-      pending.disconnect();
-      dialog.removeEventListener("focusout", holdFocus);
-      dialog.removeEventListener("keydown", contain);
-    };
-  }, [frame]);
-  return (
-    <div
-      ref={setFrame}
-      id={id}
-      className="dialog-frame"
-      tabIndex={takesFocus ? 0 : undefined}
-      onFocus={(event) => {
-        setTakesFocus(false);
-        if (event.target === event.currentTarget)
-          event.currentTarget
-            .closest<HTMLElement>(".lux-dialog")
-            ?.focus({ preventScroll: true });
-      }}
-      onKeyDown={containTabFocus}
-    >
-      <div className="dialog-heading">
-        <div>
-          <Dialog.Title
-            className={headingIcon ? "dialog-title-with-icon" : undefined}
-          >
-            {headingIcon}
-            {title}
-          </Dialog.Title>
-          {description ? (
-            <Dialog.Description>{description}</Dialog.Description>
-          ) : null}
-        </div>
-        {headingAction}
-        {showCloseLabel ? (
-          <Button
-            type="button"
-            variant="ghost"
-            aria-label={`Close ${title}`}
-            disabled={closeDisabled}
-            onClick={onClose}
-          >
-            Close
-          </Button>
-        ) : (
-          <ControlTooltip label="Close" portal>
-            <CloseButton
-              aria-label={`Close ${title}`}
-              disabled={closeDisabled}
-              onClick={onClose}
-            />
-          </ControlTooltip>
-        )}
-      </div>
-      {children ? <div className="dialog-body">{children}</div> : null}
-      {footer ? <div className="dialog-footer">{footer}</div> : null}
-    </div>
-  );
-}
-
 export type RunStartPhase = "checking" | "starting" | "review";
 export type RunStartProgress = { agentId: string; phase: RunStartPhase };
 
@@ -799,6 +665,7 @@ export function RunButton({
   agentId,
   progress,
   onClick,
+  quiet = false,
   compact = false,
   disabled = false,
   children = "Run now",
@@ -806,6 +673,7 @@ export function RunButton({
   agentId: string;
   progress?: RunStartProgress;
   onClick: () => void;
+  quiet?: boolean;
   compact?: boolean;
   disabled?: boolean;
   children?: string;
@@ -836,7 +704,7 @@ export function RunButton({
     );
   return (
     <Button
-      className={compact ? undefined : "primary-action"}
+      className={compact || quiet ? undefined : "primary-action"}
       aria-label={label}
       variant="secondary"
       icon={pending ? <Loader /> : <PlayIcon />}
@@ -863,17 +731,13 @@ export function SettingsSwitch({
   disabled?: boolean;
 }) {
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      className="settings-row settings-row-action settings-switch"
+    <Switch
+      className="settings-row arc-switch"
+      label={label}
+      checked={checked}
       disabled={disabled}
-      onClick={() => onCheckedChange(!checked)}
-    >
-      <span className="settings-row-label">{label}</span>
-      <span className="settings-switch-track" aria-hidden="true" />
-    </button>
+      onCheckedChange={onCheckedChange}
+    />
   );
 }
 
@@ -947,6 +811,7 @@ export function SettingsList({
 }
 
 export function SettingsRow({
+  returnKey,
   label,
   value,
   onClick,
@@ -955,8 +820,9 @@ export function SettingsRow({
   disabled,
   className,
 }: {
-  label: string;
+  label: ReactNode;
   value?: ReactNode;
+  returnKey?: string;
   onClick?: () => void;
   icon?: ReactNode;
   tone?: "danger";
@@ -990,6 +856,7 @@ export function SettingsRow({
     <button
       type="button"
       className={classes}
+      data-return={returnKey}
       disabled={disabled}
       onClick={onClick}
     >
@@ -1046,6 +913,7 @@ export function SpendMeter({
 }) {
   const id = useId();
   const { percent, level } = spendMeterFill(spent, limit);
+  const [amount, separator, maximum] = value.split(/ (of|\/) /);
   return (
     <div
       className={className ? `spend-meter ${className}` : "spend-meter"}
@@ -1059,7 +927,16 @@ export function SpendMeter({
     >
       <div className="spend-meter-text">
         <span id={id}>{label}</span>
-        <span>{value}</span>
+        <span>
+          {amount && maximum ? (
+            <>
+              <Readout value={spent} text={amount} /> {separator}{" "}
+              <Readout value={limit} text={maximum} />
+            </>
+          ) : (
+            value
+          )}
+        </span>
       </div>
       <div className="spend-meter-track">
         <div
@@ -1069,5 +946,16 @@ export function SpendMeter({
         />
       </div>
     </div>
+  );
+}
+
+export function SettingRoot({
+  children,
+  ...props
+}: ComponentProps<typeof Dialog.Root>) {
+  return useContext(InlineId) ? (
+    <>{children}</>
+  ) : (
+    <Dialog.Root {...props}>{children}</Dialog.Root>
   );
 }

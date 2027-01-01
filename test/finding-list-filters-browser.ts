@@ -225,7 +225,32 @@ try {
       const want = JSON.stringify([[...chips].sort(), allowed(queue, chips)]);
       const read = async () =>
         JSON.stringify([
-          (await page.locator(".finding-chips button").allInnerTexts())
+          (
+            await page
+              .locator(
+                '.finding-chips button, .lux-sidebar .sidebar-projects [aria-current="page"] .project-name',
+              )
+              .evaluateAll((labels: HTMLElement[]) =>
+                labels
+                  .filter((label) => {
+                    // The closed phone drawer still has a layout off screen.
+                    const box = label.getBoundingClientRect();
+                    return (
+                      label.checkVisibility({
+                        opacityProperty: true,
+                        visibilityProperty: true,
+                      }) &&
+                      box.width > 0 &&
+                      box.height > 0 &&
+                      box.right > 0 &&
+                      box.left < innerWidth &&
+                      box.bottom > 0 &&
+                      box.top < innerHeight
+                    );
+                  })
+                  .map((label) => label.innerText),
+              )
+          )
             .map((text) => text.trim())
             .filter((text) => text && !/^(Clear|Reset)/.test(text))
             .sort(),
@@ -268,7 +293,7 @@ try {
     const search = async () => {
       if (width === 390) return go(address("search=cart&snooze=all"));
       await first.keyboard.press("ControlOrMeta+k");
-      await first.getByPlaceholder("Search", { exact: true }).fill("cart");
+      await first.getByPlaceholder("Search Lux", { exact: true }).fill("cart");
       await first.getByText("Show all 8 matches").click();
     };
     const fresh = async (hash = "") => {
@@ -314,6 +339,24 @@ try {
     await shows("open the app", []);
     await openProject(shop);
     await shows("open a project", [shop]);
+    if (width === 1440 && entries) {
+      const projects = first.getByRole("button", {
+        name: "Projects",
+        exact: true,
+      });
+      await projects.click();
+      assert.equal(await projects.getAttribute("aria-expanded"), "false");
+      await shows("fold Projects", [shop]);
+      await projects.click();
+      assert.equal(await projects.getAttribute("aria-expanded"), "true");
+      await shows("expand Projects", [shop]);
+      await first.keyboard.press("[");
+      await first.locator('.lux-sidebar[data-state="collapsed"]').waitFor();
+      await shows("fold the sidebar", [shop]);
+      await first.keyboard.press("[");
+      await first.locator('.lux-sidebar[data-state="expanded"]').waitFor();
+      await shows("expand the sidebar", [shop]);
+    }
     await openProject(blog);
     await shows("open another project", [blog]);
     await search();

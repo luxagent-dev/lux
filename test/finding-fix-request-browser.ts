@@ -318,8 +318,10 @@ try {
     await audit("list");
     await page.goto(app.origin + `/#finding/${second.id}`);
     const block = page.getByRole("region", { name: "Fix check" });
-    await block.getByText("Waiting for deploy").waitFor();
-    await block.getByText(/No deploys are connected/).waitFor();
+    await block.getByText("Manual check", { exact: true }).waitFor();
+    await block
+      .getByText("No deploys are connected to this project, so check it now.")
+      .waitFor();
     await block.getByRole("button", { name: "Check now" }).click();
     await block.getByRole("alert").waitFor();
     await audit("waiting");
@@ -331,7 +333,18 @@ try {
     );
     // Checking, then a confirmed fix moves the finding to done.
     await pickInFindingMenu(page, "Mark fixed");
-    await block.getByText("Waiting for deploy").waitFor();
+    await block.getByText("Manual check", { exact: true }).waitFor();
+    const pending = (await app.store.get("finding", second.id)).fixRequest!;
+    await app.store.update("finding", second.id, {
+      fixRequest: { ...pending, checkUnavailable: true },
+    });
+    await page.reload();
+    await block
+      .getByText("Verification unavailable", { exact: true })
+      .waitFor();
+    await block.getByText("Start a check to confirm the fix.").waitFor();
+    assert(await block.getByRole("button", { name: "Check now" }).isEnabled());
+    await app.store.update("finding", second.id, { fixRequest: pending });
     const run = await checkRun(second.id, "running");
     await page.reload();
     await block.getByText("Checking the fix").waitFor();

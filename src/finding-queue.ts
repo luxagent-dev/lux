@@ -17,6 +17,7 @@ import { isFindingSnoozed } from "./finding-snooze-status.ts";
 import { snoozeDeadline, changeSnooze } from "./finding-snooze.ts";
 export { findingQueueQuerySchema } from "./finding-query.ts";
 import { siteOrigins } from "./site.ts";
+import { findingRepairs, repairProgress } from "./finding-repair-progress.ts";
 import { presentFinding } from "./finding-reading.ts";
 import { randomBytes, randomUUID } from "node:crypto";
 import * as z from "zod";
@@ -328,24 +329,26 @@ export async function listFindingQueue(
       : [];
     return { findings, runs };
   };
-  const [pageProjects, relatedRecords, recordingEvidence] = await Promise.all([
-    missingProjectIds.length
-      ? store.query(
-          "SELECT data->>'id' id,data->>'name' name FROM lux_records WHERE owner=$1 AND kind='project' AND id=ANY($2::uuid[])",
-          [store.owner, missingProjectIds],
-        )
-      : { rows: [] as { id: string; name: string }[] },
-    related(),
-    pageFindings.length
-      ? store.query(
-          "SELECT id::text FROM lux_records WHERE owner=$1 AND kind='evidence' AND id=ANY($2::uuid[]) AND (data#>>'{observation,hasRecording}')='true'",
-          [
-            store.owner,
-            [...new Set(pageFindings.flatMap((f) => f.evidenceIds))],
-          ],
-        )
-      : { rows: [] as { id: string }[] },
-  ]);
+  const [pageProjects, relatedRecords, recordingEvidence, repairs] =
+    await Promise.all([
+      missingProjectIds.length
+        ? store.query(
+            "SELECT data->>'id' id,data->>'name' name FROM lux_records WHERE owner=$1 AND kind='project' AND id=ANY($2::uuid[])",
+            [store.owner, missingProjectIds],
+          )
+        : { rows: [] as { id: string; name: string }[] },
+      related(),
+      pageFindings.length
+        ? store.query(
+            "SELECT id::text FROM lux_records WHERE owner=$1 AND kind='evidence' AND id=ANY($2::uuid[]) AND (data#>>'{observation,hasRecording}')='true'",
+            [
+              store.owner,
+              [...new Set(pageFindings.flatMap((f) => f.evidenceIds))],
+            ],
+          )
+        : { rows: [] as { id: string }[] },
+      findingRepairs(store, pageFindings),
+    ]);
   for (const project of pageProjects.rows)
     projectNames.set(project.id, project.name);
   const relatedFindings = relatedRecords.findings;
@@ -364,6 +367,10 @@ export async function listFindingQueue(
       const finding = resolvedById.get(rawFinding.id) || rawFinding;
       return {
         ...presentFinding(finding, reader),
+        repairProgress: repairProgress(
+          repairs.get(finding.id),
+          finding.fixRequest,
+        ),
         hasRecording: finding.evidenceIds.some((id) => recorded.has(id)),
         projectName:
           projectNames.get(finding.projectId) || REMOVED_PROJECT_NAME,

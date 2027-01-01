@@ -3,8 +3,15 @@
 // module. Everything else must use those tokens and the shared components.
 // design-values.mjs checks the values and page parts that DESIGN.md approves.
 // Rendered checks (contrast, sizes, both themes) run in test/design-system-browser.ts.
-import { readFileSync, readdirSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import {
+  componentProblems,
+  DIALOG,
+  dialogParts,
+  files,
+  selectors,
+} from "./component-folders.mjs";
 import { checkValues } from "./design-values.mjs";
 
 const shrink = process.argv.includes("--shrink");
@@ -34,42 +41,13 @@ const ICON_PACKAGES =
 const COLOR =
   /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|light-dark)\(|(?<![-\w])(?:white|black|Canvas|CanvasText|GrayText)(?![-\w])/i;
 
-function files(directory, pattern) {
-  return readdirSync(join(root, directory), {
-    recursive: true,
-    withFileTypes: true,
-  })
-    .filter((entry) => entry.isFile() && pattern.test(entry.name))
-    .map((entry) => relative(root, join(entry.parentPath, entry.name)));
-}
-
-// The windows of the dashboard, by the id they give DialogFrame.
-const WINDOWS = files("web", /\.tsx$/).flatMap((file) =>
-  [
-    ...readFileSync(join(root, file), "utf8").matchAll(
-      /<(?:DialogFrame|SettingsSurface)\s[^>]*?\bid="([\w-]+)"/g,
-    ),
-  ].map((match) => match[1]),
-);
+const { windows: WINDOWS, className: DIALOG_CLASS } = dialogParts(root);
 // Two windows draw their own heading: search has only its field, and the
 // Settings sheet on phones closes with a word.
 const OWN_HEADING =
   /^<Dialog className="(?:palette|mobile-settings-dialog)">|^<Dialog\.Close\s+aria-label="Close Settings"/;
 const SIZE =
   /(?:^|[\s;])(?:(?:min-|max-)?(?:width|height|inline-size|block-size)|padding(?:-[a-z-]+)?|border-radius)\s*:/;
-
-// Split a selector list at its own commas, not at those inside :is().
-function selectors(list) {
-  let depth = 0;
-  const parts = [""];
-  for (const character of list) {
-    if (character === "(") depth++;
-    if (character === ")") depth--;
-    if (character === "," && !depth) parts.push("");
-    else parts[parts.length - 1] += character;
-  }
-  return parts.map((part) => part.trim());
-}
 
 // A rule for every button of a window once made its close button a 44px
 // square on phones, and 28 by 44px in two others.
@@ -229,28 +207,20 @@ function checkCss(file) {
   }
 }
 
-function checkTsx(file) {
-  const source = readFileSync(join(root, file), "utf8");
-  if (file !== ICON_MODULE)
-    for (const match of source.matchAll(new RegExp(ICON_PACKAGES, "g")))
-      report(file, source, match.index, `Import icons from ${ICON_MODULE}.`);
-  if (file !== ICON_MODULE && !ILLUSTRATIONS.has(file))
-    for (const match of source.matchAll(/<svg\b/g))
-      report(
-        file,
-        source,
-        match.index,
-        `Add icons to ${ICON_MODULE}; do not draw SVG icons.`,
-      );
-  if (file === COMPONENT_MODULE) return;
+// Windows come from the dialog's folder, and only it uses the dialog's classes.
+function checkWindows(file, source) {
   for (const match of source.matchAll(
-    /["\s](dialog-heading|dialog-close)["\s]|<\w+\s(?:[^<]*?\s)?role="(dialog)"/g,
+    new RegExp(
+      // A name without "dialog" in it can be an ordinary word outside className.
+      `["\\s\`](?=[\\w-]*dialog)(${DIALOG_CLASS})(?=["\\s\`])|className=(?:"[^"]*?|\\{[^}]*?["\`][^"\`}]*?)(?<![\\w-])(${DIALOG_CLASS})|<\\w+\\s(?:[^<]*?\\s)?role="(dialog)"`,
+      "g",
+    ),
   ))
     report(
       file,
       source,
       match.index,
-      `${match[1] ?? match[2]}: use DialogFrame from web/ui.tsx, which has the title and the close button.`,
+      `${match[1] ?? match[2] ?? match[3]}: use DialogFrame from web/dialog/dialog.tsx, which has the title and the close button.`,
     );
   const kumo =
     /import\s*\{([^}]*)\}\s*from\s+"@cloudflare\/kumo(?:\/components\/dialog)?"/;
@@ -269,8 +239,25 @@ function checkTsx(file) {
           file,
           source,
           match.index,
-          `${match[0]}: use DialogFrame from web/ui.tsx, which has the title and the close button.`,
+          `${match[0]}: use DialogFrame from web/dialog/dialog.tsx, which has the title and the close button.`,
         );
+}
+
+function checkTsx(file) {
+  const source = readFileSync(join(root, file), "utf8");
+  if (file !== ICON_MODULE)
+    for (const match of source.matchAll(new RegExp(ICON_PACKAGES, "g")))
+      report(file, source, match.index, `Import icons from ${ICON_MODULE}.`);
+  if (file !== ICON_MODULE && !ILLUSTRATIONS.has(file))
+    for (const match of source.matchAll(/<svg\b/g))
+      report(
+        file,
+        source,
+        match.index,
+        `Add icons to ${ICON_MODULE}; do not draw SVG icons.`,
+      );
+  if (!file.startsWith(DIALOG)) checkWindows(file, source);
+  if (file === COMPONENT_MODULE) return;
   for (const match of source.matchAll(
     /<(button|input|select|textarea)\b([^>]*)/g,
   )) {
@@ -301,13 +288,18 @@ function checkTsx(file) {
       );
 }
 
-for (const file of [...files("web", /\.css$/), ...files("app", /\.css$/)])
+const sources = (pattern) =>
+  ["web", "app"].flatMap((directory) => files(root, directory, pattern));
+for (const file of sources(/\.css$/))
   if (!OWN_DESIGN.test(file)) checkCss(file);
-for (const file of [...files("web", /\.tsx$/), ...files("app", /\.tsx$/)])
+for (const file of sources(/\.tsx$/))
   if (!OWN_DESIGN.test(file)) checkTsx(file);
 
 const values = checkValues(root, shrink);
 problems.push(...values);
+problems.push(
+  ...componentProblems(root, process.argv.includes("--components")),
+);
 
 if (problems.length) {
   console.error(problems.join("\n"));

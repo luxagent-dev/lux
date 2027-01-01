@@ -171,14 +171,15 @@ async function advance(store: PostgresStore, job: Deletion, deadline: number) {
       const results = await Promise.allSettled(
         ids.map((id) => providerDeletion(api, id, deadline)),
       );
-      await store.query(
-        "UPDATE lux_run_data_deletions SET provider_confirmed=provider_confirmed||$3::text[] WHERE owner=$1 AND id=$2",
-        [
-          store.owner,
-          job.id,
-          ids.filter((_, index) => results[index]!.status === "fulfilled"),
-        ],
+      const confirmed = ids.filter(
+        (_, index) => results[index]!.status === "fulfilled",
       );
+      if (confirmed.length) {
+        await store.query(
+          "UPDATE lux_run_data_deletions SET provider_confirmed=provider_confirmed||$3::text[],attempts=0 WHERE owner=$1 AND id=$2",
+          [store.owner, job.id, confirmed],
+        );
+      }
       const failed = results.find((result) => result.status === "rejected");
       if (failed) {
         await failDeletion(store, job, deletionFailure(failed.reason));

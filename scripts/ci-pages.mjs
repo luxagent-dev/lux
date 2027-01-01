@@ -36,6 +36,7 @@ export async function pageSelector() {
     inputs(
       [
         "test/repository-finding-browser.ts",
+        "test/docs-pictures.ts",
         "test/connect-repository-browser.ts",
         "test/credits-first-browser.ts",
         "test/repository-investigation.test.ts",
@@ -48,7 +49,7 @@ export async function pageSelector() {
     const both = changed.some(
       (path) =>
         web.has(path) ||
-        /^(web\/(style\.css|workspace\.css|finding-marks\.css|index\.html)$|app\/homepage\/fonts\/|public\/(brand\/|integrations\/linear\/|logo\.png$))/.test(
+        /^(web\/(style\.css|workspace\.css|finding-marks\.css|dialog\/dialog\.css|index\.html)$|app\/homepage\/fonts\/|public\/(brand\/|integrations\/linear\/|logo\.png$))/.test(
           path,
         ) ||
         /^(patches\/|package\.json$|bun\.lock$|bunfig\.toml$|tsconfig\.json$|scripts\/(ci-pages\.mjs|build-web\.mjs|ci-browser-tools\.sh)$|\.github\/(actions\/(dependencies|browser-tools)\/|workflows\/check\.yml$))/.test(
@@ -74,6 +75,7 @@ export async function pageSelector() {
       changed.some(
         (path) =>
           repository.has(path) ||
+          /^(app\/demo|docs\/public\/pictures)\//.test(path) ||
           /^(test\/offline-openai\.ts|scripts\/(ci-repository|build-native-browser)\.mjs)$/.test(
             path,
           ),

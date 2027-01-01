@@ -162,6 +162,21 @@ export const navigation: NavigationGroup[] = [
             href: "/api/findings#ask-for-a-draft-fix",
             method: "POST",
           },
+          {
+            title: "Project issue settings",
+            href: "/api/findings#project-issue-settings",
+            method: "GET",
+          },
+          {
+            title: "Preview an issue",
+            href: "/api/findings#preview-an-issue",
+            method: "POST",
+          },
+          {
+            title: "Create or link an issue",
+            href: "/api/findings#create-or-link-an-issue",
+            method: "POST",
+          },
         ],
       },
     ],

@@ -4,41 +4,36 @@ import { useState } from "react";
 import type { Project } from "./content/types.ts";
 import { Dialog, Field } from "./console-dialog.tsx";
 
+/** A project is named after its repository. */
 export function NewProject({
   taken,
   onCreate,
   onClose,
 }: {
-  taken: string[];
+  taken: Project[];
   onCreate: (p: Project) => void;
   onClose: () => void;
 }) {
-  const [name, setName] = useState("");
-  const [repo, setRepo] = useState("");
-  const used = taken.some((t) => t.toLowerCase() === name.trim().toLowerCase());
-  const ready =
-    Boolean(name.trim()) && !used && /^[\w.-]+\/[\w.-]+$/.test(repo.trim());
+  const [text, setText] = useState("");
+  const repo =
+    /^(?:https?:\/\/github\.com\/)?([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(
+      text.trim(),
+    )?.[1];
+  const used = taken.some((t) => t.repo.toLowerCase() === repo?.toLowerCase());
   return (
     <Dialog
-      title="Add project"
-      confirm="Add project"
-      ready={ready}
-      onConfirm={() => onCreate({ name: name.trim(), repo: repo.trim() })}
+      title="Add repository"
+      confirm="Add repository"
+      ready={Boolean(repo) && !used}
+      onConfirm={() => onCreate({ name: repo!, repo: repo! })}
       onClose={onClose}
     >
       <Field
-        label="Name"
-        value={name}
-        maxLength={24}
-        onChange={(e) => setName(e.target.value)}
-        placeholder="Wholesale"
-        error={used ? "There is already a project with this name." : undefined}
-      />
-      <Field
         label="GitHub repository"
-        value={repo}
-        onChange={(e) => setRepo(e.target.value)}
-        placeholder="sundry/wholesale"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        placeholder="https://github.com/sundry/wholesale"
+        error={used ? "This repository is already here." : undefined}
       />
     </Dialog>
   );

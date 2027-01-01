@@ -1,10 +1,26 @@
+import { projectRepository } from "./repository-address.ts";
+import { currentWorkspaceRequest } from "./workspace-request.ts";
+import {
+  reviewPublications,
+  matchesPublication,
+  type PublishedPull,
+} from "./review-publications.ts";
 import { randomUUID } from "node:crypto";
 import {
   findingFixRequestStatus,
   fixRequestStatus,
   type FixRequestStatus,
 } from "./fix-request-status.ts";
-import { ensure } from "./domain.ts";
+import {
+  DEPLOY_FIX_CHECK_LIMIT,
+  deployCandidates,
+  latestStatus,
+} from "./deployment-fixes.ts";
+import { activeLuxTest } from "./self-test.ts";
+import { ModelAccessThrottle } from "./account-provider-keys.ts";
+import { OpenAIKeyError } from "./account-openai.ts";
+import { AdmissionCapacityError } from "./admission-errors.ts";
+import { ACTIVE, ScopeConflictError, UserError, ensure } from "./domain.ts";
 import type { Finding, FixRequest, Run } from "./domain.ts";
 import { enqueue } from "./hosted-runs.ts";
 import { log, withLogContext } from "./operational-logs.ts";
@@ -28,8 +44,7 @@ import { eachOwnerTogether } from "./settled.ts";
 //
 // Each request gets at most one automatic check, which bounds deploy spending.
 
-// Most findings a deploy can check. Each check is a paid run.
-export const DEPLOY_FIX_CHECK_LIMIT = 5;
+export { DEPLOY_FIX_CHECK_LIMIT };
 
 async function checkRuns(store: PostgresStore, findingId: string) {
   const result = await store.query(
@@ -55,14 +70,88 @@ export async function findingFixStatus(store: PostgresStore, finding: Finding) {
 export async function projectWatchesDeploys(
   store: PostgresStore,
   projectId: string,
+  repository?: string,
+  repositoryId?: number,
 ) {
   const result = await store.query(
     `SELECT 1 FROM lux_deployment_rules r JOIN lux_records a
        ON a.owner=r.owner AND a.kind='agent' AND a.id::text=r.agent_id::text
-     WHERE r.owner=$1 AND r.enabled AND r.environment='production' AND a.data->>'projectId'=$2 LIMIT 1`,
-    [store.owner, projectId],
+     WHERE r.owner=$1 AND r.enabled AND r.environment='production' AND a.data->>'projectId'=$2
+       AND CASE WHEN $4::bigint IS NOT NULL THEN r.repository_id=$4
+         ELSE $3::text IS NULL OR lower(r.repository_name)=lower($3) END LIMIT 1`,
+    [store.owner, projectId, repository, repositoryId],
   );
   return !!result.rowCount;
+}
+
+// A blocked attempt is recorded only after the deployment includes the merge.
+// Show the reason only while the same request, deployment and blocker are live.
+export async function findingFixWait(store: PostgresStore, finding: Finding) {
+  const request = finding.fixRequest;
+  if (
+    !request?.requestedAt ||
+    request.autoCheckedAt ||
+    request.checkUnavailable ||
+    request.settledAt ||
+    request.deploymentId ||
+    finding.duplicateOf ||
+    finding.pullRequest ||
+    !["confirmed", "suspected"].includes(finding.status)
+  )
+    return;
+  const merged = !!request.mergedRevision;
+  if (
+    merged &&
+    (!request.mergedRepository ||
+      !/^[a-f0-9]{40}$/.test(request.mergeCommit ?? ""))
+  )
+    return;
+  const since = Date.parse((merged && request.mergedAt) || request.requestedAt);
+  if (!Number.isFinite(since)) return;
+  const { rows } = await store.query(
+    `SELECT r.highest_status_id IS NULL AS fresh,
+       e.production_created_at AS created, e.created_at AS received,
+       e.fix_checks<$7 AND e.production_sha ~ '^[a-f0-9]{40}$'
+         AND t.retry_at IS NOT NULL AND b.data->>'state'=ANY($8::text[])
+         AND NOT (b.data->>'state'='blocked' AND b.data->>'completedAt' IS NOT NULL) AS blocked
+     FROM lux_deployment_rules r
+     JOIN lux_records a ON a.owner=r.owner AND a.kind='agent' AND a.id=r.agent_id
+     LEFT JOIN lux_deployment_events e ON e.rule_id=r.id AND e.status_id=${latestStatus}
+       AND (e.production_success_at IS NULL OR e.status_id=r.latest_timed_id)
+       AND e.production_project_id::text=$2 AND e.production_repository_id=r.repository_id
+       AND e.production_installation_id=r.installation_id
+     LEFT JOIN lux_deployment_fix_attempts t ON t.rule_id=r.id AND t.deployment_id=e.deployment_id
+       AND t.finding_id=$5 AND t.requested_at=$6
+     LEFT JOIN lux_records b ON b.owner=r.owner AND b.kind='run' AND b.id=t.blocked_by
+     WHERE r.owner=$1 AND r.enabled AND r.environment='production' AND a.data->>'projectId'=$2
+       AND CASE WHEN $4::bigint IS NOT NULL THEN r.repository_id=$4
+         ELSE $3::text IS NULL OR lower(r.repository_name)=lower($3) END`,
+    [
+      store.owner,
+      finding.projectId,
+      request.mergedRepository,
+      request.mergedRepositoryId,
+      finding.id,
+      request.requestedAt,
+      DEPLOY_FIX_CHECK_LIMIT,
+      ACTIVE,
+    ],
+  );
+  if (!rows.length) return;
+  const earliest = merged ? Math.floor(since / 1000) * 1000 : since;
+  if (
+    merged &&
+    rows.some((row) => row.blocked && row.created?.getTime() >= earliest)
+  )
+    return "busy";
+  if (
+    rows.every(
+      (row) =>
+        row.fresh ||
+        (merged ? row.created : row.received)?.getTime() < earliest,
+    )
+  )
+    return "deployment";
 }
 
 async function openState(store: PostgresStore, finding: Finding) {
@@ -80,6 +169,85 @@ type StartFixCheck = (
 export async function startFixCheck(store: PostgresStore, finding: Finding) {
   const source = await store.get("run", finding.runId);
   return enqueue(store, source.agentId, false, finding.id, "api");
+}
+
+// Only a confirmed merge of the recorded revision can schedule a check.
+// The workspace lock serializes the decision with webhook retries. Keep the
+// receipt on the publication run, even if someone later cancels the check.
+export async function verifyMergedPull(
+  store: PostgresStore,
+  repository: string,
+  pull: PublishedPull,
+  start: StartFixCheck = startFixCheck,
+) {
+  return store.transaction(async () => {
+    const publication = (
+      await reviewPublications(store, repository, [pull.number])
+    ).get(pull.number);
+    if (
+      !publication ||
+      !matchesPublication(publication, pull) ||
+      publication.commit_sha !== pull.head.sha ||
+      publication.attempted
+    )
+      return;
+    const context = currentWorkspaceRequest();
+    const id = publication.finding_id;
+    const finding = await store.get("finding", id);
+    const eligible =
+      !finding.duplicateOf &&
+      !finding.pullRequest &&
+      ["confirmed", "suspected"].includes(finding.status) &&
+      (await openState(store, finding)).state.category === "open" &&
+      (await findingFixStatus(store, finding))?.state !== "checking";
+    let verification: NonNullable<Run["mergeVerification"]> = "unavailable";
+    if (eligible) {
+      const now = new Date().toISOString();
+      const mayRun = !context || context.scopes.includes("run");
+      const wait =
+        mayRun &&
+        !finding.sourceCode?.length &&
+        (await projectWatchesDeploys(
+          store,
+          finding.projectId,
+          repository,
+          pull.repositoryId,
+        )) &&
+        !projectRepository(await store.get("project", finding.projectId));
+      const fixRequest: FixRequest = {
+        requestedAt: now,
+        requestedBy: context?.actor || "lux",
+        ...(wait
+          ? {
+              mergedRepository: repository.toLowerCase(),
+              mergedRepositoryId: pull.repositoryId,
+              mergedAt: pull.merged_at ?? now,
+              mergeCommit: pull.merge_commit_sha ?? undefined,
+            }
+          : { autoCheckedAt: now }),
+        mergedRevision: pull.head.sha,
+      };
+      const current = await store.update("finding", id, { fixRequest });
+      await recordActivity(store, id, fixRequest.requestedBy, "fix_requested");
+      if (wait) verification = "waiting_for_deploy";
+      else {
+        try {
+          ensure(mayRun, "Run access is required for verification.", 403);
+          await store.savepoint(() => start(store, current));
+          verification = "started";
+        } catch (error) {
+          log.error("Verification after merge did not start.", id, error);
+          await store.update("finding", id, {
+            fixRequest: { ...fixRequest, checkUnavailable: true },
+          });
+        }
+      }
+    }
+    await store.update("run", publication.run_id, {
+      mergeVerification: verification,
+    });
+    return verification;
+  });
 }
 
 // Marks a finding fixed. Repeating the request while it is unsettled changes
@@ -169,32 +337,149 @@ export async function checkFixesAfterDeploy(
   projectId: string,
   deploymentId: string,
   start: StartFixCheck = startFixCheck,
+  deployment?: {
+    repository: string;
+    repositoryId?: number;
+    mergedOnly?: boolean;
+    deadline?: number;
+    ruleId?: string;
+    claim?: (merged: boolean) => Promise<boolean>;
+    includes: (commit: string, requestedAt: string) => Promise<boolean>;
+  },
 ) {
-  const waiting = (
+  // Dispatch can resume comparisons. Manual requests only have this webhook,
+  // so keep paging past refused starts without counting them as paid slots.
+  async function* waiting() {
+    const cutoff = new Date().toISOString();
+    let after: string | undefined;
+    let sequence: string | undefined;
+    let comparisons = DEPLOY_FIX_CHECK_LIMIT;
+    for (;;) {
+      const { rows } = await store.query(
+        `SELECT f.data,f.sequence,t.retry_at
+         ${deployCandidates(false)}
+         AND (t.retry_at IS NULL OR t.retry_at<=now())
+         AND ($3::int>0 OR NOT (f.data->'fixRequest' ? 'mergedRevision'))
+         AND ($9::text IS NULL OR (
+           (f.data#>>'{fixRequest,requestedAt}',f.sequence)>($9,$10::bigint)
+           AND f.data#>>'{fixRequest,requestedAt}'<=$11))
+         ORDER BY t.retry_at NULLS FIRST,f.data#>>'{fixRequest,requestedAt}',f.sequence
+         LIMIT ${DEPLOY_FIX_CHECK_LIMIT}`,
+        [
+          store.owner,
+          projectId,
+          comparisons,
+          deployment?.repository.toLowerCase(),
+          deployment?.repositoryId,
+          deployment?.ruleId,
+          deployment?.ruleId ? deploymentId : null,
+          !!deployment?.mergedOnly,
+          after,
+          sequence,
+          cutoff,
+        ],
+      );
+      for (const row of rows) {
+        const finding = row.data as Finding;
+        after = finding.fixRequest!.requestedAt;
+        sequence = row.sequence;
+        if (finding.fixRequest!.mergedRevision) {
+          if (!comparisons) continue;
+          comparisons--;
+        }
+        yield finding;
+      }
+      // Retries sort after every manual request and have their own dispatcher.
+      if (
+        deployment?.mergedOnly ||
+        rows.length < DEPLOY_FIX_CHECK_LIMIT ||
+        rows.at(-1)?.retry_at
+      )
+        break;
+    }
+  }
+  const defer = async (
+    finding: Finding,
+    seconds: number | null,
+    blocker?: string,
+  ) => {
+    if (!deployment?.ruleId || !finding.fixRequest?.mergedRevision) return;
     await store.query(
-      `SELECT data FROM lux_records WHERE owner=$1 AND kind='finding'
-       AND data ? 'fixRequest' AND NOT (data->'fixRequest' ? 'settledAt')
-       AND NOT (data->'fixRequest' ? 'autoCheckedAt') AND data->>'projectId'=$2
-       AND NOT data ? 'pullRequest'
-       ORDER BY data#>>'{fixRequest,requestedAt}' LIMIT $3`,
-      [store.owner, projectId, DEPLOY_FIX_CHECK_LIMIT],
-    )
-  ).rows.map((row) => row.data as Finding);
+      `INSERT INTO lux_deployment_fix_attempts(rule_id,deployment_id,finding_id,requested_at,retry_at,blocked_by)
+       SELECT rule_id,deployment_id,$3,$4,now()+$5*interval '1 second',$6
+       FROM lux_deployment_events WHERE rule_id=$1 AND deployment_id=$2
+       ON CONFLICT(rule_id,deployment_id,finding_id) DO UPDATE SET requested_at=excluded.requested_at,
+         retry_at=excluded.retry_at,blocked_by=excluded.blocked_by`,
+      [
+        deployment.ruleId,
+        deploymentId,
+        finding.id,
+        finding.fixRequest.requestedAt,
+        seconds,
+        blocker,
+      ],
+    );
+  };
   const started: string[] = [];
-  for (const finding of waiting) {
+  for await (const candidate of waiting()) {
+    if (started.length >= DEPLOY_FIX_CHECK_LIMIT) break;
+    if (deployment?.deadline && Date.now() >= deployment.deadline) break;
+    const request = candidate.fixRequest!;
+    let admitting = false;
     try {
+      // A squash merge has a different commit from the published head.
+      // Check GitHub outside the workspace lock, then re-read under it.
+      if (
+        request.mergedRevision &&
+        (!request.mergeCommit ||
+          !(await deployment?.includes(
+            request.mergeCommit,
+            request.mergedAt ?? request.requestedAt,
+          )))
+      ) {
+        await defer(candidate, null);
+        continue;
+      }
       await store.transaction(async () => {
-        const status = fixRequestStatus(
-          finding.fixRequest!,
-          await checkRuns(store, finding.id),
-          finding.id,
-        );
-        // A failed start rolls back with this transaction, so the next
-        // deploy can try again. A started check is the only automatic one.
-        if (status.state !== "checking") await start(store, finding);
+        const finding = await store.get("finding", candidate.id);
+        const current = finding.fixRequest;
+        if (
+          !current ||
+          current.requestedAt !== request.requestedAt ||
+          current.mergeCommit !== request.mergeCommit ||
+          current.mergedRevision !== request.mergedRevision ||
+          current.mergedRepositoryId !== request.mergedRepositoryId ||
+          current.mergedRepository !== request.mergedRepository ||
+          current.mergedAt !== request.mergedAt ||
+          !["confirmed", "suspected"].includes(finding.status) ||
+          current.autoCheckedAt ||
+          current.checkUnavailable ||
+          current.settledAt ||
+          finding.pullRequest ||
+          finding.projectId !== projectId ||
+          finding.duplicateOf ||
+          (await findingFixStatus(store, finding))?.state !==
+            "waiting_for_deploy" ||
+          (await openState(store, finding)).state.category !== "open"
+        )
+          return;
+        if (deployment?.ruleId && current.mergedRevision) {
+          const source = await store.get("run", finding.runId);
+          const active = (await store.active()).find(
+            (run) => run.agentId === source.agentId || activeLuxTest([run]),
+          );
+          if (active) return defer(finding, 0, active.id);
+        }
+        if (
+          deployment?.claim &&
+          !(await deployment.claim(!!current.mergedRevision))
+        )
+          return;
+        admitting = true;
+        await start(store, finding);
         await store.update("finding", finding.id, {
           fixRequest: {
-            ...finding.fixRequest!,
+            ...current,
             autoCheckedAt: new Date().toISOString(),
             deploymentId,
           },
@@ -202,8 +487,27 @@ export async function checkFixesAfterDeploy(
         started.push(finding.id);
       });
     } catch (error) {
-      // The request stays waiting. A person can still choose Check now.
-      log.error("A fix check after deploy did not start.", finding.id, error);
+      // A refusal only applies to this deployment. Check now stays available.
+      if (deployment?.ruleId && request.mergedRevision) {
+        if (error instanceof ScopeConflictError)
+          await defer(candidate, 0, error.runId);
+        else if (error instanceof AdmissionCapacityError)
+          await defer(candidate, 0);
+        else if (
+          error instanceof ModelAccessThrottle ||
+          (error instanceof OpenAIKeyError &&
+            error.code.endsWith("_rate_limited"))
+        )
+          await defer(candidate, 60);
+        else if (
+          admitting &&
+          error instanceof UserError &&
+          error.status < 500
+        ) {
+          await defer(candidate, null);
+        } else await defer(candidate, 60);
+      }
+      log.error("A fix check after deploy did not start.", candidate.id, error);
     }
   }
   return started;

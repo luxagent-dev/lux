@@ -349,7 +349,7 @@ try {
       await check(`${at}: Enter opens what was typed`, async () => {
         await list(page);
         await page.keyboard.press("ControlOrMeta+k");
-        const box = page.getByRole("combobox", { name: /^Search findings/ });
+        const box = page.getByRole("combobox", { name: "Search", exact: true });
         await box.waitFor();
         await page
           .getByRole("option", { name: "Finding 1", exact: true })

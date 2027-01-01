@@ -20,5 +20,5 @@ CREATE TABLE lux_schedule_waits (
   CHECK (observed_since <= checked_at AND due_at < deadline)
 );
 
-INSERT INTO lux_migrations(version) VALUES(108);
+INSERT INTO lux_migrations(version) VALUES(117);
 COMMIT;

@@ -14,18 +14,25 @@
 // the typed task; a refusal on GitHub or a missing AI key says nothing useful.
 // Built dashboard, real handlers and PostgreSQL; sign-in and GitHub are synthetic.
 // Evidence: test-results/enterprise/connect-repository-browser.
-import "./clerk-accounts.ts";
+import { clerkAccountReply } from "./clerk-accounts.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Page } from "playwright";
 import { enterpriseBrowser } from "./enterprise-browser.ts";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { publicGithub } from "./public-github.ts";
+import { enterpriseStorage } from "./enterprise-storage.ts";
+import {
+  checkInvestigationReceipt,
+  recoverInvestigation,
+} from "./investigation-recovery.ts";
 import { INVESTIGATION_TASK } from "../src/test-defaults.ts";
 import { testMatrix } from "../scripts/test-cases.mjs";
 
 const f = await enterpriseFixture("connect-repository");
+const storage = await enterpriseStorage(clerkAccountReply);
 const github = publicGithub({
+  "acme/storefront": ["main", "release"],
   "northwind/invoices": ["main", "next", "release/2.x"],
   "northwind/busy": [
     "main",
@@ -114,8 +121,7 @@ async function oneEdge(page: Page) {
   for (const edge of edges)
     assert(Math.abs(edge - edges[0]!) <= 1, JSON.stringify(edges));
 }
-const dialog = (page: Page) =>
-  page.getByRole("dialog", { name: "New investigation" });
+const dialog = (page: Page) => page.locator("#new-investigation");
 const setup = (page: Page) =>
   page.waitForResponse(
     (response) =>
@@ -124,6 +130,14 @@ const setup = (page: Page) =>
   );
 
 try {
+  const operator = await account("operator");
+  await checkInvestigationReceipt(f, operator.user, operator.workspace);
+  for (const width of [390, 1440]) {
+    for (const role of [undefined, "operator"] as const) {
+      const { user, workspace } = await account(role);
+      await recoverInvestigation(f, app, user, workspace, width);
+    }
+  }
   await Promise.all(
     (
       [
@@ -333,8 +347,8 @@ try {
       }
       await shot("saved");
 
-      // Both GitHub actions restart on Agents. A completed connection
-      // still opens the picker on Findings.
+      // Both GitHub actions return to Create agent. Keep the Agents
+      // restart hint separate from the repository picker below.
       if (!role) {
         await page.goto(new URL("/#agents", page.url()).href);
         for (const [state, name] of [
@@ -348,9 +362,12 @@ try {
             form.getByRole("button", { name }).click(),
           ]);
           const query = new URL(request.url()).searchParams;
-          assert.equal(query.get("returnTo"), "repositories");
+          assert.equal(query.get("returnTo"), "create-agent");
           assert.equal(query.get("restartFrom"), "agents");
-          await page.keyboard.press("Escape");
+          await page
+            .getByRole("main")
+            .getByRole("link", { name: "Agents", exact: true })
+            .click();
           await form.waitFor({ state: "detached" });
         }
         await page.goto(
@@ -384,6 +401,7 @@ try {
       await branch.waitFor();
       assert.equal(await branch.inputValue(), "next");
       const again = setup(page);
+      await form.getByLabel("Run on", { exact: true }).selectOption("now");
       await form.getByRole("button", { name: "Start investigation" }).click();
       const second = await (await again).json();
       assert.equal(second.project.id, saved.project.id);
@@ -450,6 +468,7 @@ try {
       assert.equal(await branch.count(), 0);
       await shot("form-app");
       const tested = setup(page);
+      await form.getByLabel("Run on", { exact: true }).selectOption("now");
       await form.getByRole("button", { name: "Start investigation" }).click();
       const live = await (await tested).json();
       assert.equal(live.project.origin, "https://staging.example.com");
@@ -633,10 +652,12 @@ try {
       });
       const start = form.getByRole("button", { name: "Start investigation" });
       await start.click();
-      await form.getByText("Lux did not answer. Try again.").waitFor();
+      const retrySave = form.getByRole("button", { name: "Try again" });
+      await retrySave.waitFor();
       assert.equal((await agents()).length, 1);
       await shot("lost-answer");
-      await start.click();
+      await retrySave.click();
+      await page.getByRole("button", { name: "Open investigation" }).click();
       await form.waitFor({ state: "detached" });
       const [only, ...others] = await agents();
       assert.equal(others.length, 0);
@@ -648,15 +669,27 @@ try {
       await page.goto(`${origin}/#agents`);
       await page.reload();
       await open("northwind/invoices");
+      await form.getByLabel("Run on", { exact: true }).selectOption("now");
       await start.click();
-      await form.getByText("Lux did not answer. Try again.").waitFor();
+      await retrySave.waitFor();
+      await page.locator(".agent-create header a").click();
+      await form.waitFor({ state: "detached" });
+      await open("northwind/invoices");
+      await form
+        .getByRole("button", { name: "Limits and permissions" })
+        .click();
       await form.getByLabel("Cost limit (USD)").fill("9");
       await start.click();
-      await form
-        .getByText(/^Lux already saved this investigation when you tried/)
-        .waitFor();
+      const recovered = form.filter({
+        has: page.getByRole("heading", { name: "Investigation saved" }),
+      });
+      await recovered.getByText("9.00", { exact: true }).waitFor();
       assert.equal((await agents()).length, 2);
-      await form.getByRole("button", { name: "Cancel" }).click();
+      await page
+        .getByRole("link", { name: "Agents", exact: true })
+        .first()
+        .click();
+      await form.waitFor({ state: "detached" });
 
       // An app is not a page on GitHub.
       const invoices = (await agents()).find(
@@ -798,5 +831,6 @@ try {
 } finally {
   github.restore();
   await app.close();
+  await storage.close();
   await f.close();
 }

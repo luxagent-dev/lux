@@ -1,7 +1,9 @@
+import { SettingRoot } from "./ui";
 import { useEffect, useMemo, useState } from "react";
-import { Dialog } from "@cloudflare/kumo/components/dialog";
+
 import { Button } from "./arc/button.tsx";
-import { DialogFrame, SpendMeter } from "./ui.tsx";
+import { SpendMeter } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 import {
   relativeDate,
   waitingRuns,
@@ -73,7 +75,7 @@ export function ActivityDialog({
     .filter((value): value is number => !!value && value > Date.now())
     .sort((a, b) => a - b)[0];
   return (
-    <Dialog.Root open onOpenChange={(open) => !open && close()}>
+    <SettingRoot open onOpenChange={(open) => !open && close()}>
       <DialogFrame
         id="activity"
         title="Last 30 days"
@@ -109,7 +111,7 @@ export function ActivityDialog({
           ) : null}
         </div>
       </DialogFrame>
-    </Dialog.Root>
+    </SettingRoot>
   );
 }
 

@@ -174,3 +174,69 @@ test(
     );
   },
 );
+
+test("repair progress keeps draft work separate from deployment and verification", async () => {
+  const { repairProgress } = await import("../src/finding-repair-progress.ts");
+  const attempt = {
+    id: "one",
+    state: "running" as const,
+    publishing: false,
+    commit: null,
+    recorded: true,
+    verification: null,
+    pull: null,
+    head: null,
+  };
+  assert.equal(
+    repairProgress({ ...attempt, state: "queued" }, undefined),
+    "queued",
+  );
+  assert.equal(repairProgress(attempt, undefined), "drafting");
+  assert.equal(
+    repairProgress({ ...attempt, state: "failed" }, undefined),
+    "failed",
+  );
+  assert.equal(
+    repairProgress({ ...attempt, publishing: true }, undefined),
+    "publishing",
+  );
+  const published = { ...attempt, state: "completed" as const, commit: "a" };
+  assert.equal(repairProgress(published, undefined), "review");
+  // Without a review record there is nothing to review in Lux.
+  assert.equal(
+    repairProgress({ ...published, recorded: false }, undefined),
+    undefined,
+  );
+  assert.equal(
+    repairProgress({ ...published, head: "b" }, undefined),
+    "changed",
+  );
+  assert.equal(
+    repairProgress({ ...published, pull: "closed" }, undefined),
+    "closed",
+  );
+  const merged = { ...published, pull: "merged" as const };
+  const request = {
+    requestedAt: "now",
+    requestedBy: "lux",
+    mergedRevision: "a",
+  };
+  assert.equal(repairProgress(merged, undefined), "merged");
+  assert.equal(repairProgress(merged, request), "deployment");
+  assert.equal(
+    repairProgress(merged, { ...request, autoCheckedAt: "now" }),
+    "verifying",
+  );
+  assert.equal(
+    repairProgress(merged, { ...request, checkUnavailable: true }),
+    "unverified",
+  );
+  assert.equal(
+    repairProgress(merged, { ...request, outcome: "still_broken" }),
+    "still_broken",
+  );
+  assert.equal(
+    repairProgress(merged, { ...request, outcome: "passed" }),
+    undefined,
+  );
+});

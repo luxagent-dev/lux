@@ -9,8 +9,11 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
-import { SeverityMark } from "../../web/severity-mark.tsx";
-import { levelOf } from "./severity-level.ts";
+import { Readout } from "../../web/uiarc/animated-counter/animated-counter";
+import { navigationItems } from "../../web/navigation-items.ts";
+import { BugIcon, SettingsIcon, SidebarIcon } from "../../web/icons.tsx";
+import { InboxRow } from "./console-inbox.tsx";
+import type { Search } from "./console-details.tsx";
 import {
   consoleDemo,
   findings as FINDINGS,
@@ -28,22 +31,25 @@ import type {
 } from "./content/types.ts";
 import { takeAskedView, VIEW_EVENT } from "./action-link.tsx";
 import { Chips, Filter, type FilterGroup } from "./console-filter.tsx";
-import { FindingPane, FixPane } from "./console-finding.tsx";
-import { Menu, MenuChoices, MenuItem, MenuLine } from "./console-menu.tsx";
+import type { ReviewTab } from "./console-review.tsx";
+import { FindingPane } from "./console-finding.tsx";
+import {
+  Menu,
+  MenuChoices,
+  MenuItem,
+  MenuLine,
+  Submenu,
+} from "./console-menu.tsx";
 import {
   Button,
-  FixRow,
-  Group,
   outcome,
   pending,
-  RunRow,
-  ListMark,
   stateOf,
   type ConsoleState,
   type Place,
 } from "./console-parts.tsx";
 import type { Prefs } from "./console-settings.tsx";
-import { Icon, type IconName } from "./icons.tsx";
+import { Icon } from "./icons.tsx";
 import { useOnScreen } from "./motion.tsx";
 
 /* Not needed for the first look: runs and search come once the console is in view, the rest when it is opened. */
@@ -54,19 +60,22 @@ const settings = () => import("./console-settings.tsx");
 const newProject = () => import("./console-project.tsx");
 type Load<T extends () => Promise<unknown>> = Awaited<ReturnType<T>> | null;
 
-const VIEWS: { id: string; name: string; icon: IconName }[] = [
-  { id: "findings", name: "Findings", icon: "bug" },
-  { id: "agents", name: "Agents", icon: "bolt" },
-  { id: "reviews", name: "Reviews", icon: "pull" },
-  { id: "runs", name: "Runs", icon: "clock" },
+const phoneTabs = [
+  ...navigationItems,
+  { path: "settings", label: "Settings", icon: SettingsIcon },
 ];
 const TYPES = {
   name: "Severity",
   options: ["Critical", "High", "Medium", "Low"],
 };
 const RUN_FILTERS = [
-  { name: "Show", options: ["Found bugs", "Did not finish"] },
+  { name: "Type", options: ["Scan", "Verify"] },
+  {
+    name: "Outcome",
+    options: ["Bugs found", "No bugs found", "Fix verified", "Did not finish"],
+  },
 ];
+const READ = FINDINGS.slice(3).map((f) => f.id);
 const START = Object.fromEntries(
   FINDINGS.map((f) => [f.id, f.status]),
 ) as Record<string, FindingStatus>;
@@ -74,15 +83,18 @@ const FIXES = Object.fromEntries(
   FINDINGS.flatMap((f) => (f.fix ? [[f.id, f.fix.state]] : [])),
 ) as Record<string, FixState>;
 
+const groups = [...new Set(settingsPages.map((p) => p.group))];
+
 const tool =
-  "flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-[0.4375rem] text-[#9a9a9a] transition-colors hover:bg-white/[0.06] hover:text-white max-lg:size-10";
+  "flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-[0.4375rem] text-[#a4a4a2] transition-colors hover:bg-white/[0.035] hover:text-white max-lg:size-11";
 const navRow =
   "flex h-[2rem] w-full cursor-pointer items-center gap-[0.625rem] rounded-[0.4375rem] px-2 text-left transition-colors duration-100 focus-visible:-outline-offset-2";
 const navLook = (on: boolean) =>
   on
     ? "bg-white/[0.07] text-white"
     : "text-[#a4a4a2] hover:bg-white/[0.035] hover:text-white";
-const bar = "flex h-12 shrink-0 items-center gap-2 border-b border-line px-4";
+const bar =
+  "flex h-12 lg:h-11 shrink-0 items-center gap-2 border-b border-line px-4";
 
 /** From this width the inbox shows its list and the open finding side by side. */
 const isWide = () => window.matchMedia("(min-width: 1024px)").matches;
@@ -137,13 +149,21 @@ export function ConsoleDemo() {
   const [now, setNow] = useState(0);
   /** Chosen in the filter menu of the inbox, or of the runs. */
   const [picked, setPicked] = useState<string[]>([]);
+  const [reviewTab, setReviewTab] = useState<ReviewTab>("Fixes");
   const [runQuery, setRunQuery] = useState("");
   const [runProject, setRunProject] = useState("");
   const [projects, setProjects] = useState<Project[]>(consoleDemo.projects);
   const [workspace, setWorkspace] = useState<string>(consoleDemo.workspace);
   const [prefs, setPrefs] = useState<Prefs | null>(null);
   const [projectsOpen, setProjectsOpen] = useState(true);
-  const [searching, setSearching] = useState(false);
+  const [searchOptions, setSearchOptions] = useState<Search>({
+    type: "all",
+    query: "",
+    projects: [],
+  });
+  const [collapsed, setCollapsed] = useState(false);
+  const [read, setRead] = useState(READ);
+  const [reasons, setReasons] = useState<Record<string, string>>({});
   const [started, setStarted] = useState<"no" | "running" | "done">("no");
   const [live, setLive] = useState(true);
   const [said, setSaid] = useState("");
@@ -171,17 +191,74 @@ export function ConsoleDemo() {
     fromLink?: boolean;
   } | null>(null);
   const tops = useRef<Record<Place, number>>({});
-  const opener = useRef<HTMLElement | null>(null);
+  const searching = view === "search";
+  const inbox = useRef<HTMLUListElement>(null);
+  const [preview, setPreview] = useState(true);
+  const snapshot = useCallback(
+    () => ({
+      trail,
+      picked,
+      runProject,
+      runQuery,
+      searchOptions,
+      preview,
+      scroll: main.current?.scrollTop,
+      list: inbox.current?.scrollTop,
+    }),
+    [trail, picked, runProject, runQuery, searchOptions, preview],
+  );
+
+  // Leave the page URL and document scrolling to the browser. Preserve Next's own history fields.
+  const navigate = useCallback(
+    (next: Stop[], replace = false) => {
+      const here = snapshot();
+      const entry = { ...history.state, consoleView: here };
+      if (!replace) history.replaceState(entry, "");
+      setPreview(false);
+      const state = {
+        ...entry,
+        consoleView: {
+          ...here,
+          trail: next,
+          preview: false,
+          scroll: 0,
+          list: 0,
+        },
+      };
+      if (replace) history.replaceState(state, "");
+      else history.pushState(state, "");
+      setTrail(next);
+    },
+    [snapshot],
+  );
+  useEffect(() => {
+    const restore = (e: PopStateEvent) => {
+      const saved: ReturnType<typeof snapshot> | undefined =
+        e.state?.consoleView;
+      if (!saved) return;
+      setPreview(saved.preview);
+      setPicked(saved.picked);
+      setSearchOptions(saved.searchOptions);
+      setRunProject(saved.runProject);
+      setRunQuery(saved.runQuery);
+      setCreating(false);
+      moved.current = { row: id, top: saved.scroll, fromLink: true };
+      setTrail(saved.trail);
+      requestAnimationFrame(() => {
+        if (inbox.current) inbox.current.scrollTop = saved.list ?? 0;
+      });
+    };
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, [id]);
 
   const remember = useCallback(() => {
     if (main.current) tops.current[place] = main.current.scrollTop;
-    setSearching(false);
-    opener.current = null;
   }, [place]);
   const go = useCallback(
-    (to: Place) => {
+    (to: Place, only?: string) => {
       remember();
-      if (to === place) return;
+      if (to === place && !only) return;
       moved.current = {};
       const [kind, item] = to.split("/");
       const within =
@@ -191,33 +268,42 @@ export function ConsoleDemo() {
             ? AGENTS.find((a) => a.id === item)?.project
             : FINDINGS.find((f) => f.id === item)?.project;
       // a project stays open only for what is inside it, and behind the settings
-      setTrail((t) => [
-        ...t.slice(-30),
+      navigate([
+        ...trail.slice(-30),
         {
           place: to,
-          only: kind === "settings" || within === project ? project : null,
+          only:
+            only ??
+            (kind === "settings" || within === project ? project : null),
         },
       ]);
     },
-    [place, project, remember],
+    [place, project, remember, trail, navigate],
   );
   const back = useCallback(() => {
     remember();
+    if (
+      trail.length > 1 &&
+      history.state?.consoleView?.trail.length === trail.length
+    ) {
+      history.back();
+      return;
+    }
     const to =
       trail.length > 1
         ? trail[trail.length - 2]!
         : { place: view, only: project };
     moved.current = { row: id, top: tops.current[to.place] };
-    setTrail((t) => (t.length > 1 ? t.slice(0, -1) : [to]));
-  }, [id, project, remember, trail, view]);
+    navigate(trail.length > 1 ? trail.slice(0, -1) : [to], true);
+  }, [id, project, remember, trail, view, navigate]);
   /** Another finding in the open pane, without a step to go back through. */
   const swap = (fid: string, keep: boolean) => {
     if (fid === id) return;
     moved.current = { keep };
-    setTrail((t) => [
-      ...t.slice(0, -1),
-      { place: `findings/${fid}`, only: project },
-    ]);
+    navigate(
+      [...trail.slice(0, -1), { place: `findings/${fid}`, only: project }],
+      Boolean(id),
+    );
   };
   /** From the sidebar: a fresh start for that view, and focus stays on the sidebar. */
   const visit = (to: Place, only: string | null = null) => {
@@ -225,14 +311,14 @@ export function ConsoleDemo() {
     setPicked([]);
     setRunQuery("");
     setRunProject("");
-    if (to !== place) moved.current = { keep: true };
-    setTrail([{ place: to, only }]);
+    moved.current = { keep: isWide() };
+    navigate([{ place: to, only }]);
   };
 
   // Links elsewhere on the page can open a place in the console.
   useEffect(() => {
     const open = (to: Place, fromLink: boolean) => {
-      setSearching(false);
+      setPreview(false);
       setPicked([]);
       setRunQuery("");
       setRunProject("");
@@ -283,12 +369,16 @@ export function ConsoleDemo() {
         ? agentViews().then(setCrew)
         : to === "settings"
           ? settings().then(setSetup)
-          : to === "runs" && place.includes("/")
+          : to === "runs" || to === "reviews"
             ? details().then(setInner)
             : null;
-    if (load) void load.then(() => requestAnimationFrame(arrive));
+    if (load)
+      void load.then(() => {
+        setNow((at) => at || Date.now());
+        requestAnimationFrame(arrive);
+      });
     else arrive();
-  }, [place]);
+  }, [place, trail]);
 
   useEffect(() => {
     if (!onScreen) return;
@@ -298,12 +388,12 @@ export function ConsoleDemo() {
       setInner(loaded);
     });
   }, [onScreen]);
-  // one run is under way when the page opens, and finishes in its own row
+  // one run is under way, and finishes while someone looks at it
   useEffect(() => {
-    if (!onScreen || !live) return;
+    if (!live || !["agents", "runs"].includes(view)) return;
     const timer = window.setTimeout(() => setLive(false), 14000);
     return () => clearTimeout(timer);
-  }, [onScreen, live]);
+  }, [view, live]);
   useEffect(() => {
     if (started !== "running") return;
     const timer = window.setTimeout(() => {
@@ -328,7 +418,12 @@ export function ConsoleDemo() {
     status: status[f.id]!,
     age: nightly?.findings.includes(f.id) ? nightly.when : f.age,
     // moved by hand, it is no longer closed for the reason Lux gave
-    closed: status[f.id] === f.status ? f.closed : undefined,
+    closed:
+      status[f.id] === "invalid" && reasons[f.id]
+        ? `Not a bug: ${reasons[f.id]}`
+        : status[f.id] === f.status
+          ? f.closed
+          : undefined,
     fix: f.fix && { ...f.fix, state: fixes[f.id]! },
   }));
   const drafts = findings.filter((f): f is Fixed => Boolean(f.fix));
@@ -345,11 +440,19 @@ export function ConsoleDemo() {
       (!project || f.project === project),
   );
   /** The list holds what is open. A project shows everything found in it. */
-  const list = project ? matching : matching.filter((f) => pending(f.status));
+  const list = project
+    ? matching
+    : matching.filter((f) => pending(f.status) !== picked.includes("Done"));
 
   const chosen = findings.find((f) => f.id === id);
-  /** Beside the list there is always one open: the chosen one, or the first. */
-  const shown = chosen ?? list[0];
+  // Keep the homepage story open on first paint. Returning to Findings opens the inbox.
+  const shown = chosen ?? (preview ? list[0] : undefined);
+  const unread = open.filter((f) => !read.includes(f.id)).length;
+  const reading = view === "findings" ? shown?.id : undefined;
+  useEffect(() => {
+    if (!reading || (!id && !isWide())) return;
+    setRead((old) => (old.includes(reading) ? old : [...old, reading]));
+  }, [reading, id]);
   const at = list.findIndex((f) => f.id === shown?.id);
 
   /** The button that was pressed may be gone, so focus waits at the title. */
@@ -365,15 +468,22 @@ export function ConsoleDemo() {
     });
   /** Out of the list, and on to the next one that is open. */
   const leave = (fid: string) => {
-    if (view !== "findings" || shown?.id !== fid || project) return;
+    if (
+      view !== "findings" ||
+      shown?.id !== fid ||
+      project ||
+      picked.includes("Done")
+    )
+      return;
     const at = list.findIndex((f) => f.id === fid);
     const rest = [...list.slice(at + 1), ...list.slice(0, Math.max(at, 0))];
     moved.current = {};
-    setTrail(
+    navigate(
       (rest.length
         ? ["findings", `findings/${rest[0]!.id}`]
         : ["findings"]
       ).map((p) => ({ place: p, only: project })),
+      true,
     );
   };
   const say = (text: string) => {
@@ -395,6 +505,7 @@ export function ConsoleDemo() {
   const paneOpen =
     (view === "findings" || view === "reviews") && Boolean(chosen);
 
+  const newRun = RUNS.find((r) => r.id === consoleDemo.newRun) as Run;
   const app: ConsoleState = {
     notice,
     Diffs: fix?.Diffs,
@@ -412,7 +523,8 @@ export function ConsoleDemo() {
       if (started === "no") setStarted("running");
       go(`runs/${newRun.id}`);
     },
-    move: (fid, to) => {
+    move: (fid, to, reason) => {
+      if (reason) setReasons((all) => ({ ...all, [fid]: reason }));
       if (status[fid] === to) return;
       setStatuses((all) => ({ ...all, [fid]: to }));
       setWaiting((all) => all.filter((x) => x !== fid));
@@ -439,7 +551,9 @@ export function ConsoleDemo() {
           ? `Merged pull request ${pr} to main`
           : to === "closed"
             ? `Closed pull request ${pr}`
-            : "Changes requested",
+            : to === "ready"
+              ? `Pull request ${pr} is ready for review`
+              : "Changes requested",
       );
       catchFocus();
     },
@@ -448,6 +562,17 @@ export function ConsoleDemo() {
     workspace,
     rename: setWorkspace,
     say,
+    now,
+    started: (r) =>
+      r.when === "now"
+        ? "Just now"
+        : dateOf(r, now).toLocaleString("en-US", {
+            month: "short",
+            day: "numeric",
+            hour: "numeric",
+            minute: "2-digit",
+          }),
+    runnable: newRun.agent,
   };
 
   const startProject = () => {
@@ -457,6 +582,8 @@ export function ConsoleDemo() {
 
   const reset = () => {
     setStatuses(START);
+    setRead(READ);
+    setReasons({});
     setStarted("no");
     setFixes(FIXES);
     setWaiting([]);
@@ -478,9 +605,9 @@ export function ConsoleDemo() {
     .filter(
       (r) =>
         (!runProject || r.project === runProject) &&
-        (!picked.length ||
-          (picked.includes("Found bugs") && r.findings.length > 0) ||
-          (picked.includes("Did not finish") && r.stopped)) &&
+        (!inner ||
+          (any(RUN_FILTERS[0]!.options, inner.typeOf(r)) &&
+            any(RUN_FILTERS[1]!.options, inner.outcomeOf(r)))) &&
         `${r.pr ?? ""} ${r.tested} ${r.title} ${outcome(r, findings, running(r)).text}`
           .toLowerCase()
           .includes(needle),
@@ -490,20 +617,13 @@ export function ConsoleDemo() {
     days.set(day, [...(days.get(day) ?? []), r]);
   }
   const run = runs.find((r) => r.id === id);
-  const newRun = RUNS.find((r) => r.id === consoleDemo.newRun) as Run;
-  const viewName = VIEWS.find((v) => v.id === view)?.name ?? "";
-  const crumb =
-    view === "reviews"
-      ? chosen?.fix?.pr
-      : (run?.pr ?? run?.title ?? AGENTS.find((a) => a.id === id)?.name);
 
   const search = () => {
-    opener.current = document.activeElement as HTMLElement;
-    setSearching(true);
-  };
-  const close = () => {
-    setSearching(false);
-    opener.current?.focus({ preventScroll: true });
+    if (searching)
+      frame.current
+        ?.querySelector<HTMLInputElement>('[role="search"] input')
+        ?.focus();
+    else go("search");
   };
 
   const pick = (e: MouseEvent, fid: string) => {
@@ -527,8 +647,21 @@ export function ConsoleDemo() {
     const target = e.target as HTMLElement;
     // menus open outside the console and look after their own keys
     if (!frame.current?.contains(target)) return;
+    const typing = target.matches("input,textarea,select,[contenteditable]");
+    if (
+      !typing &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      !e.altKey &&
+      (e.key === "/" || (e.key === "[" && isWide()))
+    ) {
+      e.preventDefault();
+      if (e.key === "/") search();
+      else setCollapsed((c) => !c);
+      return;
+    }
     if (e.key === "Escape") {
-      if (searching) close();
+      if (searching) back();
       else if (trail.length > 1 || (id && (view !== "findings" || !isWide())))
         back();
       else if (shown)
@@ -537,7 +670,13 @@ export function ConsoleDemo() {
           ?.focus({ preventScroll: true });
       return;
     }
-    if (searching || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
+    if (
+      searching ||
+      typing ||
+      target.hasAttribute("data-finding-status") ||
+      (e.key !== "ArrowDown" && e.key !== "ArrowUp")
+    )
+      return;
     // with the finding's title focused, the arrows still move through the inbox
     const inbox =
       view === "findings" &&
@@ -566,7 +705,10 @@ export function ConsoleDemo() {
             )
       ]!;
     next.focus({ preventScroll: Boolean(inbox) });
-    if (inbox && next.dataset.row) swap(next.dataset.row, true);
+    if (inbox && next.dataset.row) {
+      next.scrollIntoView({ block: "nearest", behavior: "instant" });
+      swap(next.dataset.row, true);
+    }
   };
 
   const toggle = (option: string) =>
@@ -574,7 +716,12 @@ export function ConsoleDemo() {
       p.includes(option) ? p.filter((x) => x !== option) : [...p, option],
     );
   const filter = (groups: FilterGroup[]) => (
-    <Filter groups={groups} picked={picked} onPick={toggle} />
+    <Filter
+      label={view === "findings" ? "Filter and view" : "Filter"}
+      groups={groups}
+      picked={picked}
+      onPick={toggle}
+    />
   );
   const clear = () => {
     setPicked([]);
@@ -678,6 +825,49 @@ export function ConsoleDemo() {
     </>
   );
 
+  const runTools = (
+    <>
+      <label className="flex h-[2.125rem] w-full cursor-text items-center gap-2 rounded-[0.5rem] border border-white/[0.1] px-3 text-[#858585] transition-colors focus-within:border-white/[0.4] hover:border-white/[0.18] max-lg:h-11 sm:mr-auto sm:w-[18rem]">
+        {runSearch}
+      </label>
+      <Menu
+        label="Project"
+        className="min-w-[13.5rem]"
+        trigger={
+          <button
+            type="button"
+            aria-label={`Project: ${runProject || "All projects"}`}
+            className="flex h-[2.125rem] min-w-[9.5rem] cursor-pointer items-center justify-between gap-2 whitespace-nowrap rounded-[0.5rem] border border-white/[0.1] px-3 text-[#a4a4a2] transition-colors hover:border-white/[0.22] hover:text-white max-lg:h-11"
+          >
+            {runProject || "All projects"}
+            <Icon name="open" className="size-[0.875rem] text-[#858585]" />
+          </button>
+        }
+      >
+        <MenuChoices
+          value={runProject}
+          onChange={setRunProject}
+          choices={[
+            {
+              value: "",
+              name: "All projects",
+              icon: "all",
+              count: runs.length,
+            },
+            ...names.map((p) => ({
+              value: p,
+              name: p,
+              icon: "folder" as const,
+              count: runs.filter((r) => r.project === p).length,
+            })),
+          ]}
+        />
+      </Menu>
+      {filter(RUN_FILTERS)}
+      <Chips picked={picked} onRemove={toggle} bare />
+    </>
+  );
+
   /** A project that was just added has nothing to show, and says so. */
   const noRuns = (name: string) => (
     <div className="px-4 py-5 leading-[1.5]">
@@ -692,18 +882,70 @@ export function ConsoleDemo() {
   const inSettings = view === "settings";
 
   let body: ReactNode;
-  if (inSettings)
+  if (searching)
+    body = inner && (
+      <inner.SearchPage
+        app={app}
+        search={searchOptions}
+        change={setSearchOptions}
+        openProject={(p) => go("findings", p)}
+        read={read}
+      />
+    );
+  else if (inSettings)
     body = (
       <>
         <div className={`${bar} lg:hidden`}>
           {backButton}
-          <p className="font-medium text-[#ededeb]">Settings</p>
+          {id ? (
+            <Menu
+              label="Settings"
+              align="start"
+              className="min-w-[15rem]"
+              trigger={
+                <button
+                  type="button"
+                  className="flex h-11 min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 px-2 font-medium text-[#ededeb]"
+                >
+                  {settingsPages.find((p) => p.id === id)?.name}
+                  <Icon name="open" className="size-4 text-[#858585]" />
+                </button>
+              }
+            >
+              <MenuChoices
+                value={id}
+                onChange={openSettings}
+                choices={settingsPages.map((p) => ({
+                  value: p.id,
+                  name: p.name,
+                }))}
+              />
+            </Menu>
+          ) : (
+            <p className="font-medium text-[#ededeb]">Settings</p>
+          )}
         </div>
+        <p className={`${bar} gap-2 px-6 text-[#858585] max-lg:hidden`}>
+          Settings <span aria-hidden="true">/</span>
+          {settingsPages.find((p) => p.id === (id ?? "workspace"))?.group}
+          <span aria-hidden="true">/</span>
+          <span className="text-[#ededeb]">{workspace}</span>
+        </p>
         {!id && (
           <ul className="lg:hidden">
             {settingsPages.map((p) => (
               <li key={p.id}>{settingsLink(p)}</li>
             ))}
+            <li>
+              <button
+                type="button"
+                onClick={startProject}
+                className="flex h-12 w-full cursor-pointer items-center gap-[0.625rem] px-4 text-left text-[#a4a4a2] transition-colors hover:text-white"
+              >
+                <Icon name="add" className="size-[1.0625rem] shrink-0" />
+                Add repository
+              </button>
+            </li>
           </ul>
         )}
         <div
@@ -739,7 +981,7 @@ export function ConsoleDemo() {
     );
   else if (view === "findings")
     body = (
-      <div className="min-h-0 flex-1 lg:grid lg:grid-cols-[minmax(22.5em,1fr)_minmax(0,2fr)]">
+      <div className="min-h-0 flex-1 lg:grid lg:grid-cols-[min(40%,27rem)_minmax(0,1fr)]">
         <div
           className={`flex min-h-0 min-w-0 flex-col border-line lg:border-r ${id ? "max-lg:hidden" : ""}`}
         >
@@ -752,48 +994,32 @@ export function ConsoleDemo() {
               {project ?? "Findings"}
             </h3>
             {filter(
-              project ? [TYPES] : [TYPES, { name: "Project", options: names }],
+              project
+                ? [TYPES]
+                : [
+                    { name: "Show", toggle: ["Open", "Done"] },
+                    TYPES,
+                    { name: "Project", options: names },
+                  ],
             )}
           </div>
           <Chips picked={picked} onRemove={toggle} />
           <ul
+            ref={inbox}
             data-inbox
             data-keys
             className="console-main min-h-0 flex-1 lg:overflow-y-auto"
           >
-            {list.map((f) => {
-              const on = shown?.id === f.id;
-              return (
-                <li key={f.id}>
-                  <button
-                    type="button"
-                    data-row={f.id}
-                    aria-current={on ? "true" : undefined}
-                    onClick={(e) => pick(e, f.id)}
-                    className={`grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-1 border-b border-white/[0.05] py-3 pl-6 pr-4 text-left transition-colors duration-100 focus-visible:-outline-offset-2 ${
-                      on ? "lg:bg-white/[0.07]" : "hover:bg-white/[0.035]"
-                    }`}
-                  >
-                    <span
-                      className={`leading-5 ${on ? "lg:text-white" : ""} text-[#ededeb]`}
-                    >
-                      {f.title}
-                    </span>
-                    <ListMark
-                      status={f.status}
-                      checking={waiting.includes(f.id)}
-                    />
-                    <span className="flex min-w-0 items-center gap-2 text-[max(0.75rem,12px)] leading-4 text-[#858585]">
-                      <SeverityMark level={levelOf(f.severity)} />
-                      <span className="truncate">{f.page}</span>
-                    </span>
-                    <span className="text-right text-[max(0.75rem,12px)] leading-4 tabular-nums text-[#858585]">
-                      {f.age}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
+            {list.map((f) => (
+              <InboxRow
+                key={f.id}
+                finding={f}
+                unread={!read.includes(f.id)}
+                active={shown?.id === f.id}
+                checking={waiting.includes(f.id)}
+                onPick={(e) => pick(e, f.id)}
+              />
+            ))}
           </ul>
           {!list.length && (
             <div className={open.length ? "" : "lg:hidden"}>{nothing}</div>
@@ -803,22 +1029,39 @@ export function ConsoleDemo() {
           className={`flex min-h-0 min-w-0 flex-col ${id ? "" : "max-lg:hidden"}`}
         >
           {shown && (
-            <div className={`${bar} lg:pl-7`}>
-              <span className={trail.length > 1 ? "" : "lg:hidden"}>
-                {backButton}
-              </span>
-              <p className="flex items-center gap-[0.4375rem] whitespace-nowrap text-[#858585]">
+            <div
+              className={`${bar} @container !gap-1 !px-2 lg:!px-4 text-[max(0.8125rem,13px)]`}
+            >
+              <button
+                type="button"
+                onClick={back}
+                aria-label="Findings"
+                className="flex h-11 min-w-11 shrink-0 cursor-pointer items-center text-[#a4a4a2] hover:text-white lg:hidden"
+              >
+                <Icon name="back" className="size-4" />
+                Findings
+              </button>
+              <span className="truncate text-[#858585] max-lg:hidden">
                 {shown.project}
-                <Icon
-                  name="chevron"
-                  className="size-[0.8125rem] text-[#5e5e5e]"
-                />
-                <span className="font-medium text-[#ededeb]">{shown.page}</span>
-              </p>
+              </span>
+              <Icon
+                name="chevron"
+                className="size-4 shrink-0 text-[#858585] @max-[18rem]:hidden"
+              />
+              <span className="truncate font-medium text-[#ededeb] @max-[18rem]:hidden">
+                <span className="sm:hidden">
+                  {shown.page.split("/").at(-1)}
+                </span>
+                <span className="max-sm:hidden">{shown.page}</span>
+              </span>
+              <span className="ml-2 text-[#858585] max-lg:hidden">
+                {shown.id}
+              </span>
               {at >= 0 && (
-                <div className="ml-auto flex items-center max-lg:hidden">
-                  <span className="mr-2 whitespace-nowrap tabular-nums text-[#858585]">
-                    {at + 1} of {list.length}
+                <div className="ml-auto flex shrink-0 items-center">
+                  <span className="mr-1 whitespace-nowrap tabular-nums text-[#858585]">
+                    <Readout value={at + 1} /> of{" "}
+                    <Readout value={list.length} />
                   </span>
                   {[-1, 1].map((step) => (
                     <button
@@ -847,8 +1090,15 @@ export function ConsoleDemo() {
           >
             {shown ? (
               <FindingPane key={shown.id} finding={shown} app={app} />
+            ) : !open.length ? (
+              nothing
             ) : (
-              !open.length && nothing
+              <div className="flex h-full flex-col items-center justify-center gap-4 text-[#858585]">
+                <BugIcon size={72} strokeWidth={0.4} />
+                <span>
+                  {unread} unread {unread === 1 ? "finding" : "findings"}
+                </span>
+              </div>
             )}
           </div>
         </div>
@@ -858,8 +1108,8 @@ export function ConsoleDemo() {
     let rows: ReactNode = null; // the inner screens may still be on their way
     if (id) {
       const fix = drafts.find((f) => f.id === id);
-      if (view === "reviews" && fix)
-        rows = <FixPane key={id} finding={fix} app={app} />;
+      if (inner && view === "reviews" && fix)
+        rows = <inner.FixPane key={id} finding={fix} app={app} />;
       else if (inner && run)
         rows = <inner.RunView key={id} run={run} app={app} />;
       else if (crew && view === "agents")
@@ -867,131 +1117,41 @@ export function ConsoleDemo() {
     } else if (view === "agents")
       rows = crew && <crew.AgentsView app={app} only={project} />;
     else if (view === "runs")
-      rows = days.size
-        ? [...days].map(([day, some]) => (
-            <Group key={day} title={day}>
-              {some.map((r) => (
-                <RunRow
-                  key={r.id}
-                  run={r}
-                  findings={findings}
-                  running={running(r)}
-                  time={r.when === "now" && !r.live ? "now" : clock(r.date)}
-                  go={go}
-                />
-              ))}
-            </Group>
-          ))
-        : !runProject || runs.some((r) => r.project === runProject)
-          ? empty("No run matches.")
-          : noRuns(runProject);
-    else {
-      // a pull request stands where its latest commit does
-      const pulls = runs.filter(
-        (r, i) => r.pr && runs.findIndex((x) => x.pr === r.pr) === i,
+      rows = inner && (
+        <inner.RunsView
+          app={app}
+          tools={runTools}
+          empty={
+            !runProject || runs.some((r) => r.project === runProject)
+              ? empty("No run matches.")
+              : noRuns(runProject)
+          }
+          days={[...days].map(([day, some]) => [
+            day,
+            some.map((run) => ({
+              run,
+              time: run.when === "now" && !run.live ? "now" : clock(run.date),
+            })),
+          ])}
+        />
       );
-      rows = (
-        <>
-          <Group title="Fixes" count={drafts.length}>
-            {drafts.map((f) => (
-              <FixRow key={f.id} finding={f} go={go} />
-            ))}
-          </Group>
-          <Group title="Tests" count={pulls.length}>
-            {pulls.map((r) => (
-              <RunRow
-                key={r.id}
-                run={r}
-                findings={findings}
-                running={running(r)}
-                time={r.when}
-                go={go}
-              />
-            ))}
-          </Group>
-        </>
+    else
+      rows = inner && (
+        <inner.ReviewsView app={app} tab={reviewTab} onTab={setReviewTab} />
       );
-    }
     body = (
       <>
-        <div className={`${bar} ${id ? "lg:pl-7" : ""}`}>
-          {id && backButton}
-          {crumb ? (
-            <p className="flex items-center gap-[0.4375rem] whitespace-nowrap">
-              <button
-                type="button"
-                onClick={() => go(view)}
-                className="cursor-pointer rounded-[0.25rem] text-[#a4a4a2] transition-colors hover:text-white"
-              >
-                {viewName}
-              </button>
-              <Icon
-                name="chevron"
-                className="size-[0.8125rem] text-[#5e5e5e]"
-              />
-              <span className="font-medium text-[#ededeb]">{crumb}</span>
-            </p>
-          ) : (
-            <h3
-              data-title
-              tabIndex={-1}
-              className="font-ui font-medium text-[#ededeb] outline-none"
+        {id && (
+          <div className={`${bar} lg:pl-6`}>
+            <button
+              type="button"
+              onClick={back}
+              className="flex h-11 cursor-pointer items-center gap-1 text-[#a4a4a2] transition-colors hover:text-white lg:h-8"
             >
-              {viewName}
-            </h3>
-          )}
-          {!id && view === "runs" && (
-            <div className="ml-auto flex items-center gap-1">
-              <label className="flex h-8 w-[13rem] cursor-text items-center gap-2 rounded-[0.4375rem] px-2 text-[#9a9a9a] transition-colors focus-within:bg-white/[0.05] hover:bg-white/[0.05] max-sm:hidden">
-                {runSearch}
-              </label>
-              <Menu
-                label="Project"
-                className="min-w-[13.5rem]"
-                trigger={
-                  <button
-                    type="button"
-                    aria-label={`Project: ${runProject || "All projects"}`}
-                    className="flex h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[0.4375rem] px-2 text-[#b4b4b2] transition-colors hover:bg-white/[0.05] hover:text-white data-[state=open]:bg-white/[0.05] data-[state=open]:text-white max-lg:h-10"
-                  >
-                    {runProject || "All projects"}
-                    <Icon
-                      name="open"
-                      className="size-[0.875rem] text-[#8a8a8a]"
-                    />
-                  </button>
-                }
-              >
-                <MenuChoices
-                  value={runProject}
-                  onChange={setRunProject}
-                  choices={[
-                    {
-                      value: "",
-                      name: "All projects",
-                      icon: "all",
-                      count: runs.length,
-                    },
-                    ...names.map((p) => ({
-                      value: p,
-                      name: p,
-                      icon: "folder" as const,
-                      count: runs.filter((r) => r.project === p).length,
-                    })),
-                  ]}
-                />
-              </Menu>
-              {filter(RUN_FILTERS)}
-            </div>
-          )}
-        </div>
-        {!id && view === "runs" && (
-          <>
-            <label className="flex h-11 cursor-text items-center gap-2 border-b border-line px-4 text-[#9a9a9a] sm:hidden">
-              {runSearch}
-            </label>
-            <Chips picked={picked} onRemove={toggle} />
-          </>
+              <Icon name="back" className="size-4" />
+              All {view}
+            </button>
+          </div>
         )}
         <div
           ref={main}
@@ -1009,12 +1169,14 @@ export function ConsoleDemo() {
       ref={frame}
       id="console"
       onKeyDown={onKeyDown}
-      className="anchor relative isolate overflow-clip rounded-[1.25rem] border border-line-strong bg-card font-ui text-[max(0.9375rem,13px)] text-[#c4c4c2] lg:grid lg:h-[47.25rem] lg:grid-cols-[13.5rem_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)]"
+      className={`anchor relative isolate flex max-lg:[--tabs:4rem] min-h-[calc(100svh-6.5rem)] flex-col overflow-clip rounded-[1.25rem] border border-line-strong bg-card font-ui text-[max(0.9375rem,13px)] text-[#c4c4c2] lg:grid lg:min-h-0 lg:h-[49.25rem] lg:grid-rows-[minmax(0,1fr)] lg:bg-page lg:py-2 lg:pr-2 ${collapsed && !inSettings ? "lg:grid-cols-[4rem_minmax(0,1fr)]" : "lg:grid-cols-[13.5rem_minmax(0,1fr)]"}`}
     >
       <aside
-        className={`relative flex min-w-0 flex-col border-line max-lg:border-b lg:border-r lg:p-3 ${inSettings ? "lg:hidden" : ""}`}
+        className={`relative flex min-w-0 flex-col lg:px-3 ${inSettings ? "lg:hidden" : ""} ${paneOpen ? "max-lg:hidden" : ""}`}
       >
-        <div className="flex h-10 items-center max-lg:h-14 max-lg:px-3">
+        <div
+          className={`flex items-center max-lg:h-14 max-lg:px-3 ${collapsed ? "lg:flex-col" : "lg:h-12"}`}
+        >
           <Menu
             label={workspace}
             align="start"
@@ -1022,53 +1184,42 @@ export function ConsoleDemo() {
             trigger={
               <button
                 type="button"
-                className="mr-auto flex h-8 cursor-pointer items-center gap-2 rounded-[0.4375rem] px-[0.4375rem] font-medium text-[#ededeb] transition-colors hover:bg-white/[0.05] data-[state=open]:bg-white/[0.05] max-lg:h-10"
+                aria-label={workspace}
+                className={`mr-auto flex h-8 min-w-0 cursor-pointer items-center gap-2 rounded-[0.4375rem] px-[0.4375rem] font-medium text-[#ededeb] transition-colors hover:bg-white/[0.035] data-[state=open]:bg-white/[0.07] max-lg:h-11 ${collapsed ? "lg:mx-auto" : ""}`}
               >
                 <span
-                  className="flex size-5 items-center justify-center rounded-[0.3125rem] bg-cream text-[max(0.8125rem,12px)] font-[650] text-[#141414]"
+                  className="flex size-5 shrink-0 items-center justify-center rounded-[0.25rem] bg-cream text-[max(0.8125rem,12px)] font-[650] text-[#141414]"
                   aria-hidden="true"
                 >
                   {workspace[0]}
                 </span>
-                {workspace}
-                <Icon name="open" className="size-[0.875rem] text-[#8a8a8a]" />
+                <span className={`truncate ${collapsed ? "lg:hidden" : ""}`}>
+                  {workspace}
+                </span>
+                <Icon
+                  name="open"
+                  className={`size-[0.875rem] shrink-0 text-[#858585] ${collapsed ? "lg:hidden" : ""}`}
+                />
               </button>
             }
           >
-            <MenuItem
-              icon="settings"
-              onSelect={() => go("settings")}
-              className="lg:hidden"
-            >
-              Settings
+            <Submenu label="Preferences" className="max-lg:hidden">
+              <MenuItem onSelect={() => setCollapsed((c) => !c)}>
+                {collapsed ? "Expand sidebar" : "Collapse sidebar"}
+              </MenuItem>
+            </Submenu>
+            <MenuItem onSelect={() => go("settings/workspace")}>
+              Workspace settings
             </MenuItem>
-            <MenuItem icon="add" onSelect={startProject}>
-              Add project
-            </MenuItem>
-            <MenuItem icon="recheck" onSelect={reset}>
-              Refresh
-            </MenuItem>
-            <div className="max-lg:hidden">
-              <MenuLine />
-              <dl className="grid grid-cols-[1fr_auto] gap-y-1 px-2 py-1 text-[#8a8a8a]">
-                <dt>Move and open</dt>
-                <dd>↑ ↓ Enter</dd>
-                <dt>Go back</dt>
-                <dd>Esc</dd>
-                <dt>Search</dt>
-                <dd>⌘ K</dd>
-              </dl>
-            </div>
+            <MenuLine />
+            <Submenu label="Switch workspace">
+              <MenuChoices
+                value={workspace}
+                choices={[{ name: workspace, value: workspace }]}
+                onChange={() => visit("findings")}
+              />
+            </Submenu>
           </Menu>
-          <button
-            type="button"
-            aria-label="Search"
-            data-tip="Search ⌘K"
-            onClick={search}
-            className={`relative ${tool}`}
-          >
-            <Icon name="search" className="size-[1.0625rem]" />
-          </button>
           <Menu
             label="Run an agent"
             align="start"
@@ -1078,9 +1229,9 @@ export function ConsoleDemo() {
                 type="button"
                 aria-label="Run an agent"
                 data-tip="Run an agent"
-                className={`relative ${tool}`}
+                className={`relative ${tool} !rounded-full`}
               >
-                <Icon name="new" className="size-[1.0625rem]" />
+                <Icon name="add" className="size-[1.0625rem]" />
               </button>
             }
           >
@@ -1091,37 +1242,56 @@ export function ConsoleDemo() {
               {newRun.project}
             </MenuItem>
           </Menu>
+          <button
+            type="button"
+            aria-label="Search"
+            aria-keyshortcuts="/"
+            aria-current={searching ? "page" : undefined}
+            data-tip="Search"
+            onClick={search}
+            className={`relative ${tool} !rounded-full bg-white/[0.07]`}
+          >
+            <Icon name="search" className="size-[1.0625rem]" />
+          </button>
         </div>
         <nav
           data-keys
           aria-label="Console"
-          className="flex max-lg:gap-1 max-lg:px-3 max-lg:pb-2 lg:mt-3 lg:grow lg:flex-col lg:gap-px"
+          className="mt-2 flex grow flex-col gap-px max-lg:hidden"
         >
-          {VIEWS.map((v) => {
-            const on = view === v.id && !project;
+          {navigationItems.map(({ path, label, icon: Glyph }) => {
+            const on = view === path && !project;
             return (
               <button
-                key={v.id}
+                key={path}
                 type="button"
-                data-row={v.id}
+                data-row={path}
+                aria-label={label}
+                data-tip={collapsed ? label : undefined}
                 aria-current={on ? "page" : undefined}
-                onClick={() => visit(v.id)}
-                className={`${navRow} max-lg:h-10 max-lg:flex-1 max-lg:justify-center max-lg:gap-1.5 ${navLook(on)}`}
+                onClick={() => visit(path)}
+                className={`${navRow} ${navLook(on)} ${collapsed ? "justify-center" : ""}`}
               >
-                <Icon
-                  name={v.icon}
-                  className="size-[1.0625rem] shrink-0 max-sm:hidden"
-                />
-                {v.name}
-                {v.id === "findings" && (
-                  <span className="tabular-nums text-[#858585] lg:ml-auto">
-                    {open.length || ""}
+                <Glyph className="size-[1.0625rem] shrink-0" />
+                {!collapsed && label}
+                {!collapsed && path === "findings" && unread > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="ml-auto tabular-nums text-[#858585]"
+                  >
+                    <Readout value={unread} />
                   </span>
                 )}
               </button>
             );
           })}
-          <div className="pt-3 max-lg:hidden">
+          <div
+            className={
+              collapsed
+                ? "hidden"
+                : "min-h-0 overflow-y-auto pt-3 max-lg:hidden"
+            }
+          >
             <div className="flex items-center gap-1">
               <button
                 type="button"
@@ -1138,8 +1308,8 @@ export function ConsoleDemo() {
               </button>
               <button
                 type="button"
-                aria-label="Add project"
-                data-tip="Add project"
+                aria-label="Add repository"
+                data-tip="Add repository"
                 onClick={startProject}
                 className={`relative ${tool}`}
               >
@@ -1157,20 +1327,29 @@ export function ConsoleDemo() {
                   className={`${navRow} ${navLook(project === p)}`}
                 >
                   <Icon name="folder" className="size-[1.0625rem] shrink-0" />
-                  {p}
+                  <span className="truncate">{p}</span>
                 </button>
               ))}
           </div>
-          <div className="mt-auto flex flex-col gap-px pt-3 max-lg:hidden">
-            <button
-              type="button"
-              data-row="settings"
-              onClick={() => go("settings")}
-              className={`${navRow} text-[#858585] hover:bg-white/[0.035] hover:text-white`}
-            >
-              <Icon name="settings" className="size-[1.0625rem] shrink-0" />
-              Settings
-            </button>
+          <div className="mt-auto pt-3">
+            {collapsed ? (
+              <button
+                type="button"
+                aria-label="Expand sidebar"
+                data-tip="Expand sidebar"
+                className={`relative ${tool}`}
+                onClick={() => setCollapsed(false)}
+              >
+                <SidebarIcon />
+              </button>
+            ) : (
+              <p className="flex h-11 items-center gap-[0.625rem] px-2 text-[#a4a4a2]">
+                <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[#262626]">
+                  Y
+                </span>
+                Your profile
+              </p>
+            )}
           </div>
         </nav>
       </aside>
@@ -1186,21 +1365,50 @@ export function ConsoleDemo() {
             className={`${navRow} text-[#a4a4a2] hover:bg-white/[0.035] hover:text-white`}
           >
             <Icon name="back" className="size-[1.0625rem] shrink-0" />
-            Back
+            Back to Findings
           </button>
           <nav aria-label="Settings" className="mt-3 flex flex-col gap-px">
-            {settingsPages.map(settingsLink)}
+            {groups.map((group) => (
+              <div key={group} className="mt-3 first:mt-0">
+                <p className="px-2 py-1 text-[max(0.8125rem,12px)] text-[#858585]">
+                  {group}
+                </p>
+                {settingsPages
+                  .filter((p) => p.group === group)
+                  .map(settingsLink)}
+              </div>
+            ))}
           </nav>
         </aside>
       )}
 
-      <div className="flex min-h-0 min-w-0 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col lg:overflow-clip lg:rounded-[1.25rem] lg:border lg:border-line-strong lg:bg-card">
         {body}
         <p aria-live="polite" className="sr-only">
           {said}
         </p>
       </div>
 
+      <nav
+        aria-label="Console"
+        className="sticky bottom-0 z-20 grid h-16 shrink-0 grid-cols-5 items-center border-t border-line bg-card lg:hidden"
+      >
+        {phoneTabs.map(({ path, label, icon: Glyph }) => {
+          const on = view === path;
+          return (
+            <button
+              key={path}
+              type="button"
+              aria-current={on ? "page" : undefined}
+              onClick={() => visit(path)}
+              className={`flex h-14 min-w-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-full text-[max(0.75rem,12px)] focus-visible:-outline-offset-2 ${on ? "bg-[#262626] text-white" : "text-[#a4a4a2]"}`}
+            >
+              <Glyph className="size-[1.0625rem]" />
+              {label}
+            </button>
+          );
+        })}
+      </nav>
       {/* in the empty part of the sidebar, where it covers nothing */}
       {toast && (
         <div className="absolute bottom-[3.75rem] left-3 z-20 w-[12rem] max-lg:hidden">
@@ -1208,23 +1416,22 @@ export function ConsoleDemo() {
         </div>
       )}
       {toast && !paneOpen && (
-        <div className="sticky bottom-0 z-20 border-t border-line bg-card px-4 py-2 lg:hidden">
+        <div className="sticky bottom-16 z-20 border-t border-line bg-card px-4 py-2 lg:hidden">
           {notice}
         </div>
       )}
       {creating && creator && (
         <creator.NewProject
-          taken={names}
+          taken={projects}
           onClose={() => setCreating(false)}
           onCreate={(p) => {
             setProjects((all) => [...all, p]);
             setProjectsOpen(true);
             visit("findings", p.name);
-            say("Project created");
+            say("Repository added");
           }}
         />
       )}
-      {searching && inner && <inner.Palette app={app} onClose={close} />}
     </div>
   );
 }

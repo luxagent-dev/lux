@@ -1,3 +1,5 @@
+import { Readout } from "./uiarc/animated-counter/animated-counter";
+import ArcButton from "./uiarc/button/button";
 import {
   dashboardHash,
   openedFindingQueue,
@@ -25,6 +27,7 @@ import {
   useEffect,
   useRef,
   useState,
+  useContext,
   type ReactNode,
 } from "react";
 import { Button, LinkButton } from "./arc/button.tsx";
@@ -34,7 +37,13 @@ import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Dialog } from "@cloudflare/kumo/components/dialog";
 import { Menu } from "./arc/menu.tsx";
 import { Pagination } from "@cloudflare/kumo/components/pagination";
-import { BugIcon, FilterIcon, SearchIcon, WarningIcon } from "./icons.tsx";
+import {
+  CloseIcon,
+  BugIcon,
+  FilterIcon,
+  SearchIcon,
+  WarningIcon,
+} from "./icons.tsx";
 import {
   FilterChips,
   severityLabels,
@@ -58,7 +67,8 @@ import {
 } from "./finding-view-memory.ts";
 import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
 import { FindingRowsPlaceholder } from "./finding-list-placeholder.tsx";
-import { ControlTooltip, DialogFrame } from "./ui.tsx";
+import { VisibleSidebarProject, ControlTooltip } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 import { DeferredContent, lazy } from "./deferred.tsx";
 const FindingQueueSettingsDialog = lazy(() =>
   import("./finding-queue-settings.tsx").then((m) => ({
@@ -779,6 +789,19 @@ export function FindingInbox({
     setPage(1);
     setSelected([]);
   }, [search, projectId]);
+  // Keep the list moving after the person opens another finding.
+  const drafting = queue?.items.some(
+    (item) =>
+      item.repairProgress &&
+      ["queued", "drafting", "publishing"].includes(item.repairProgress),
+  );
+  useEffect(() => {
+    if (!drafting || loading) return;
+    const timer = window.setInterval(() => {
+      if (pageAttended()) setRevision((v) => v + 1);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [drafting, loading]);
   const loadNotifications = useCallback(async () => {
     const values = await request<Notification[]>("/api/findings/notifications");
     if (alive.current) setNotifications(values);
@@ -968,6 +991,7 @@ export function FindingInbox({
       ? `${filters.createdFrom || "Any time"} to ${filters.createdTo || "now"}`
       : datePeriodLabels[filters.createdPeriod];
   // Everything that makes this list differ from the open findings.
+  const projectInSidebar = useContext(VisibleSidebarProject) === projectId;
   const chips: FilterChip[] = [
     ...(status !== "needs_review"
       ? [
@@ -1199,9 +1223,30 @@ export function FindingInbox({
             </span>
           ) : null}
         </h1>
+        {projectInSidebar && projectId ? (
+          <ControlTooltip
+            label={`Remove project filter: ${projectName}`}
+            portal
+          >
+            <ArcButton
+              size="sm"
+              variant="ghost"
+              iconOnly
+              className="clear-project"
+              aria-label={`Remove project filter: ${projectName}`}
+              onClick={() => {
+                setProjectId("");
+                setPage(1);
+              }}
+            >
+              <CloseIcon />
+            </ArcButton>
+          </ControlTooltip>
+        ) : null}
         {selecting ? (
           <>
-            <Button
+            <ArcButton
+              size="sm"
               variant="ghost"
               disabled={
                 busy || !items.length || withPage.length > FINDINGS_PAGE
@@ -1215,8 +1260,9 @@ export function FindingInbox({
               }
             >
               {pageSelected ? "Deselect page" : "Select page"}
-            </Button>
-            <Button
+            </ArcButton>
+            <ArcButton
+              size="sm"
               variant="ghost"
               disabled={busy}
               onClick={() => {
@@ -1225,7 +1271,7 @@ export function FindingInbox({
               }}
             >
               Done
-            </Button>
+            </ArcButton>
           </>
         ) : null}
         <Menu>
@@ -1358,7 +1404,11 @@ export function FindingInbox({
             </Menu.Item>
             <Menu.Item onClick={() => openFromMenu({ kind: "notifications" })}>
               Notifications
-              {unread ? <span className="arc-item-value">{unread}</span> : null}
+              {unread ? (
+                <span className="arc-item-value">
+                  <Readout value={unread} />
+                </span>
+              ) : null}
             </Menu.Item>
             {selectedWorkspace ? (
               <>
@@ -1407,7 +1457,14 @@ export function FindingInbox({
           setMutation({ state: "settled", message, failed: Number(!!failed) })
         }
       />
-      <FilterChips chips={chips} clear={clear} />
+      <FilterChips
+        chips={
+          projectInSidebar
+            ? chips.filter((chip) => chip.key !== "project")
+            : chips
+        }
+        clear={clear}
+      />
       <div
         className="finding-inbox-list"
         aria-busy={loading || undefined}
@@ -1576,28 +1633,33 @@ export function FindingInbox({
           role="region"
           aria-label="Selected findings"
         >
-          <span>{selected.length} selected</span>
-          <Button
+          <span>
+            <Readout value={selected.length} /> selected
+          </span>
+          <ArcButton
+            size="sm"
             variant="secondary"
             disabled={busy}
             onClick={(e) => beginManage(selected, "assign", e)}
           >
             Assign
-          </Button>
-          <Button
+          </ArcButton>
+          <ArcButton
+            size="sm"
             variant="secondary"
             disabled={busy}
             onClick={(e) => beginManage(selected, "priority", e)}
           >
             Priority
-          </Button>
-          <Button
+          </ArcButton>
+          <ArcButton
+            size="sm"
             variant="primary"
             disabled={busy}
             onClick={() => void perform(selected, "read")}
           >
             {busy ? "Saving…" : "Mark read"}
-          </Button>
+          </ArcButton>
         </div>
       ) : null}
       <Dialog.Root

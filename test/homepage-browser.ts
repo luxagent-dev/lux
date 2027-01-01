@@ -282,7 +282,7 @@ try {
       const product = page.getByRole("region", { name: "Product" });
       await product.scrollIntoViewIfNeeded();
       // Each finding names its state, and all titles start at the same place.
-      const rows = product.locator("[data-inbox] [data-row]");
+      const rows = product.locator("[data-inbox] > li");
       await rows.getByText("In progress", { exact: true }).first().waitFor({
         state: "attached",
       });
@@ -294,7 +294,9 @@ try {
         new Set(
           await rows.evaluateAll((all) =>
             all.map((row) =>
-              Math.round(row.firstElementChild!.getBoundingClientRect().x),
+              Math.round(
+                row.querySelector("[data-row]")!.getBoundingClientRect().x,
+              ),
             ),
           ),
         ).size,
@@ -317,6 +319,65 @@ try {
           );
         }
       }
+      const consoleNav = product.getByRole("navigation", { name: "Console" });
+      if (name === "phone") {
+        assert.deepEqual(
+          await consoleNav.getByRole("button").allTextContents(),
+          ["Findings", "Agents", "Reviews", "Runs", "Settings"],
+        );
+        assert.ok(
+          await consoleNav
+            .getByRole("button")
+            .evaluateAll((buttons) =>
+              buttons.every((b) => b.getBoundingClientRect().height >= 44),
+            ),
+        );
+      }
+      const search = product.getByRole("button", {
+        name: "Search",
+        exact: true,
+      });
+      await search.focus();
+      await page.keyboard.press("/");
+      const query = product.getByRole("searchbox", {
+        name: "Search this workspace",
+      });
+      await query.waitFor();
+      assert.equal(
+        await product.locator('[role="search"] [data-row]').count(),
+        0,
+      );
+      await query.fill("Discounts");
+      await product.locator('[role="search"] mark').first().waitFor();
+      await query.press("Enter");
+      const report = product.locator("article").filter({ visible: true });
+      await report
+        .getByRole("heading", { name: "Discounts vanish at the bank check" })
+        .waitFor();
+      assert.deepEqual(
+        (await report.locator("h3,h4").allTextContents()).slice(1, 7),
+        [
+          "Impact",
+          "Expected",
+          "Happened",
+          "Steps to reproduce",
+          "Root cause",
+          "Code",
+        ],
+      );
+      await page.goBack();
+      await query.waitFor();
+      assert.equal(await query.inputValue(), "Discounts");
+      await page.goBack();
+      await rows.first().waitFor();
+      const mark = rows.first().locator("[data-finding-status]");
+      await mark.focus();
+      assert.equal(await mark.getAttribute("aria-label"), "In progress");
+      assert.equal(
+        await mark.evaluate((el) => document.activeElement === el),
+        true,
+      );
+      if (name === "phone") assert.equal(await report.count(), 0);
       const more = product.getByRole("button", { name: "More actions" });
       // A menu gives focus back to its button a moment after it closes. A menu
       // that opens before that loses the focus and closes again.
@@ -348,9 +409,11 @@ try {
         await open.locator("p").first().getByText("In progress").waitFor();
         await focused(more);
       }
-      const filter = product.getByRole("button", { name: "Filter" }).last();
+      const filter = product
+        .getByRole("button", { name: "Filter and view" })
+        .last();
       await filter.click();
-      const menu = page.getByRole("menu", { name: "Filter" });
+      const menu = page.getByRole("menu", { name: "Filter and view" });
       await menu.waitFor();
       // Its styles only apply inside the page's root.
       await page.waitForFunction(
@@ -381,9 +444,9 @@ try {
           .waitFor();
         assert.equal(new URL(page.url()).hash, "#console");
       }
-      const back = product.getByRole("button", { name: "Back", exact: true });
+      await product.getByRole("button", { name: "All reviews" }).waitFor();
       if (name === "desktop") {
-        await back.hover();
+        await search.hover();
         const tip = await page.waitForFunction(
           (button) => {
             const style = getComputedStyle(button, "::after");
@@ -400,10 +463,10 @@ try {
               style.transitionDelay,
             ];
           },
-          await back.elementHandle(),
+          await search.elementHandle(),
         );
         assert.deepEqual(await tip.jsonValue(), [
-          '"Back"',
+          '"Search"',
           "visible",
           "1",
           "0.5s",
@@ -1374,7 +1437,11 @@ try {
             .filter({ visible: true })
             .first()
             .click();
-        const shop = product.locator('[data-row="shop"]');
+        const agent = (id: string) =>
+          product
+            .getByRole("listitem")
+            .filter({ has: page.locator(`[data-row="${id}"]`) });
+        const shop = agent("shop");
         const close = async (title: string) => {
           await tab("Findings");
           await product
@@ -1390,6 +1457,15 @@ try {
             .getByRole("menu")
             .getByRole("menuitemradio", { name: "Invalid", exact: true })
             .click();
+          const dialog = product.getByRole("dialog", { name: "Not a bug" });
+          const confirm = dialog.getByRole("button", {
+            name: "Mark not a bug",
+          });
+          assert.equal(await confirm.isDisabled(), true);
+          await dialog
+            .getByLabel("Why is this expected?")
+            .fill("This is expected.");
+          await confirm.click();
         };
         const bugs = [
           "A slow payment charges the customer twice",
@@ -1397,20 +1473,134 @@ try {
           "A slow payment looks like a failed one",
           "Two people can buy the last bag",
         ];
+        // Only the digit that changes rolls, and its text is plain at every moment.
+        await tab("Findings");
+        await product
+          .locator("[data-row]")
+          .filter({ hasText: bugs[0]!, visible: true })
+          .first()
+          .click();
+        const place = product
+          .getByText(/^\d+ of \d+$/)
+          .filter({ visible: true });
+        const step = async (name: string) => {
+          const watch = await place.evaluateHandle((el) => {
+            const seen = { texts: [] as string[], rolling: 0 };
+            new MutationObserver(() => {
+              seen.texts.push(el.textContent);
+              seen.rolling = Math.max(
+                seen.rolling,
+                new Set(
+                  [...el.querySelectorAll("[data-face]")].map(
+                    (face) => face.parentElement,
+                  ),
+                ).size,
+              );
+            }).observe(el, {
+              childList: true,
+              characterData: true,
+              subtree: true,
+            });
+            return seen;
+          });
+          await product
+            .getByRole("button", { name })
+            .filter({ visible: true })
+            .click();
+          await page.waitForFunction(
+            (seen) =>
+              seen.texts.length > 0 && !document.querySelector("[data-face]"),
+            watch,
+          );
+          return watch.jsonValue();
+        };
+        const [first, last] = (await place.innerText()).split(" of ");
+        const next = `${Number(first) + 1} of ${last}`;
+        const forward = await step("Next finding");
+        assert.equal(forward.rolling, 1, `${size}: one digit rolls`);
+        assert.deepEqual([...new Set(forward.texts)], [next], size);
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        const back = await step("Previous finding");
+        assert.equal(back.rolling, 0, `${size}: reduced motion stands still`);
+        assert.equal(await place.innerText(), `${first} of ${last}`, size);
+        await page.emulateMedia({ reducedMotion: null });
         await tab("Agents");
-        await shop.getByText(bugs[0]!, { exact: true }).waitFor();
+        // Each agent says what starts it, and one is at work.
+        await shop.getByText("Every day at 2:00 AM").waitFor();
+        await agent("api").getByText("Running", { exact: true }).waitFor();
+        await agent("api").getByText("On deployment").first().waitFor();
+        await agent("help").getByText("Manual", { exact: true }).waitFor();
+        const open = [
+          "1 finding",
+          "3 findings",
+          "2 findings",
+          "1 finding",
+          "No findings",
+        ];
+        await shop.getByText(open[0]!, { exact: true }).waitFor();
         for (const [index, bug] of bugs.entries()) {
           await close(bug);
           await tab("Agents");
-          await shop
-            .getByText(bugs[index + 1] ?? "No open bugs", { exact: true })
-            .waitFor();
+          await shop.getByText(open[index + 1]!, { exact: true }).waitFor();
         }
+        // The tabs of a run, by keyboard, and the way back to the same filter.
+        await tab("Runs");
+        await product
+          .getByRole("button", { name: "Filter", exact: true })
+          .click();
+        await page
+          .getByRole("menu")
+          .getByRole("menuitemcheckbox", { name: "Verify" })
+          .click();
+        await page.keyboard.press("Escape");
+        const runs = product.locator('[data-row^="R-"]');
+        assert.equal(await runs.count(), 2, size);
+        await runs.first().click();
+        const findings = product.getByRole("tab", { name: "Findings" });
+        await findings.focus();
+        await page.keyboard.press("ArrowRight");
+        const activity = product.getByRole("tab", { name: "Activity" });
+        assert.equal(await activity.getAttribute("aria-selected"), "true");
+        await product.getByText("The second page repeats nothing").waitFor();
+        await product.getByRole("button", { name: "All runs" }).click();
+        await runs.first().waitFor();
+        assert.equal(await runs.count(), 2, size);
+        // A draft has to be marked ready before it can be merged.
+        await tab("Reviews");
+        await product
+          .locator('[data-row="SUN-65"]')
+          .filter({ visible: true })
+          .click();
+        const files = product.getByRole("tab", { name: /^Files changed/ });
+        await files.click();
+        const edges = await files.evaluate((el) => {
+          const own = el.getBoundingClientRect();
+          const box = el.parentElement!.getBoundingClientRect();
+          return [own.left - box.left, box.right - own.right];
+        });
+        assert.ok(
+          edges.every((edge) => edge >= -1),
+          `${size}: ${edges}`,
+        );
+        const merge = product.getByRole("button", { name: "Merge to main" });
+        assert.equal(await merge.count(), 0, size);
+        await product
+          .getByRole("button", { name: "Mark ready for review" })
+          .click();
+        await merge.click();
+        await product
+          .getByRole("dialog")
+          .getByRole("button", { name: "Merge to main" })
+          .click();
+        await product
+          .getByRole("status")
+          .getByText(/Merged #135/)
+          .waitFor();
         assert.deepEqual(errors, [], size);
         await context.close();
       }),
     );
-    checks.push("console: an agent names only bugs that are still open");
+    checks.push("console: agents count open bugs, and runs keep their filter");
 
     const [homeText, index] = await Promise.all(
       ["/home.md", "/llms.txt"].map(async (path) =>

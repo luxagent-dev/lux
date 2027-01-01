@@ -77,6 +77,7 @@ test(
       await new Promise((resolve) => setTimeout(resolve, 40));
       return Response.json({
         number,
+        id: number * 100,
         html_url: `https://github.com/owner/repo/pull/${number}`,
         created_at: "2026-10-27T00:00:00Z",
         state: "open",
@@ -110,6 +111,24 @@ test(
         });
       let renamed = 0;
       const projectId = await f.save("project", { name: "Shop" });
+      const numbers = Array.from({ length: 8 }, (_, index) => index + 20);
+      const source = await f.save("run", { state: "completed" });
+      for (const number of [7, 8, ...numbers]) {
+        const findingId = await f.save("finding", {
+          runId: source,
+          projectId,
+          status: "confirmed",
+        });
+        const run = await f.save("run", {
+          state: "completed",
+          repair: { findingId, repository: "owner/repo", revision: 1 },
+          repairResult: { number, commit: sha },
+        });
+        await f.store.recordPublication(
+          await f.store.get("run", run),
+          number * 100,
+        );
+      }
       during = async () => {
         await f.store.update("project", projectId, { name: "Renamed" });
         renamed++;
@@ -137,7 +156,6 @@ test(
       // More decisions than the pool has connections.
       deciding = new Map();
       most = { one: 0, all: 0 };
-      const numbers = Array.from({ length: 8 }, (_, index) => index + 20);
       const many = await Promise.all(numbers.map((number) => decide(number)));
       assert(many.every((response) => response.status === 200));
       assert(most.all > 1, "Decisions on other pull requests waited");

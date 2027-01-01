@@ -1,3 +1,4 @@
+import { historyResult, historyType } from "../src/run-history.ts";
 // Failures: listing or searching runs unpacks each saved run again for every
 // field it needs; the newest page or an idle account's active runs read the
 // whole history; search, filters, order or paging in either direction change.
@@ -79,6 +80,26 @@ test("run lists unpack each saved run once", { timeout: 120000 }, async () => {
       ids(failed),
       runs.filter((_, index) => (299 - index) % 3 === 1).slice(0, 10),
     );
+    const filters = {
+      kind: "run",
+      runType: "Scan",
+      runState: "failed",
+      startedFrom: "2026-02-28T00:00:00Z",
+      startedBefore: "2026-03-02T00:00:00Z",
+    };
+    assert.deepEqual(ids(await list(filters)), ids(failed));
+    assert.deepEqual(
+      ids(await list({ ...filters, runResult: "No bugs found" })),
+      [],
+    );
+    assert.deepEqual(
+      ids(await list({ ...filters, startedBefore: "2026-02-28T00:00:00Z" })),
+      [],
+    );
+    assert.deepEqual(
+      ids(await list({ kind: "run", runResult: "Bugs found" })),
+      [runs[6]],
+    );
     const search = await list({ kind: "run", search: "timed out" });
     assert.deepEqual(ids(search), [runs[299 - 40]]);
     const searched = await blocks();
@@ -92,6 +113,129 @@ test("run lists unpack each saved run once", { timeout: 120000 }, async () => {
     );
   } finally {
     await pool.end();
+    await db.close();
+  }
+});
+
+test("run titles and outcomes filter before paging in each workspace", async () => {
+  const db = await performanceDatabase();
+  try {
+    const findingId = randomUUID();
+    for (const owner of [
+      `clerk:user_${randomUUID()}`,
+      `workspace:${randomUUID()}`,
+    ]) {
+      const store = new PostgresStore(owner, db.pool);
+      const title = owner.startsWith("clerk")
+        ? "Missing receipt"
+        : "Broken checkout";
+      const save = async (kind: string, id: string, data: object) => {
+        await db.pool.query(
+          "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,$2,$3,$4)",
+          [owner, kind, id, { id, createdAt: "2026-03-01T00:00:00Z", ...data }],
+        );
+      };
+      await save("finding", findingId, { title });
+      const fixtures = [
+        [{}, "Scan", "No bugs found"],
+        [
+          { nativeCheck: { findingId }, fixResult: { status: "fixed" } },
+          "Verify",
+          "Fix verified",
+        ],
+        [
+          { repair: { findingId }, repairResult: { number: 12 } },
+          "Fix",
+          "PR opened",
+        ],
+        [
+          {
+            fixCheck: { findingId },
+            fixResult: { status: "fixed" },
+            uncertainWrite: true,
+          },
+          "Verify",
+          "Inconclusive",
+        ],
+        [{ repair: { findingId } }, "Fix", "Inconclusive"],
+        [
+          { fixCheck: { findingId }, fixResult: { status: "fixed" } },
+          "Verify",
+          "Fix verified",
+        ],
+      ] as const;
+      const ids = [];
+      for (const [fields, type, result] of fixtures) {
+        if (ids.length === fixtures.length - 1) {
+          // A matching check outside the date range sits between the two pages.
+          const outside = randomUUID();
+          await save("run", outside, {
+            ...fields,
+            state: "completed",
+            createdAt: "2026-03-02T00:00:00Z",
+            snapshot: { agent: { name: "Other agent" } },
+          });
+        }
+        const id = randomUUID();
+        ids.push(id);
+        await save("run", id, {
+          state: "completed",
+          snapshot: { agent: { name: "Shop monitor" } },
+          ...fields,
+        });
+        const filters = {
+          kind: "run",
+          runType: type,
+          runResult: result,
+          runState: "completed",
+          startedFrom: "2026-03-01T00:00:00Z",
+          startedBefore: "2026-03-02T00:00:00Z",
+          search: type === "Scan" ? "Shop monitor" : title.toUpperCase(),
+          pageSize: 1,
+        };
+        const page = await workspaceHistory(store, filters);
+        const row = page.items[0];
+        assert.equal(row?.id, id, `${type} by title`);
+        assert.equal(row.findingTitle, type === "Scan" ? undefined : title);
+        assert.ok(
+          row.state === "completed" && typeof row.createdAt === "string",
+        );
+        const summary = {
+          ...row,
+          state: row.state,
+          createdAt: row.createdAt,
+        } as const;
+        assert.equal(historyType(summary), type);
+        assert.equal(historyResult(summary), result);
+        if (ids.length === fixtures.length) {
+          assert.ok(page.nextCursor);
+          const second = await workspaceHistory(store, {
+            ...filters,
+            cursor: page.nextCursor,
+          });
+          assert.deepEqual(
+            second.items.map((item) => item.id),
+            [ids[1]],
+          );
+          assert.equal(second.nextCursor, null);
+          assert.ok(second.previousCursor);
+          const back = await workspaceHistory(store, {
+            ...filters,
+            cursor: second.previousCursor,
+          });
+          assert.equal(back.items[0]?.id, id);
+        }
+      }
+      const agents = await workspaceHistory(store, {
+        kind: "run",
+        search: "Shop monitor",
+      });
+      assert.deepEqual(
+        agents.items.map((item) => item.id),
+        ids.reverse(),
+      );
+    }
+  } finally {
     await db.close();
   }
 });

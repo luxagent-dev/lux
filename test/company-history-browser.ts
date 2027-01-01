@@ -66,7 +66,7 @@ try {
             .getByRole("link", { name: "Checkout", exact: true })
             .waitFor();
           for (const name of [
-            "New investigation",
+            "Create agent",
             "Run now",
             "Actions for Checkout",
           ])

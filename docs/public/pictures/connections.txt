@@ -1,0 +1,20 @@
+Connections
+[Search connections]
+Bug alerts
+Slack
+qa-alerts in Acme
+Close
+New bugs post to qa-alerts in Acme.
+Last delivery: delivered.
+Mention Lux in this channel to run a saved agent.
+Notification choice
+Post in channel
+Choose another channel
+Send test message
+Stop Lux alerts
+Discord
+bugs in Acme
+Manage
+Webhook
+Not connected
+Set up

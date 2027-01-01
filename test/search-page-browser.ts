@@ -181,6 +181,23 @@ const rows = (page: Page, count: number) =>
       document.querySelectorAll("[data-search-row]").length === n,
     count,
   );
+async function auditSearch(page: Page, label: string) {
+  // Contrast measurement scrolls offscreen options into view on phones.
+  // Return to the same position so the next step sees what the user saw.
+  const track = page
+    .locator(
+      ".search-page-filters [role='group'][aria-label='Show'] button[aria-pressed]",
+    )
+    .first();
+  const left = await track.evaluate(
+    (button) => button.parentElement!.scrollLeft,
+  );
+  const report = await app.audit(page, label);
+  await track.evaluate((button, x) => {
+    button.parentElement!.scrollLeft = x;
+  }, left);
+  return report;
+}
 async function checkEdges(page: Page, width: number, filtered = false) {
   const viewport = page.viewportSize()!;
   for (const size of [width, width === 390 ? 320 : 1024]) {
@@ -195,9 +212,27 @@ async function checkEdges(page: Page, width: number, filtered = false) {
             width: link.getBoundingClientRect().width,
             height: link.getBoundingClientRect().height,
           },
+          controls: [
+            ...document.querySelectorAll(
+              ".search-page-filters [role='group'][aria-label='Show'] button[aria-pressed]",
+            ),
+          ].map((button) => {
+            const box = button.getBoundingClientRect();
+            return {
+              label: button.textContent,
+              left: box.left,
+              visible:
+                box.width > 0 &&
+                box.height > 0 &&
+                button.checkVisibility({
+                  opacityProperty: true,
+                  visibilityProperty: true,
+                }),
+            };
+          }),
           edges: [
             ...document.querySelectorAll(
-              ".search-group h2, .search-page-filters .lux-filter-pills > button:first-child, .search-page .finding-chip:first-child",
+              ".search-group h2, .search-page-filters [role='group'][aria-label='Show'], .search-page .finding-chip:first-child",
             ),
           ].map((element) => ({
             name: element.textContent,
@@ -219,9 +254,21 @@ async function checkEdges(page: Page, width: number, filtered = false) {
       read(),
     ]);
     await measurement.dispose();
-    for (const { title, edges } of frames) {
+    for (const { title, edges, controls } of frames) {
       assert(title.width && title.height);
       assert.equal(edges.length, filtered ? 3 : 4);
+      assert.deepEqual(
+        controls.map((c) => c.label),
+        ["All", "Findings", "Agents", "Runs", "Projects"],
+      );
+      assert(controls.every((c) => c.visible));
+      // Check both the visible frame and the first button. The frame has a
+      // one-pixel border and three pixels of padding around the buttons.
+      assert(
+        Math.abs(controls[0]!.left - title.x - 4) <= 1,
+        `${size}px: All starts at ${controls[0]!.left}, titles at ${title.x}`,
+      );
+
       for (const edge of edges)
         assert(
           Math.abs(edge.x - title.x) <= 1,
@@ -570,7 +617,7 @@ try {
     assert.equal(await byKey.count(), 0);
     await field(page).click();
     assert.equal(await page.title(), "Search · Lux");
-    assert.deepEqual((await app.audit(page, `${name}-empty`)).findings, []);
+    assert.deepEqual((await auditSearch(page, `${name}-empty`)).findings, []);
 
     // Every type at once, with the words marked.
     await settled(page, "checkout");
@@ -578,7 +625,7 @@ try {
       await group(page, type).locator("mark").first().waitFor();
     assert.equal(await group(page, "Findings").count(), 0);
     await checkEdges(page, width);
-    assert.deepEqual((await app.audit(page, `${name}-all`)).findings, []);
+    assert.deepEqual((await auditSearch(page, `${name}-all`)).findings, []);
 
     // Down goes from the field to the results, Up returns.
     await page.keyboard.press("ArrowDown");
@@ -616,7 +663,7 @@ try {
       .waitFor();
     await settled(page, `Only in ${other}`);
     await page.getByText(`Nothing matches “Only in ${other}”`).waitFor();
-    assert.deepEqual((await app.audit(page, `${name}-none`)).findings, []);
+    assert.deepEqual((await auditSearch(page, `${name}-none`)).findings, []);
 
     // A type alone shows more of it, page by page, and keeps its address.
     await settled(page, "slow");
@@ -756,7 +803,7 @@ try {
         .count(),
       1,
     );
-    assert.deepEqual((await app.audit(page, `${name}-type`)).findings, []);
+    assert.deepEqual((await auditSearch(page, `${name}-type`)).findings, []);
     assert.equal(
       await page
         .locator(".finding-list-title a")
@@ -781,7 +828,7 @@ try {
     });
     await low.waitFor();
     await checkEdges(page, width, true);
-    assert.deepEqual((await app.audit(page, `${name}-filter`)).findings, []);
+    assert.deepEqual((await auditSearch(page, `${name}-filter`)).findings, []);
     await page.reload();
     await rows(page, 1);
     await low.waitFor();
@@ -956,7 +1003,7 @@ try {
     await page
       .getByText("Runs could not be searched. Temporarily unavailable.")
       .waitFor();
-    assert.deepEqual((await app.audit(page, `${name}-failed`)).findings, []);
+    assert.deepEqual((await auditSearch(page, `${name}-failed`)).findings, []);
     assert.equal(await page.locator(".search-failed").count(), 1);
     failing = "";
     await group(page, "Runs")

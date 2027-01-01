@@ -9,6 +9,7 @@ import { modelPrice } from "../src/models.ts";
 import { AgentsAPI } from "../src/provider.ts";
 import type { WorkerHost } from "../src/worker-host.ts";
 import { pageFixture, person } from "./page-fixture.ts";
+import { workTogether } from "./work-together.ts";
 
 const MODEL = "gpt-6-luna";
 test("finished runs of several customers are refunded together", async (t) => {
@@ -17,16 +18,13 @@ test("finished runs of several customers are refunded together", async (t) => {
   t.mock.method(console, "warn", () => {});
   t.mock.method(globalThis, "fetch", async () => Response.json({}));
   process.env.METRONOME_API_TOKEN = "local-test";
-  let open = 0,
-    most = 0,
-    down = "";
+  const answers = workTogether();
+  let down = "";
   const reads: string[] = [];
   class Provider extends AgentsAPI {
     override async retrieve(id: string) {
       reads.push(id);
-      most = Math.max(most, ++open);
-      await new Promise((done) => setTimeout(done, 200));
-      open--;
+      await answers.work();
       if (id === down) throw new Error("The provider is down.");
       return {
         id,
@@ -105,8 +103,9 @@ test("finished runs of several customers are refunded together", async (t) => {
   try {
     const owners = [person(), person(), person()];
     for (const owner of owners) await finish(owner);
+    answers.expect(3);
     await dispatch(host, new Provider("not-a-real-key"), false);
-    assert.equal(most, 3);
+    assert.equal(answers.most, 3);
     assert.deepEqual(await balances(owners), [999828, 999828, 999828]);
     await dispatch(host, new Provider("not-a-real-key"), false);
     assert.equal(reads.length, 3);
@@ -121,7 +120,7 @@ test("finished runs of several customers are refunded together", async (t) => {
     down = "";
     await dispatch(host, new Provider("not-a-real-key"), false);
     assert.deepEqual(await balances(more), [1199656, 999828]);
-    assert.equal(open, 0);
+    assert.equal(answers.open, 0);
   } finally {
     delete process.env.METRONOME_API_TOKEN;
     await f.close();

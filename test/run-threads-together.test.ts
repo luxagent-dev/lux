@@ -10,6 +10,7 @@ import type { safeRequest } from "../src/network.ts";
 import { seal } from "../src/secrets.ts";
 import { deliverSlackRunThreads } from "../src/slack-run-threads.ts";
 import { pageFixture } from "./page-fixture.ts";
+import { workTogether } from "./work-together.ts";
 
 test("run updates of several channels go together", async (t) => {
   const f = await pageFixture();
@@ -24,8 +25,8 @@ test("run updates of several channels go together", async (t) => {
     const table = `lux_${kind}_run_threads`;
     const open = new Map<string, number>();
     const sent: string[] = [];
-    let most = 0,
-      refuse = "";
+    const sends = workTogether();
+    let refuse = "";
     const send = (async (
       target: string,
       options: { body?: string | Buffer },
@@ -37,8 +38,7 @@ test("run updates of several channels go together", async (t) => {
         .replace(/^2/, "1");
       open.set(channel, (open.get(channel) ?? 0) + 1);
       assert.equal(open.get(channel), 1, "One channel goes one at a time.");
-      most = Math.max(most, open.size);
-      await new Promise((done) => setTimeout(done, 60));
+      await sends.work();
       open.delete(channel);
       if (channel === refuse) throw new Error("The channel is gone.");
       if (options.body) sent.push(channel);
@@ -105,8 +105,9 @@ test("run updates of several channels go together", async (t) => {
       await channel(4),
     ];
     for (const to of channels.slice(0, 3)) await update(to);
+    sends.expect(3);
     assert.equal(await deliver(3, send), 3);
-    assert.equal(most, 3);
+    assert.equal(sends.most, 3);
     assert.deepEqual(
       [...new Set(sent)].toSorted(),
       channels.slice(0, 3).map((to) => to.name),
@@ -116,7 +117,6 @@ test("run updates of several channels go together", async (t) => {
 
     // Two updates for one channel go in turn. A refused one is tried later.
     sent.length = 0;
-    most = 0;
     refuse = channels[1]!.name;
     for (const to of [channels[0]!, channels[0]!, channels[1]!])
       await update(to);

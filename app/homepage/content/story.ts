@@ -44,6 +44,7 @@ export const story: Finding = {
   status: "progress",
   impact:
     "When the bank is slow and the customer tries again, both payments go through.",
+  rootCause: "Each attempt gets a new key, so the bank sees a second payment.",
   versus: ["1 charge", "2 charges"],
   expected: "A retry finds the payment that is under way.",
   happened: "The retry was sent as a new payment.",
@@ -52,8 +53,7 @@ export const story: Finding = {
   checked: true,
   steps: [
     "Pay with a bank that takes 12 seconds to answer.",
-    "Wait for the page to give up after 10.",
-    "Choose Try again, then count the charges.",
+    "Choose Try again when the page gives up after 10.",
   ],
   code: {
     path: "components/pay.tsx",

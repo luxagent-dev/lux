@@ -10,7 +10,8 @@ import type { SoftwarePlan } from "../src/software-plan.ts";
 import { softwareSecretName } from "../src/software-secret.ts";
 import { projectRepository } from "../src/repository-address.ts";
 import type { RequestFn } from "./model.ts";
-import { DialogFrame, focusAfterKey } from "./ui.tsx";
+import { focusAfterKey } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 
 type Proposal = {
   prompt: string;

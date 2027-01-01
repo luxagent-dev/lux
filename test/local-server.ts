@@ -14,6 +14,7 @@ import {
   saveVerificationSettings,
 } from "../src/verification-settings.ts";
 import { fixReview } from "../src/fix-check.ts";
+import { matchesRunHistory } from "../src/run-history.ts";
 import { verifyFixInputSchema } from "../src/customer-inputs.ts";
 import { projectSite, siteHost } from "../src/site.ts";
 import { organizeAgent } from "../src/agent-organization.ts";
@@ -66,7 +67,7 @@ import {
   summarizeWorkspace,
   workspaceSummaryQuerySchema,
 } from "../src/workspace-summary.ts";
-import { newBugFinding } from "../src/bug-suggestions.ts";
+import { newBugFinding, repeatBugFinding } from "../src/bug-suggestions.ts";
 import { defaultWorkflow } from "../src/finding-queue.ts";
 import {
   agentSchema,
@@ -180,25 +181,50 @@ export async function createLux(
       input.kind === "agent"
         ? sortAgents(store.list("agent"), "custom", "active")
         : [];
+    const titles = new Map<string, string>();
+    const counts = new Map<string, { fresh: number; repeat: number }>();
+    if (input.kind === "run")
+      for (const finding of store.list("finding")) {
+        titles.set(finding.id, finding.title);
+        const count = counts.get(finding.runId) ?? { fresh: 0, repeat: 0 };
+        if (newBugFinding(finding)) count.fresh++;
+        else if (repeatBugFinding(finding)) count.repeat++;
+        counts.set(finding.runId, count);
+      }
     const rows: HistoryRow[] = records
+
       .map((row) => {
         const data = JSON.parse(row.data);
+        const summary =
+          input.kind === "run"
+            ? historyRunSummary(
+                data,
+                counts.get(data.id)?.fresh,
+                counts.get(data.id)?.repeat,
+              )
+            : undefined;
+        if (summary && !matchesRunHistory(summary, input)) return null;
         return {
           position: String(row.position),
-          data:
-            input.kind === "run"
-              ? historyRunSummary(data)
-              : input.kind === "agent"
-                ? {
-                    ...data,
-                    canMoveUp:
-                      !data.archivedAt && data.id !== activeAgents[0]?.id,
-                    canMoveDown:
-                      !data.archivedAt && data.id !== activeAgents.at(-1)?.id,
-                  }
-                : data,
+          data: summary
+            ? {
+                ...summary,
+                findingTitle: titles.get(
+                  summary.repairFindingId ?? summary.fixCheck?.findingId ?? "",
+                ),
+              }
+            : input.kind === "agent"
+              ? {
+                  ...data,
+                  canMoveUp:
+                    !data.archivedAt && data.id !== activeAgents[0]?.id,
+                  canMoveDown:
+                    !data.archivedAt && data.id !== activeAgents.at(-1)?.id,
+                }
+              : data,
         };
       })
+      .filter((row) => row !== null)
       .filter(
         ({ data }) =>
           (!input.agentStatus ||
@@ -345,6 +371,8 @@ export async function createLux(
                       ...run
                     }) => ({
                       ...run,
+                      fixCheck: run.nativeCheck || _fixCheck,
+                      repairFindingId: run.repair?.findingId,
                       projectId: snapshot.project.id,
                       agentName: snapshot.agent.name,
                       ...(snapshot.agent.regression
@@ -1109,9 +1137,12 @@ export async function createLux(
       ensure(request.method === "GET", "Method not allowed.", 405);
       const files: Record<string, [string, string]> = {
         "/": ["web/index.html", "text/html"],
+        "/app.css": ["dist/web/app.css", "text/css"],
         "/kumo.css": ["dist/web/kumo.css", "text/css"],
         "/style.css": ["web/style.css", "text/css"],
         "/workspace.css": ["web/workspace.css", "text/css"],
+        "/dialog/dialog.css": ["web/dialog/dialog.css", "text/css"],
+        "/fix-review.css": ["web/fix-review.css", "text/css"],
         "/finding-marks.css": ["web/finding-marks.css", "text/css"],
         ...Object.fromEntries(
           ["Inter", "InstrumentSans"].map((name) => [
@@ -1120,6 +1151,22 @@ export async function createLux(
           ]),
         ),
         "/app.js": ["dist/web/app.js", "text/javascript"],
+        "/model-providers/openai-white.svg": [
+          "public/model-providers/openai-white.svg",
+          "image/svg+xml",
+        ],
+        "/model-providers/openai-black.svg": [
+          "public/model-providers/openai-black.svg",
+          "image/svg+xml",
+        ],
+        "/model-providers/claude.svg": [
+          "public/model-providers/claude.svg",
+          "image/svg+xml",
+        ],
+        "/model-providers/gemini.png": [
+          "public/model-providers/gemini.png",
+          "image/png",
+        ],
         "/logo.png": ["public/logo.png", "image/png"],
         "/brand/lux-logo-black.png": [
           "public/brand/lux-logo-black.png",

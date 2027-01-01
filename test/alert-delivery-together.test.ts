@@ -12,6 +12,7 @@ import {
   saveWebhook,
 } from "../src/outgoing-webhook.ts";
 import { PostgresStore } from "../src/postgres.ts";
+import { waitUntil, workTogether } from "./work-together.ts";
 
 test(
   "alerts go to several receivers together",
@@ -21,8 +22,8 @@ test(
     t.mock.method(console, "error", () => {});
     t.mock.method(console, "warn", () => {});
     const busy = new Map<string, number>();
-    let most = 0,
-      mostEach = 0;
+    const sends = workTogether();
+    let mostEach = 0;
     const sent: { host: string; body: string }[] = [];
     let refused = "",
       slow = "";
@@ -30,11 +31,9 @@ test(
       const { host } = new URL(url);
       busy.set(host, (busy.get(host) ?? 0) + 1);
       mostEach = Math.max(mostEach, busy.get(host)!);
-      most = Math.max(
-        most,
-        [...busy.values()].reduce((a, b) => a + b, 0),
+      await sends.work(
+        () => host === slow && waitUntil(() => sent.length === 3),
       );
-      await new Promise((done) => setTimeout(done, host === slow ? 400 : 60));
       busy.set(host, busy.get(host)! - 1);
       sent.push({ host, body: String(options.body) });
       return {
@@ -85,9 +84,10 @@ test(
       assert.equal(await deliverPendingWebhooks(3, Date.now() + 500, send), 0);
       assert.equal(sent.length, 0);
       refused = all[1]!.host;
+      sends.expect(3);
       assert.equal(await deliverPendingWebhooks(3, soon(), send), 2);
       assert.equal(sent.length, 3);
-      assert.equal(most, 3);
+      assert.equal(sends.most, 3);
       assert.equal(await deliverPendingWebhooks(3, soon(), send), 1);
       assert.equal(sent.length, 4);
       assert.equal(new Set(sent.map(({ host }) => host)).size, 4);
@@ -95,13 +95,14 @@ test(
       // Alerts for one receiver stay in order, one at a time.
       refused = "";
       sent.length = 0;
-      most = mostEach = 0;
+      mostEach = 0;
+      sends.expect(2);
       const texts = ["One", "Two", "Three", "Four"];
       for (const text of texts) await all[0]!.alert(text);
       await all[2]!.alert("Other");
       assert.equal(await deliverPendingWebhooks(10, soon(), send), 5);
       assert.equal(mostEach, 1);
-      assert.equal(most, 2);
+      assert.equal(sends.most, 2);
       const order = sent
         .filter(({ host }) => host === all[0]!.host)
         .map(({ body }) => texts.find((text) => body.includes(text)));
