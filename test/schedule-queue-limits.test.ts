@@ -104,6 +104,21 @@ async function checkDraw(t: TestContext, f: Fixture) {
     at.now += MINUTE;
   }
   assert.deepEqual(first, new Set(owners));
+
+  // Twenty of them could fill every minute. A workspace that works still
+  // starts one each time.
+  const joined = { ...at, due: at.now - 5000 };
+  await brokenCompanies(t, f, joined, 37, 45);
+  const w = await workspace(f);
+  t.after(w.clear);
+  for (let i = 0; i < 4; i++) await w.agent(joined);
+  // All the newcomers are in line before those that had turns.
+  for (let i = 1; i <= 4; i++) {
+    await tick(f);
+    assert.equal(await w.runs(), i, `minute ${i}`);
+    await w.finish();
+    at.now += MINUTE;
+  }
 }
 
 async function checkLookups(t: TestContext, f: Fixture) {
