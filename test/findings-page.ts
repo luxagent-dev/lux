@@ -75,6 +75,19 @@ export const rowEdges = (page: Page) =>
         })(),
         title: left(".finding-list-title a"),
         facts: left(".finding-list-facts"),
+        // How far the row's menu is from the middle of its state's icon.
+        // Touch screens have no menu there.
+        menu: (() => {
+          const middle = (selector: string) => {
+            const box = row.querySelector(selector)?.getBoundingClientRect();
+            return box?.width ? box.left + box.width / 2 : undefined;
+          };
+          const dots = middle(".finding-list-more svg");
+          const state = middle(".finding-list-state .finding-workflow-mark");
+          return dots !== undefined && state !== undefined
+            ? dots - state
+            : undefined;
+        })(),
       };
     }),
   );
@@ -92,6 +105,10 @@ export async function checkRowEdges(page: Page, expected?: number) {
       `Unread dot: ${row.gap}px`,
     );
     assert.equal(row.facts, edge, "The second line starts under the title");
+    assert(
+      Math.abs(row.menu ?? 0) < 0.5,
+      `The row's menu is ${row.menu}px off its state's icon`,
+    );
   }
   return { edge, unread: rows.map((row) => row.unread) };
 }
