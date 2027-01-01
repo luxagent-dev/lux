@@ -342,6 +342,9 @@ async function forms({ origin, pool, token }: App) {
 
     // Back is not such a write.
     await page.goBack();
+    // Back can reach the bare sign-in entry first. The heading alone
+    // doesn't tell us when the workspace address has replaced it.
+    await page.waitForURL(/\/personal-[a-f0-9]+\/findings$/);
     await heading("Findings");
     assert.match(page.url(), /\/personal-[a-f0-9]+\/findings$/, at);
     await page.goForward();
