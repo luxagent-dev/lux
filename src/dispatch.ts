@@ -351,8 +351,8 @@ export async function queueTurns(captured: number, deadline: number) {
 // Give every workspace a turn before any gets a second. The one waiting longest
 // since its last turn, or since it joined the queue, goes first. Only schedules
 // that this tick recorded take part. Spare checks go to branches whose conflict
-// is not confirmed yet, then to those known to be stuck. A few checks are kept
-// for the former, as companies whose directory fails can fill every turn.
+// is not confirmed yet, then to those known to be stuck. The former also get a few
+// checks of their own, as companies whose directory fails can fill every turn.
 export async function queuedSchedules(captured: number) {
   const result = await database().query<{ owner: string; id: string }>(
     `${scheduleQueuesSql(`(data->>'nextRunAt')::bigint<=$1 AND EXISTS (
@@ -376,7 +376,9 @@ export async function queuedSchedules(captured: number) {
        FROM ranked r JOIN turns t ON t.owner=r.owner
        JOIN lux_schedule_waits w ON w.owner=r.owner AND w.agent_id=r.id
      ), picks AS MATERIALIZED (
-       SELECT * FROM lined ORDER BY kind=1 AND line<=$7 DESC,kind,line LIMIT $2
+       SELECT * FROM lined WHERE kind=1 AND line<=$7
+       UNION ALL
+       (SELECT * FROM lined WHERE kind<>1 OR line>$7 ORDER BY kind,line LIMIT $2)
      ), taken AS (
        -- Mark all its waits, because the one that starts now leaves the queue.
        UPDATE lux_schedule_waits w SET turn_at=$1 FROM (
