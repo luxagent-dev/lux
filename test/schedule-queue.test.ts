@@ -266,6 +266,35 @@ async function checkBlocked(t: TestContext, f: Fixture) {
   assert.equal(await stale.runs(), 1);
   await stale.clear();
 
+  // Nor does the record of one time vouch for another that is due as well.
+  const moved = await workspace(f);
+  const earlier = await moved.agent(at);
+  await captureScheduleWaits(f.pool, at.now);
+  await moved.store.update("agent", earlier, { nextRunAt: at.due + 1000 });
+  await enqueueScheduled(moved.store, earlier, false, undefined, at.now);
+  assert.equal(await moved.runs(), 0);
+  assert.equal((await moved.read(earlier)).nextRunAt, at.due + 1000);
+  await moved.clear();
+
+  // One slow statement in the database costs a minute, not the start.
+  const slow = await workspace(f);
+  const held = await slow.agent(at);
+  await captureScheduleWaits(f.pool, at.now);
+  await f.pool
+    .query(`CREATE FUNCTION slow_run() RETURNS trigger LANGUAGE plpgsql AS
+    $$ BEGIN RAISE EXCEPTION 'canceling statement due to statement timeout' USING ERRCODE='57014'; END $$;
+    CREATE TRIGGER slow_run BEFORE INSERT ON lux_records FOR EACH ROW WHEN (NEW.kind='run') EXECUTE FUNCTION slow_run()`);
+  await tick(f);
+  await f.pool.query("DROP FUNCTION slow_run CASCADE");
+  assert.equal(await slow.runs(), 0);
+  assert.deepEqual(await slow.reserved(), { keys: 0, credits: 0 });
+  assert.equal((await slow.read(held)).nextRunAt, at.due);
+  assert.equal((await slow.read(held)).skippedScheduledRuns, undefined);
+  await tick(f);
+  assert.equal(await slow.runs(), 1);
+  assert.deepEqual(await slow.reserved(), { keys: 1, credits: 0 });
+  await slow.clear();
+
   // These settings end while the time waits in the queue.
   const month = new Date(at.now).toISOString().slice(0, 7);
   const window = { ...agentSchema.shape.scheduleWindow.parse(undefined) };
