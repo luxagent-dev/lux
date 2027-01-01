@@ -462,7 +462,7 @@ export async function nextDispatchDue(changedSince: Date | null) {
           AND f.data->>'status' IN ('confirmed','suspected')
           AND coalesce(f.data->>'duplicateOf','')='' AND coalesce(f.data->>'repairAutoAttemptedAt','')=''
           AND NOT f.data ? 'pullRequest')
-      UNION ALL ${outcomeDueSql}
+      UNION ALL ${outcomeDueSql()}
       UNION ALL ${productionCheckDueSql}
       UNION ALL ${previewCheckDueSql}
     ) SELECT min(at) AS at FROM due`,

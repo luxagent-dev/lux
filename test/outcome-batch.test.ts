@@ -209,3 +209,26 @@ test("two addresses for one pull cannot delay other pulls or another workspace",
     { repository: "org/old", number: 2 },
   ]);
 });
+
+test("the next minute includes open benchmarks, respecting retries and the shared batch limit", async (t) => {
+  const { pool, tick, requests } = await fixture(t, true);
+  await pool.query(`WITH pulls AS (
+    INSERT INTO lux_outcome_pulls(owner,repository,number,context,discovery,fix,state,checked_at,due_at,attempts)
+    SELECT '__public_catalog__','org/new',i,'unknown','unknown','unknown','open',now()-interval '1 minute',now()+interval '1 day',i-1
+    FROM generate_series(1,2) i RETURNING id
+  ) INSERT INTO lux_benchmark_results(pull_id,result,title,author) SELECT id,'unchecked','Leap day','casey' FROM pulls`);
+  await tick();
+  await tick();
+  assert.equal(requests.length, 1);
+  const { variables } = await requests[0]!.json();
+  assert.equal(variables.number0, 1);
+  assert.equal(variables.number1, undefined);
+  assert.equal(
+    (
+      await pool.query(
+        "SELECT github_id FROM lux_outcome_pulls ORDER BY number",
+      )
+    ).rows[0].github_id,
+    "5000000001",
+  );
+});
