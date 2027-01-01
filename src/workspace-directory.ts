@@ -27,6 +27,7 @@ import {
   defaultDirectoryRoles,
 } from "./workspace-directory-inputs.ts";
 import type { WorkspaceRole } from "./workspace-roles.ts";
+import { claimTogether } from "./settled.ts";
 import { DIRECTORY_POLICY_SQL } from "./administrator-conditions.ts";
 const send = (data: unknown) =>
   Response.json(data, { headers: { "Cache-Control": "no-store" } });
@@ -124,91 +125,127 @@ async function syncMember(
 ) {
   // A directory event for this person makes earlier checks stale.
   await forgetIdentityChecks(store.owner, actor);
-  return store.transaction(async () => {
-    const current = await directoryPolicy(store);
-    if (!current?.enabled) return;
+  // One sync of this person at a time, so a later event can't save its newer
+  // answer first. The rest of the workspace doesn't wait for the directory.
+  return store.withLock(`directory:${store.owner}:${actor}`, async () => {
+    const asked = await directoryPolicy(store);
+    if (!asked?.enabled) return;
     if (eventId) {
-      const saved = await store.query(
-        "INSERT INTO lux_workspace_directory_events(owner,event_id) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING event_id",
+      const seen = await store.query(
+        "SELECT FROM lux_workspace_directory_events WHERE owner=$1 AND event_id=$2",
         [store.owner, eventId],
       );
-      if (!saved.rowCount) return;
+      if (seen.rowCount) return;
     }
-    // The workspace is held until both answers are here, so a later event can't
-    // save its newer answer first.
-    const [user, member] = await Promise.all([
+    const answers = await Promise.all([
       clerkClient()
         .users.getUser(requirePersonId(actor))
         .catch((error) => {
           if (error.status === 404) return null;
           throw error;
         }),
-      nativeMember(current.organization_id, actor),
+      nativeMember(asked.organization_id, actor),
     ]);
-    const roles = directoryInput.shape.roles.parse(current.roles);
-    let role = member && roles[member.role];
-    try {
-      ensure(user, "Directory identity is unavailable.", 403);
-      requireIdentityEnabled(user);
-    } catch {
-      role = undefined;
-    }
-    const existing = (
-      await store.query(
-        "SELECT role,revoked_at,email,directory_managed FROM lux_workspace_members WHERE owner=$1 AND actor=$2",
-        [store.owner, actor],
-      )
-    ).rows[0];
-    if (role && user) {
-      const email =
-        user.emailAddresses
-          .find((e) => e.id === user.primaryEmailAddressId)
-          ?.emailAddress.toLowerCase() || null;
-      if (!existing || existing.revoked_at) {
-        const count = (
-          await store.query(
-            "SELECT count(*)::int AS n FROM lux_workspace_members WHERE owner=$1 AND revoked_at IS NULL",
-            [store.owner],
-          )
-        ).rows[0].n;
-        ensure(count < 500, "Workspace member limit reached.", 409);
-      }
-      if (
-        existing &&
-        !existing.revoked_at &&
-        existing.role === role &&
-        existing.email === email &&
-        existing.directory_managed
-      )
-        return;
-      await store.query(
-        "INSERT INTO lux_workspace_members(id,owner,actor,email,role,directory_managed) VALUES($1,$2,$3,$4,$5,true) ON CONFLICT(owner,actor) DO UPDATE SET role=$5,email=$4,revoked_at=NULL,directory_managed=true",
-        [randomUUID(), store.owner, actor, email, role],
-      );
-    } else {
-      if (!existing || existing.revoked_at) return;
-      await store.query(
-        "UPDATE lux_workspace_members SET revoked_at=now(),directory_managed=true WHERE owner=$1 AND actor=$2",
-        [store.owner, actor],
-      );
-    }
-    if (role !== "admin")
-      await endAdministratorAccess(store, actor, store.owner);
-    if (!role)
-      await cancelInvitationsTo(
-        store,
-        actor,
-        user ? verifiedAddresses(user) : [],
-        store.owner,
-      );
-    await recordWorkspaceAudit(store, {
-      actor: "system:directory",
-      action: role
-        ? "workspace.directory.member.synced"
-        : "workspace.directory.member.revoked",
-      resourceId: actor,
-    });
+    await store.transaction(() =>
+      saveMember(store, actor, asked.organization_id, answers, eventId),
+    );
   });
+}
+async function saveMember(
+  store: PostgresStore,
+  actor: string,
+  organizationId: string,
+  [user, member]: [
+    Awaited<
+      ReturnType<ReturnType<typeof clerkClient>["users"]["getUser"]>
+    > | null,
+    Awaited<ReturnType<typeof nativeMember>>,
+  ],
+  eventId?: string,
+) {
+  const current = await directoryPolicy(store);
+  if (!current?.enabled) return;
+  ensure(
+    current.organization_id === organizationId,
+    "The company directory changed. Try again.",
+    409,
+  );
+  if (eventId)
+    await store.query(
+      "INSERT INTO lux_workspace_directory_events(owner,event_id) VALUES($1,$2) ON CONFLICT DO NOTHING",
+      [store.owner, eventId],
+    );
+  const roles = directoryInput.shape.roles.parse(current.roles);
+  let role = member && roles[member.role];
+  try {
+    ensure(user, "Directory identity is unavailable.", 403);
+    requireIdentityEnabled(user);
+  } catch {
+    role = undefined;
+  }
+  const existing = (
+    await store.query(
+      "SELECT role,revoked_at,email,directory_managed FROM lux_workspace_members WHERE owner=$1 AND actor=$2",
+      [store.owner, actor],
+    )
+  ).rows[0];
+  if (role && user) {
+    const email =
+      user.emailAddresses
+        .find((e) => e.id === user.primaryEmailAddressId)
+        ?.emailAddress.toLowerCase() || null;
+    if (!existing || existing.revoked_at) {
+      const count = (
+        await store.query(
+          "SELECT count(*)::int AS n FROM lux_workspace_members WHERE owner=$1 AND revoked_at IS NULL",
+          [store.owner],
+        )
+      ).rows[0].n;
+      ensure(count < 500, "Workspace member limit reached.", 409);
+    }
+    if (
+      existing &&
+      !existing.revoked_at &&
+      existing.role === role &&
+      existing.email === email &&
+      existing.directory_managed
+    )
+      return;
+    await store.query(
+      "INSERT INTO lux_workspace_members(id,owner,actor,email,role,directory_managed) VALUES($1,$2,$3,$4,$5,true) ON CONFLICT(owner,actor) DO UPDATE SET role=$5,email=$4,revoked_at=NULL,directory_managed=true",
+      [randomUUID(), store.owner, actor, email, role],
+    );
+  } else {
+    if (!existing || existing.revoked_at) return;
+    await store.query(
+      "UPDATE lux_workspace_members SET revoked_at=now(),directory_managed=true WHERE owner=$1 AND actor=$2",
+      [store.owner, actor],
+    );
+  }
+  if (role !== "admin") await endAdministratorAccess(store, actor, store.owner);
+  if (!role)
+    await cancelInvitationsTo(
+      store,
+      actor,
+      user ? verifiedAddresses(user) : [],
+      store.owner,
+    );
+  await recordWorkspaceAudit(store, {
+    actor: "system:directory",
+    action: role
+      ? "workspace.directory.member.synced"
+      : "workspace.directory.member.revoked",
+    resourceId: actor,
+  });
+}
+// Each sync waits for the directory and keeps a database connection meanwhile.
+async function syncTogether(syncs: (() => Promise<void>)[]) {
+  await claimTogether(
+    syncs.length,
+    async () => syncs.shift(),
+    (sync) => sync(),
+    { atOnce: 3 },
+  );
 }
 export async function directoryNotification(
   type: string,
@@ -244,12 +281,17 @@ export async function directoryNotification(
       "SELECT m.owner FROM lux_workspace_members m JOIN lux_workspace_directory d USING(owner) WHERE m.actor=$1 AND d.enabled ORDER BY m.owner LIMIT 100",
       [personOwner(id)],
     );
-    for (const { owner } of owners.rows)
-      await syncMember(
-        new PostgresStore(owner, store.pool),
-        personOwner(id),
-        eventId,
-      );
+    await syncTogether(
+      owners.rows.map(
+        ({ owner }) =>
+          () =>
+            syncMember(
+              new PostgresStore(owner, store.pool),
+              personOwner(id),
+              eventId,
+            ),
+      ),
+    );
   }
 }
 export async function workspaceDirectoryAPI(
@@ -330,10 +372,13 @@ export async function workspaceDirectoryAPI(
         limit: 10,
         orderBy: "+created_at",
       });
-    for (const member of members.data) {
-      if (member.publicUserData)
-        await syncMember(store, personOwner(member.publicUserData.userId));
-    }
+    await syncTogether(
+      members.data.flatMap(({ publicUserData }) =>
+        publicUserData
+          ? [() => syncMember(store, personOwner(publicUserData.userId))]
+          : [],
+      ),
+    );
     return send({
       processed: members.data.length,
       nextOffset:
