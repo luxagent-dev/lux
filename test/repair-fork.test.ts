@@ -40,6 +40,7 @@ const { reviewPublications } = await import("../src/review-publications.ts");
 const { hostedAPI, csrf, failure } = await import("../src/hosted-api.ts");
 const { retainNativeArtifacts } = await import("../src/native-artifacts.ts");
 const { stageRepair } = await import("../src/repair-approval.ts");
+const { bumpFindingRevision } = await import("../src/finding-history.ts");
 const { deleteExpiredEvidence } = await import("../src/evidence-retention.ts");
 hooks.deregister();
 
@@ -110,7 +111,13 @@ test("only the two signed-in people can approve the exact public fix once", asyn
     async () => "88",
   );
   const transport = globalThis.fetch;
-  const scenarios = ["success", "lost response", "retention", "stale branch"];
+  const scenarios = [
+    "success",
+    "lost response",
+    "retention",
+    "stale branch",
+    "base advanced",
+  ];
   for (const [index, scenario] of scenarios.entries()) {
     const actor = people[index ? 1 : 0]!;
     const owner = index ? "workspace:" + randomUUID() : actor;
@@ -192,9 +199,12 @@ test("only the two signed-in people can approve the exact public fix once", asyn
       session = "active-" + who,
     ) => {
       const req = new Request(
-        process.env.APP_ORIGIN + "/api/findings/" + finding.id + "/repair",
+        process.env.APP_ORIGIN +
+          (body === undefined
+            ? "/api/projects/" + project.id + "/repairs"
+            : "/api/findings/" + finding.id + "/repair"),
         {
-          method: "POST",
+          method: body === undefined ? "GET" : "POST",
           headers: {
             origin: process.env.APP_ORIGIN!,
             "x-lux-csrf": csrf(owner),
@@ -219,6 +229,7 @@ test("only the two signed-in people can approve the exact public fix once", asyn
       writes = 0,
       posts = 0,
       exists = !!index,
+      forkUnavailable = false,
       wrong = false,
       scope = "public_repo",
       moved = false,
@@ -283,6 +294,7 @@ test("only the two signed-in people can approve the exact public fix once", asyn
           /clerk:|offline-publisher|sensitive-log/,
         );
         if (path === "/repos/acme/shop/forks") {
+          if (forkUnavailable) return new Response(null, { status: 502 });
           exists = true;
           return Response.json(fork, { status: 202 });
         }
@@ -455,6 +467,28 @@ test("only the two signed-in people can approve the exact public fix once", asyn
     const { approval, files } = JSON.parse(preview.text);
     assert.equal(files[0].content, payload.files[0]!.content);
     const publish = { ...review, action: "publish", approval };
+    if (scenario === "success") {
+      await store.update("project", project.id, {
+        origin: "https://github.com/acme/other",
+      });
+      assert.equal((await call(publish)).status, 409);
+      await store.update("project", project.id, {
+        origin: project.origin,
+        privateRepository: {},
+      });
+      assert.equal((await call(publish)).status, 409);
+      await store.update("project", project.id, {
+        privateRepository: project.privateRepository,
+      });
+      await bumpFindingRevision(store, project.id);
+      assert.notEqual(
+        (await store.get("project", project.id)).updatedAt,
+        run.snapshot.project.updatedAt,
+      );
+      const after = await call(review);
+      assert.equal(after.status, 200, after.text);
+      assert.equal(JSON.parse(after.text).approval, approval);
+    }
     await checkDisabled(review, publish);
     await nonProduction(review, publish);
     if (index) {
@@ -495,9 +529,28 @@ test("only the two signed-in people can approve the exact public fix once", asyn
     scope = "repo";
     assert.equal((await call(publish)).status, 403);
     scope = "public_repo";
-    moved = true;
-    assert.equal((await call(publish)).status, 409);
-    moved = false;
+    if (scenario === "base advanced") {
+      const waiting = async () => {
+        const status = await call(undefined);
+        assert.equal(status.status, 200, status.text);
+        return !!JSON.parse(status.text).attempts[0].awaitingApproval;
+      };
+      assert.equal(await waiting(), true);
+      moved = true;
+      assert.equal((await call(publish)).status, 409);
+      assert.equal(await waiting(), false);
+      assert.equal((await call(review)).status, 409);
+      assert.equal((await call(publish)).status, 409);
+      const retry = await call({ ...prepare, retry: true });
+      assert.equal(retry.status, 201, retry.text);
+      assert.equal(
+        (await store.get("run", JSON.parse(retry.text).id)).repair!.baseSha,
+        sha,
+      );
+      assert.equal(writes, 0);
+      api.mock.restore();
+      continue;
+    }
     if (index) {
       badFork = true;
       assert.equal((await call(publish)).status, 409);
@@ -557,6 +610,15 @@ test("only the two signed-in people can approve the exact public fix once", asyn
       api.mock.restore();
       continue;
     }
+    if (!exists) {
+      forkUnavailable = true;
+      assert.equal((await call(publish)).status, 502);
+      assert.equal(posts, 0);
+      forkUnavailable = false;
+      const retry = await call(review);
+      assert.equal(retry.status, 200, retry.text);
+      assert.equal(JSON.parse(retry.text).approval, approval);
+    }
     const competing = await Promise.all([call(publish), call(publish)]);
     assert(
       competing.some(
@@ -587,6 +649,7 @@ test("only the two signed-in people can approve the exact public fix once", asyn
       assert.equal((await call({ ...prepare, retry: true })).status, 409);
       pr.head.sha = sha;
       pr.base.sha = sha;
+      await bumpFindingRevision(store, project.id);
       const recovered = await call({ ...prepare, retry: true });
       assert.equal(recovered.status, 200, recovered.text);
       assert.equal(writes, before);

@@ -1,5 +1,5 @@
 import * as z from "zod";
-import { ensure, type Run, type Project } from "./domain.ts";
+import { ensure, UserError, type Run, type Project } from "./domain.ts";
 import { gh, github, type GithubRequest } from "./github-deployments.ts";
 import { HOSTED_SERVER } from "./hosted-service.ts";
 import { githubRepositoryPattern } from "./github-issue-draft.ts";
@@ -230,6 +230,10 @@ async function publisherClient(
   return api;
 }
 
+// Only invalidate a candidate that has never reached the branch write.
+// Once a commit is reserved, the recovery path must check GitHub first.
+export class StaleForkCandidate extends UserError {}
+
 export async function publishFork(
   run: Run,
   patch: ForkPatch,
@@ -243,17 +247,18 @@ export async function publishFork(
   const name = publisher + "/" + plan.repository.split("/")[1];
   const prefix = "/repos/" + name;
   const api = await publisherClient(publisherId, signal, writeUntil);
+  let sha = run.repairCommit;
   const verifyBase = async () => {
     const { repo } = await publicDestination(plan.repository);
-    ensure(
-      repo.id === plan.fork!.repositoryId && repo.default_branch === baseBranch,
-      changed,
-      409,
-    );
-    const ref = gh.ref.parse(
-      await api(root + "/git/ref/heads/" + encodeURIComponent(baseBranch)),
-    );
-    ensure(ref.object.sha === plan.baseSha, changed, 409);
+    ensure(repo.id === plan.fork!.repositoryId, changed, 409);
+    if (repo.default_branch === baseBranch) {
+      const ref = gh.ref.parse(
+        await api(root + "/git/ref/heads/" + encodeURIComponent(baseBranch)),
+      );
+      if (ref.object.sha === plan.baseSha) return;
+    }
+    if (!sha) throw new StaleForkCandidate(changed, 409);
+    throw new UserError(changed, 409);
   };
   // Check for a previous submission before creating anything. A response
   // can be lost after GitHub has accepted the PR and before we save its ID.
@@ -291,7 +296,6 @@ export async function publishFork(
     "GitHub hasn't confirmed the fork. Retry this fix.",
     409,
   );
-  let sha = run.repairCommit;
   if (!prior.length) {
     const refs = gh.matchingRefs.parse(
       await api(prefix + "/git/matching-refs/heads/" + plan.branch),

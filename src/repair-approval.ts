@@ -10,6 +10,7 @@ import {
   forkCredit,
   forkSource,
   publishFork,
+  StaleForkCandidate,
   type ForkPatch,
 } from "./repair-fork.ts";
 import { SETTLE_AFTER_MS } from "./repair-settle.ts";
@@ -122,6 +123,8 @@ async function current(store: PostgresStore, findingId: string, runId: string) {
     409,
   );
   const finding = await store.get("finding", findingId);
+  // Other findings bump updatedAt. Bind the approval to the actual project
+  // and public destination, including the original investigation and fix.
   const project = await store.get("project", finding.projectId);
   const source = await store.get("run", finding.runId);
   ensure(
@@ -132,7 +135,7 @@ async function current(store: PostgresStore, findingId: string, runId: string) {
       project.id === run.snapshot.project.id &&
       !run.snapshot.project.privateRepository &&
       forkSource(project, source) === plan.repository &&
-      project.updatedAt === run.snapshot.project.updatedAt,
+      project.origin === run.snapshot.project.origin,
     changed,
     409,
   );
@@ -344,9 +347,11 @@ export async function reviewFork(
     });
   } catch (error) {
     await store.query(
-      `UPDATE lux_repair_approvals SET lease=NULL,lease_until=CASE WHEN $4 THEN $5 ELSE lease_until END
+      `UPDATE lux_repair_approvals SET lease=NULL,lease_until=CASE WHEN $4 THEN $5 ELSE lease_until END,
+         expires_at=CASE WHEN $6 THEN now() ELSE expires_at END,
+         artifact=CASE WHEN $6 THEN NULL ELSE artifact END
        WHERE owner=$1 AND run_id=$2 AND lease=$3`,
-      [...key, readOnly, row.lease_until],
+      [...key, readOnly, row.lease_until, error instanceof StaleForkCandidate],
     );
     throw error;
   }
