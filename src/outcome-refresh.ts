@@ -1,3 +1,4 @@
+import { linkBenchmark } from "./benchmarks.ts";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { publicPull, timeline } from "./outcome-github.ts";
@@ -42,6 +43,7 @@ type Work = {
   timeline_cursor: string | null;
   urgent: boolean;
   history_checked_at: Date | null;
+  benchmark: boolean;
 };
 // Half the slots favor signed notifications. The rest always take the
 // oldest due work, even under continuous webhook traffic. Empty slots spill
@@ -68,7 +70,13 @@ async function claim(pool: Pool, batch: boolean) {
   WHERE resume_at<=now() AND EXISTS(SELECT FROM candidate) RETURNING singleton
  )
  UPDATE lux_outcome_pulls p SET lease=$1,due_at=now()+interval '2 minutes'
- FROM candidate,budget WHERE p.id=candidate.id RETURNING p.id,coalesce(p.current_repository,p.repository) AS repository,p.redirect_id,p.number,p.github_id,p.updated_at,p.notified_at,p.state,p.lease,p.history_due,p.page,p.timeline_etag,p.pull_etag,p.timeline_cursor,p.urgent,p.history_checked_at`,
+ FROM candidate,budget WHERE p.id=candidate.id RETURNING p.id,coalesce(p.current_repository,p.repository) AS repository,p.redirect_id,p.number,p.github_id,p.updated_at,p.notified_at,p.state,p.lease,p.history_due,p.page,p.timeline_etag,p.pull_etag,p.timeline_cursor,p.urgent,p.history_checked_at,
+  p.github_id IS NOT NULL AND p.fix='lux' AND EXISTS(
+    SELECT FROM lux_outcome_publications l JOIN lux_benchmark_runs m ON m.owner=l.owner AND m.run_id=l.discovery_run_id
+    JOIN lux_benchmark_results b ON b.run_id=m.run_id AND b.finding_id=l.finding_id
+    WHERE l.owner=p.owner AND l.pull_id=p.id AND m.repository=coalesce(p.current_repository,p.repository)
+      AND b.pull_id IS NULL AND b.result<>'false_positive'
+  ) AS benchmark`,
       [randomUUID(), batch],
     )
   ).rows;
@@ -132,11 +140,12 @@ async function refresh(
   const path = history
     ? `issues/${work.number}/timeline?per_page=100&page=${work.page}`
     : `pulls/${work.number}`;
-  const tag = work.redirect_id
-    ? null
-    : history
-      ? work.timeline_etag
-      : work.pull_etag;
+  const tag =
+    work.redirect_id || (work.benchmark && !history)
+      ? null
+      : history
+        ? work.timeline_etag
+        : work.pull_etag;
   const root = work.redirect_id
     ? "repositories/" + work.redirect_id
     : "repos/" + work.repository;
@@ -245,7 +254,7 @@ async function refresh(
       throw new Error("Mismatched pull base.");
   }
   validate(work, pull);
-  await pool.query(
+  const saved = await pool.query(
     `UPDATE lux_outcome_pulls SET current_repository=$12,redirect_id=NULL,github_id=$3,state=$4,opened_at=$5,updated_at=$6,
    closed_at=$7,merged_at=$8,head_sha=$9,merge_sha=$10,pull_etag=$11,history_due=true,
    due_at=now(),lease=NULL,attempts=0 WHERE id=$1 AND lease=$2`,
@@ -264,6 +273,8 @@ async function refresh(
       pull.base.repo.full_name.toLowerCase(),
     ],
   );
+  if (saved.rowCount && work.benchmark)
+    await linkBenchmark(pool, work.id, pull);
 }
 
 function validate(work: Work, pull: ReturnType<typeof publicPull.parse>) {
@@ -353,6 +364,7 @@ async function refreshBatch(
     resume_at=CASE WHEN $1<=500 THEN greatest(resume_at,$2) ELSE resume_at END`,
       [limit.data.remaining, limit.data.resetAt],
     );
+    const candidates = new Map<string, ReturnType<typeof publicPull.parse>>();
     const records = [],
       failed: string[] = [];
     for (const [i, row] of work.entries()) {
@@ -363,6 +375,7 @@ async function refreshBatch(
           result.data["p" + i],
         );
         validate(row, pull);
+        if (row.benchmark && pull.body) candidates.set(row.id, pull);
         records.push({
           id: row.id,
           github_id: pull.id,
@@ -420,6 +433,8 @@ async function refreshBatch(
       return save();
     });
     await retry(pool, lease, failed.concat(skipped.rows.map((row) => row.id)));
+    for (const { id } of skipped.rows) candidates.delete(id);
+    for (const [id, pull] of candidates) await linkBenchmark(pool, id, pull);
   } catch {
     await pool.query(
       `UPDATE lux_outcome_budget SET last_error=$1,resume_at=greatest(resume_at,now()+interval '5 minutes')`,
