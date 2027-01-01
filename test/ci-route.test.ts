@@ -79,6 +79,7 @@ test("dev feedback goes to the workflow host even when validation fails", () => 
         "test-results/ci-feedback.json",
         "test-results/suite-unit.json",
         "test-results/failures-unit.json",
+        "test-results/coverage/lcov.info",
         "",
       ].join("\n"),
       "retention-days": 14,

@@ -176,6 +176,7 @@ test("the PR feedback command blocks a real transitive error and records recover
     execFileSync("git", args, { cwd: f.root, encoding: "utf8" }).trim();
   const execute = (base: string, runner = "self-hosted") => {
     const env = { ...process.env };
+    env.GITHUB_STEP_SUMMARY = join(f.root, "summary.md");
     env.RUNNER_ENVIRONMENT = runner;
     delete env.NODE_TEST_CONTEXT;
     delete env.DATABASE_URL;
@@ -217,11 +218,23 @@ test("the PR feedback command blocks a real transitive error and records recover
     const passed = JSON.parse(await readFile(receiptPath, "utf8"));
     assert.equal(passed.state, "passed");
     assert.deepEqual(passed.files, ["test/value.test.ts"]);
+    assert.match(
+      await readFile(join(f.root, "test-results/coverage/lcov.info"), "utf8"),
+      /SF:src\/value.ts/,
+    );
+    assert.match(
+      await readFile(join(f.root, "summary.md"), "utf8"),
+      /passed\)\n\n[1-9]\d* of [1-9]\d* lines covered/,
+    );
     const empty = execute(git("rev-parse", "HEAD"));
     assert.equal(empty.status, 0, empty.stdout + empty.stderr);
     assert.equal(
       JSON.parse(await readFile(receiptPath, "utf8")).state,
       "unchanged",
+    );
+    assert.match(
+      await readFile(join(f.root, "summary.md"), "utf8"),
+      /unchanged\)\n\nNo line coverage data/,
     );
     const invalid = execute("not-a-commit");
     assert.equal(invalid.status, 1);
