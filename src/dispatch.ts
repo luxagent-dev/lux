@@ -38,6 +38,7 @@ import {
 } from "./local-accounts.ts";
 import { removeOldRequestCounts } from "./request-rates.ts";
 import { runCostLimit } from "./run-limits.ts";
+import { captureScheduleWaits } from "./schedule-waits.ts";
 import { settleReservation } from "./account-allowances.ts";
 import { recordModelUsage, runCost } from "./costs.ts";
 import { database, PostgresStore, requireRuntimeDatabase } from "./postgres.ts";
@@ -79,7 +80,7 @@ import {
 import { sendableDeliveries } from "./outgoing-webhook.ts";
 import { auditStreamWaiting } from "./workspace-audit.ts";
 import { NATIVE_RUN_SQL } from "./native-execution.ts";
-import { changedRows } from "./dispatch-pacing.ts";
+import { asBookkeeping, changedRows } from "./dispatch-pacing.ts";
 import { dispatchVanilla } from "./vanilla.ts";
 import { localRuntime } from "./runtime.ts";
 import { unseal } from "./secrets.ts";
@@ -515,10 +516,20 @@ async function dispatchLocked(
       // ponytail: one dispatcher at a time; use per-run leases if reconciliation throughput requires it.
       // Read jobs only after acquiring the lock, so old cleanup cannot retire a continuation.
       const health = new PostgresStore("__operations__");
-      await recordReconciliation(health, "started");
+      const errors = loggedErrors();
+      // Collect observations before timing admission. Nothing reads them to
+      // start work yet, so even a failed capture must leave dispatch running.
+      await Promise.all([
+        recordReconciliation(health, "started"),
+        startWork &&
+          asBookkeeping(() =>
+            captureScheduleWaits(database(), Date.now()),
+          ).catch((error) =>
+            log.error("Schedule waits could not be recorded.", error),
+          ),
+      ]);
       try {
         const rows = changedRows(),
-          errors = loggedErrors(),
           started = Date.now();
         const result = await withAutomationDispatch(() =>
           dispatchCurrent(host, injectedAPI, startWork),
