@@ -36,7 +36,7 @@ Configure credential variable names on each project or MCP connection. Use **Cre
 - Provider cancellation is confirmed before cleanup is reported. Uncertain cleanup remains pending.
 - Browser identities, cookies, and generated passwords stay in worker memory. A lost worker does not trigger automatic replay. Cleanup that needs lost authentication remains unresolved. After the run ends, a user can close a blocked run after manual review; this does not certify cleanup.
 - S3 stores immutable JSON evidence bodies. PostgreSQL stores metadata and SHA-256 hashes. Reads check ownership and content integrity. Downloads require a user session. Findings remain after evidence expires.
-- To investigate repositories, the server must reach `github.com` and `raw.githubusercontent.com` over HTTPS. It needs no GitHub token for public repositories. The dashboard offers **Connect GitHub** only when the server has a GitHub App. Without one, people enter a repository's address.
+- To investigate repositories, the server must reach `github.com` and `raw.githubusercontent.com` over HTTPS. It needs no GitHub token for public repositories. The dashboard offers **Choose repositories on GitHub** only when the server has a GitHub App. Without one, people enter a repository's address.
 - Hosted targets cannot use private or metadata network addresses. Enter only targets that you are authorized to test.
 
 ## Agent outcomes

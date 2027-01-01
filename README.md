@@ -96,7 +96,7 @@ Every browser request needs a matching scope rule, including scripts, styles, an
 
 ## Investigate a repository
 
-In **Findings**, enter a public GitHub address such as `https://github.com/owner/repository`, or choose a repository through **Connect GitHub** if available. Through the API or MCP, use the address as the project's `origin`.
+In **Findings**, enter a public GitHub address such as `https://github.com/owner/repository`, or choose a repository through **Choose repositories on GitHub** if available. Through the API or MCP, use the address as the project's `origin`.
 
 Review the branch, cost and time limits, then choose **Start investigation** or **Schedule investigation**. Connecting GitHub alone doesn't start a run. Pay for a single run or a schedule with Lux credits or your own key.
 

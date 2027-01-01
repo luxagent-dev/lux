@@ -1,0 +1,11 @@
+GitHub
+Not connected
+Close
+Choose repositories on GitHub
+Lux’s access
+Read
+Code, pull requests, checks and deployments
+Write
+Branches, draft pull requests and comments
+Merge
+Only after a person confirms
