@@ -8,7 +8,7 @@ import { createServer } from "node:http";
 import test, { type TestContext } from "node:test";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { installLinearFixture } from "./linear-fixture.ts";
-import { deliverProjectIssue } from "../src/issue-dispatch.ts";
+import { deliverProjectIssues } from "../src/issue-dispatch.ts";
 import { previewIssue, runIssueAction } from "../src/issue-tracking.ts";
 import { PostgresStore } from "../src/postgres.ts";
 
@@ -543,7 +543,7 @@ async function journey(
     // Filed automatically, and Linear lost the answer.
     const id = await finding();
     linear.loseNextResponse();
-    assert.equal(await deliverProjectIssue(f.pool), true);
+    assert.equal(await deliverProjectIssues(1, f.pool), 1);
     linear.created.at(-1)!.description = "";
     assert.equal(await delivery(id), "failed");
     await age(id);
@@ -571,7 +571,7 @@ async function journey(
       }
       await due(busy);
       const hold = holdSearch();
-      const delivering = deliverProjectIssue(f.pool);
+      const delivering = deliverProjectIssues(1, f.pool);
       await hold.reached;
       if (!requestedFirst) {
         await lose(busy);
@@ -586,7 +586,7 @@ async function journey(
       assert.deepEqual(await requests(busy), []);
     }
     await f.pool.query("UPDATE lux_issue_deliveries SET due=now()");
-    assert.equal(await deliverProjectIssue(f.pool), false);
+    assert.equal(await deliverProjectIssues(1, f.pool), 0);
     assert.equal(linear.created.length, count + 3);
 
     // One that automatic filing never had: a later confirmation is no news.
@@ -602,7 +602,7 @@ async function journey(
       `UPDATE lux_records SET data=data||'{"status":"confirmed"}' WHERE id=$1`,
       [manual],
     );
-    assert.equal(await deliverProjectIssue(f.pool), false);
+    assert.equal(await deliverProjectIssues(1, f.pool), 0);
     assert.equal(await delivery(manual), "cleared");
     // A person can still file it.
     assert.equal((await act(manual)).status, 200);
