@@ -217,7 +217,17 @@ test("the next minute includes open benchmarks, respecting retries and the share
     SELECT '__public_catalog__','org/new',i,'unknown','unknown','unknown','open',now()-interval '1 minute',now()+interval '1 day',i-1
     FROM generate_series(1,2) i RETURNING id
   ) INSERT INTO lux_benchmark_results(pull_id,result,title,author) SELECT id,'unchecked','Leap day','casey' FROM pulls`);
+  const start = (
+    await pool.query("SELECT date_trunc('minute',now()) AS minute")
+  ).rows[0].minute;
   await tick();
+  const budget = (await pool.query("SELECT resume_at FROM lux_outcome_budget"))
+    .rows[0];
+  assert.ok(budget.resume_at > start);
+  // Make the pull due again while keeping the shared budget closed, even
+  // if the real clock crosses a minute boundary between ticks.
+  await pool.query(`UPDATE lux_outcome_budget SET resume_at=now()+interval '1 hour';
+    UPDATE lux_outcome_pulls SET checked_at=now()-interval '1 minute' WHERE number=1`);
   await tick();
   assert.equal(requests.length, 1);
   const { variables } = await requests[0]!.json();
