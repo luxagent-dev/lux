@@ -49839,7 +49839,7 @@
       "number": 2159,
       "head": "f7ae92b6974494cd631d6ebe29060c02aab88fbe",
       "devSha": "f7ae92b6974494cd631d6ebe29060c02aab88fbe",
-      "phase": "testing",
+      "phase": "failed",
       "queuedAt": "2027-01-01T14:02:12.119Z",
       "requestedAt": "2027-01-01T14:01:58.000Z",
       "separateRelease": true,
@@ -49851,7 +49851,61 @@
         "base": "89786ec1ed6c8acc8bf618f831bccc5f1ee0dcf4",
         "head": "f7ae92b6974494cd631d6ebe29060c02aab88fbe",
         "branch": "lux-queue/candidate/2159-f7ae92b69744-89786ec1ed6c"
-      }
+      },
+      "integrationRunId": 53148874715,
+      "integrationConclusion": "failure",
+      "integrationFailure": {
+        "sourceSha": "21107577bb4f48a343387bf1488c43a49fea40eb",
+        "runId": "53148874715",
+        "runAttempt": "1",
+        "queueAttempt": 1,
+        "partitions": [
+          {
+            "suite": "hosted",
+            "shard": 4,
+            "kind": "test-failure",
+            "diagnostic": {
+              "seed": 1609267163,
+              "files": [
+                "test/action-approvals-browser.ts",
+                "test/activity-browser.ts",
+                "test/admin-roles-browser.ts",
+                "test/company-history-browser.ts",
+                "test/database-unavailable-http.ts",
+                "test/deletion-webhook-http.ts",
+                "test/enterprise-billing-controls-browser.ts",
+                "test/enterprise-data-controls-browser.ts",
+                "test/enterprise-directory.ts",
+                "test/enterprise-operations.ts",
+                "test/enterprise-run-admission.ts",
+                "test/enterprise-security-policies.ts",
+                "test/finding-beside-list-browser.ts",
+                "test/findings-workspace-browser.ts",
+                "test/fix-feed-api.ts",
+                "test/invitation-error-browser.ts",
+                "test/issue-tracking-browser.ts",
+                "test/next-address-browser.ts",
+                "test/preview-checks-browser.ts",
+                "test/repository-finding-browser.ts",
+                "test/run-link-browser.ts",
+                "test/session-origin-http.ts",
+                "test/sign-in-history-browser.ts",
+                "test/sign-in-page-browser.ts",
+                "test/waits-http.ts"
+              ],
+              "failedTests": [
+                {
+                  "file": "test/issue-tracking-browser.ts",
+                  "name": "test/issue-tracking-browser.ts"
+                }
+              ],
+              "concurrency": 8,
+              "databasesRemoved": true
+            }
+          }
+        ]
+      },
+      "error": "Integration checks failed. Inspect https://github.com/luxagent-dev/lux/actions/runs/53148874715 and bun run release:diagnose before retrying."
     }
   ],
   "release": null,
