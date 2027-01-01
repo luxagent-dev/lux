@@ -6,19 +6,49 @@ import {
   CompanySignInRequired,
   withSavedWorkspaceRequest,
 } from "./workspace-request.ts";
+import { claimTogether } from "./settled.ts";
 import { workspacePolicy } from "./workspace-policy.ts";
 import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
 
+type Job = {
+  owner: string;
+  finding_id: string;
+  project_id: string;
+  revision: string;
+  attempts: number;
+};
+
 // Claim one at a time. A crashed dispatch leaves a lease; recovery goes
 // through the same committed provider intent as an interactive retry.
-export async function deliverProjectIssue(pool = database()) {
-  const { rows } =
-    await pool.query(`UPDATE lux_issue_deliveries SET due=now()+interval '5 minutes',attempts=attempts+1
+// Issues of one account go one after another. A slow tracker holds up no other
+// account, and three at once leave database connections for other work.
+export async function deliverProjectIssues(
+  limit: number,
+  pool = database(),
+  deadline = Infinity,
+) {
+  let delivered = 0;
+  const claim = async (busy: string[]) => {
+    if (Date.now() >= deadline) return;
+    const { rows } = await pool.query<Job>(
+      `UPDATE lux_issue_deliveries SET due=now()+interval '5 minutes',attempts=attempts+1
     WHERE (owner,finding_id)=(SELECT owner,finding_id FROM lux_issue_deliveries
-    WHERE state='pending' AND due<=now() ORDER BY due LIMIT 1 FOR UPDATE SKIP LOCKED)
-    RETURNING owner,finding_id,project_id,revision,attempts`);
-  const job = rows[0];
-  if (!job) return false;
+    WHERE state='pending' AND due<=now() AND NOT owner=ANY($1::text[])
+    ORDER BY due LIMIT 1 FOR UPDATE SKIP LOCKED)
+    RETURNING owner,finding_id,project_id,revision,attempts`,
+      [busy],
+    );
+    if (rows[0]) delivered++;
+    return rows[0];
+  };
+  await claimTogether(limit, claim, (job) => deliver(job, pool), {
+    group: (job) => job.owner,
+    atOnce: 3,
+  });
+  return delivered;
+}
+
+async function deliver(job: Job, pool: ReturnType<typeof database>) {
   const store = new PostgresStore(job.owner, pool);
   let state = "skipped",
     skippedFor: "sso" | null = null;
@@ -30,11 +60,11 @@ export async function deliverProjectIssue(pool = database()) {
         [store.owner, job.project_id, job.revision],
       )
     ).rows[0];
-    if (!route || route.mode === "manual") return true;
+    if (!route || route.mode === "manual") return;
     actor = route.actor;
     const f = await store.get("finding", job.finding_id);
     if (route.mode === "high" && !["critical", "high"].includes(f.severity))
-      return true;
+      return;
     const p = await previewIssue(store, job.project_id, job.finding_id);
     if (
       !p.confirmed ||
@@ -42,7 +72,7 @@ export async function deliverProjectIssue(pool = database()) {
       !p.route.active ||
       p.route.revision !== job.revision
     )
-      return true;
+      return;
     const authorize = async (confirmed: boolean) => {
       ensure(confirmed, "Automatic filing requires a confirmed finding.", 409);
       const { rowCount } = await store.query(
@@ -119,5 +149,4 @@ export async function deliverProjectIssue(pool = database()) {
         });
     });
   }
-  return true;
 }

@@ -256,14 +256,14 @@ test(
         let removed = 0;
         globalThis.fetch = async (input, init) => {
           const request = new Request(input, init);
-          if ((await request.clone().text()).includes("description"))
-            removed +=
-              (
-                await f.pool.query(
-                  "DELETE FROM lux_finding_team_members WHERE owner=$1 AND user_id=$2",
-                  [owner, leaving],
-                )
-              ).rowCount ?? 0;
+          if ((await request.clone().text()).includes("description")) {
+            // Lux searches for two addresses at once.
+            const { rowCount } = await f.pool.query(
+              "DELETE FROM lux_finding_team_members WHERE owner=$1 AND user_id=$2",
+              [owner, leaving],
+            );
+            removed += rowCount ?? 0;
+          }
           return transport(request);
         };
         try {

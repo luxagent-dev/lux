@@ -33,12 +33,14 @@ import {
 import { messageLinks } from "./message-links.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { digest } from "./secrets.ts";
+import { eachTogether } from "./settled.ts";
 import {
   currentWorkspaceRequest,
   requireWorkspaceGrant,
 } from "./workspace-request.ts";
 import { recordWorkspaceAudit } from "./workspace-audit-events.ts";
 import { workspacePolicy } from "./workspace-policy.ts";
+import { allSettled } from "./settled.ts";
 import {
   issueActionInput,
   issueSettingsInput,
@@ -74,6 +76,8 @@ async function connections(store: PostgresStore) {
 export async function destinations(
   store: PostgresStore,
   tracker: Tracker,
+  // Asks GitHub about this installation only.
+  connection?: string,
 ): Promise<Destination[]> {
   if (tracker === "lux") return [lux];
   const c = await connections(store);
@@ -101,8 +105,13 @@ export async function destinations(
           }))
       : [];
   }
-  const options: Destination[] = [];
-  for (const { key } of c.github) {
+  const found = new Map<string, Destination[]>();
+  const installations = c.github.filter(
+    ({ key }) => connection === undefined || key === connection,
+  );
+  await eachTogether(installations, async ({ key }) => {
+    const options: Destination[] = [];
+    found.set(key, options);
     for (let page = 1; page <= 10; page++) {
       const result = await installationRepositories(store, Number(key), page);
       for (const repo of result.repositories)
@@ -115,8 +124,8 @@ export async function destinations(
           });
       if (!result.hasMore) break;
     }
-  }
-  return options;
+  });
+  return installations.flatMap(({ key }) => found.get(key) ?? []);
 }
 
 const routeColumns = `p.id,p.data->>'name' AS name,r.revision,COALESCE(r.tracker,CASE WHEN c.owner IS NOT NULL THEN 'linear' ELSE 'lux' END) AS tracker,
@@ -144,17 +153,18 @@ export async function issueRoute(store: PostgresStore, id: string) {
   return route;
 }
 export async function issueSettings(store: PostgresStore) {
-  const c = await connections(store);
-  const [sso] = (
-    await store.query(
+  const [c, sso, projects] = await Promise.all([
+    connections(store),
+    store.query(
       "SELECT required_since IS NOT NULL AS required FROM lux_workspace_sso WHERE owner=$1",
       [store.owner],
-    )
-  ).rows;
+    ),
+    routes(store),
+  ]);
   return {
-    projects: await routes(store),
+    projects,
     // Automatic filing has no signed-in person, so company sign-in stops it.
-    automaticPaused: sso?.required === true,
+    automaticPaused: sso.rows[0]?.required === true,
     connected: {
       linear: c.linear?.name,
       jira: c.jira?.name,
@@ -187,7 +197,9 @@ export async function saveIssueRoute(
     "This tracker only supports manual creation.",
   );
   const project = await store.get("project", id);
-  const selected = (await destinations(store, value.tracker)).find(
+  const selected = (
+    await destinations(store, value.tracker, value.connection)
+  ).find(
     (o) =>
       o.destination === value.destination && o.connection === value.connection,
   );
@@ -259,8 +271,7 @@ const eligible = `f.data->>'duplicateOf' IS NULL AND f.data->>'regressionOf' IS 
   AND l.owner IS NULL AND j.owner IS NULL AND a.owner IS NULL AND b.owner IS NULL`;
 
 export async function projectIssues(store: PostgresStore, id: string) {
-  const route = await issueRoute(store, id);
-  const { rows } = await store.query(
+  const recent = store.query(
     `WITH recent AS MATERIALIZED (
       SELECT f.id,f.sequence,f.data->>'code' AS code,f.data->>'severity' AS severity,
         l.issue_identifier AS linear,j.issue_key AS jira,(${eligible}) AS available,${confirmed} AS confirmed
@@ -273,6 +284,7 @@ export async function projectIssues(store: PostgresStore, id: string) {
     FROM recent ORDER BY available DESC,confirmed DESC,sequence DESC LIMIT 50`,
     [store.owner, id],
   );
+  const [route, { rows }] = await Promise.all([issueRoute(store, id), recent]);
   const findings = rows.map(
     ({ id, code, severity, linear, jira, confirmed }) => ({
       confirmed: confirmed as boolean,
@@ -286,17 +298,17 @@ export async function projectIssues(store: PostgresStore, id: string) {
   const sample = rows[0]?.available
     ? await store.get("finding", findings[0]!.id)
     : undefined;
-  const examples = sample
-    ? {
-        linear: await contents(store, sample, "linear"),
-        jira: await contents(store, sample, "jira"),
-        github: await contents(store, sample, "github"),
-      }
-    : undefined;
+  const [linear, jira, github] = sample
+    ? await Promise.all([
+        contents(store, sample, "linear"),
+        contents(store, sample, "jira"),
+        contents(store, sample, "github"),
+      ])
+    : [];
   return {
     route,
     findings,
-    examples,
+    examples: sample ? { linear, jira, github } : undefined,
     volume: {
       high: Number(rows[0]?.high ?? 0),
       all: Number(rows[0]?.total ?? 0),
@@ -348,8 +360,18 @@ export async function previewIssue(
   id: string,
   findingId: string,
 ) {
-  const route = await issueRoute(store, id);
-  const f = await store.get("finding", findingId);
+  const [route, f, { rows }] = await allSettled([
+    issueRoute(store, id),
+    store.get("finding", findingId),
+    store.query(
+      `SELECT ${findingIsFixedSql} AS fixed,${confirmed} AS confirmed,l.issue_identifier AS linear,l.issue_url AS "linearUrl",j.issue_key AS jira,j.issue_url AS "jiraUrl",
+    a.team_id AS "pendingTeam",b.project_key AS "pendingSpace",b.site_url AS "pendingSite",d.state AS delivery,
+    d.skipped_for='sso' AND EXISTS(SELECT FROM lux_workspace_sso WHERE owner=f.owner AND required_since IS NOT NULL) AS "skippedForSso"
+    FROM lux_records f ${joins} LEFT JOIN lux_issue_deliveries d ON d.owner=f.owner AND d.finding_id=f.id
+    WHERE f.kind='finding' AND f.owner=$1 AND f.id=$2`,
+      [store.owner, findingId],
+    ),
+  ]);
   ensure(f.projectId === id, "Finding not found.", 404);
   ensure(
     ["confirmed", "suspected"].includes(f.status) &&
@@ -359,14 +381,6 @@ export async function previewIssue(
       !f.closeReason,
     "Choose an open finding.",
     409,
-  );
-  const { rows } = await store.query(
-    `SELECT ${findingIsFixedSql} AS fixed,${confirmed} AS confirmed,l.issue_identifier AS linear,l.issue_url AS "linearUrl",j.issue_key AS jira,j.issue_url AS "jiraUrl",
-    a.team_id AS "pendingTeam",b.project_key AS "pendingSpace",b.site_url AS "pendingSite",d.state AS delivery,
-    d.skipped_for='sso' AND EXISTS(SELECT FROM lux_workspace_sso WHERE owner=f.owner AND required_since IS NOT NULL) AS "skippedForSso"
-    FROM lux_records f ${joins} LEFT JOIN lux_issue_deliveries d ON d.owner=f.owner AND d.finding_id=f.id
-    WHERE f.kind='finding' AND f.owner=$1 AND f.id=$2`,
-    [store.owner, f.id],
   );
   const row = rows[0];
   ensure(row, "Finding not found.", 404);
@@ -612,7 +626,7 @@ export async function runIssueAction(
       409,
     );
     ensure(
-      (await destinations(store, "github")).some(
+      (await destinations(store, "github", route.connection)).some(
         (d) =>
           d.destination === route.destination &&
           d.connection === route.connection &&

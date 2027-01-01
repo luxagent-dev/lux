@@ -15,6 +15,7 @@ import { appOrigin } from "./agent-oauth.ts";
 import { ensure, UserError, type Finding } from "./domain.ts";
 import { PostgresStore } from "./postgres.ts";
 import { seal, unseal } from "./secrets.ts";
+import { allSettled } from "./settled.ts";
 import { findingReportFields } from "./finding-report.ts";
 
 const oauthToken = z.object({
@@ -204,17 +205,35 @@ export async function connectLinear(
   return workspace;
 }
 export async function accessToken(store: PostgresStore) {
-  return store.transaction(async () => {
-    await requireAccountNotDeleted(store);
+  const read = async () => {
     const row = (
       await store.query(
         "SELECT access_box,refresh_box,expires_at FROM lux_linear_connections WHERE owner=$1",
         [store.owner],
       )
     ).rows[0];
+    return {
+      row,
+      token:
+        row && new Date(row.expires_at).getTime() > Date.now() + 60000
+          ? unseal(row.access_box, `${store.owner}:linear:access`)
+          : undefined,
+    };
+  };
+  // Most reads find a current token. Take the account lock only to refresh, so
+  // reading from Linear doesn't wait for other work in the account.
+  const [, current] = await Promise.all([
+    requireAccountNotDeleted(store),
+    read(),
+  ]);
+  ensure(current.row, "Connect Linear in Settings first.", 409);
+  if (current.token) return current.token;
+  return store.transaction(async () => {
+    await requireAccountNotDeleted(store);
+    // Another request may have refreshed the token while this one waited.
+    const { row, token: refreshed } = await read();
     ensure(row, "Connect Linear in Settings first.", 409);
-    if (new Date(row.expires_at).getTime() > Date.now() + 60000)
-      return unseal(row.access_box, `${store.owner}:linear:access`);
+    if (refreshed) return refreshed;
     let token;
     try {
       token = await tokenRequest(
@@ -601,7 +620,7 @@ async function sentIssue(
   otherTeams = false,
 ) {
   const links = await messageLinks(appOrigin(), "linear", store, [findingId]);
-  for (const path of links.paths("finding", findingId)) {
+  const search = async (path: string) => {
     const prior = await graphQL<{ issues: { nodes: unknown[] } }>(
       token,
       `query($filter: IssueFilter!) { issues(first: 10, includeArchived: true, filter: $filter) {
@@ -628,12 +647,37 @@ async function sentIssue(
       .safeParse(prior.issues.nodes);
     ensure(found.success, "Linear is unavailable. Try again.", 502);
     // Never link an issue from another team, even if Linear returns one.
-    const sent = found.data.find(
+    return found.data.find(
       ({ team, trashed }) => (team.id !== teamId) === otherTeams && !trashed,
     );
-    if (sent) return sent;
-  }
-  return null;
+  };
+  // An issue carries the address of its time. The current one counts first.
+  const sent = await allSettled(links.paths("finding", findingId).map(search));
+  return sent.find((value) => value) ?? null;
+}
+// Looks for the issue while Linear says which teams there still are. A team
+// that is gone is reported first.
+async function sentIssueInTeam(
+  store: PostgresStore,
+  teamId: string,
+  findingId: string,
+  payload?: IssuePayload,
+) {
+  const token = await accessToken(store);
+  const team = linearTeams(store).then((teams) =>
+    ensure(
+      teams.some(
+        (team) => team.id === teamId && (!payload || team.private === true),
+      ),
+      "This Linear team is no longer available. Choose another team.",
+      409,
+    ),
+  );
+  const [, found] = await allSettled([
+    team,
+    sentIssue(store, token, teamId, findingId),
+  ]);
+  return { token, found };
 }
 async function saveSentIssue(
   store: PostgresStore,
@@ -674,15 +718,7 @@ export async function findSentLinearIssue(
   await openPrivateRepository(store, finding.projectId);
   const teamId = await pendingLinearTeam(store, findingId);
   ensure(teamId, "Connect Linear in Settings first.", 409);
-  const token = await accessToken(store);
-  ensure(
-    (await linearTeams(store)).some(
-      (team) => team.id === teamId && (!payload || team.private === true),
-    ),
-    "This Linear team is no longer available. Choose another team.",
-    409,
-  );
-  const found = await sentIssue(store, token, teamId, findingId);
+  const { found } = await sentIssueInTeam(store, teamId, findingId, payload);
   return (
     found &&
     (() => saveSentIssue(store, findingId, found, payload, checkAccess))
@@ -753,23 +789,16 @@ export async function createLinearIssue(
     "Use this project's configured Linear team.",
     403,
   );
-  const token = await accessToken(store);
-  ensure(
-    (await linearTeams(store)).some(
-      (team) => team.id === teamId && (!payload || team.private === true),
-    ),
-    "This Linear team is no longer available. Choose another team.",
-    409,
+  // Recover older creations as well as a provider success whose response was lost.
+  const { token, found } = await sentIssueInTeam(
+    store,
+    teamId,
+    findingId,
+    payload,
   );
+  if (found) return saveSentIssue(store, findingId, found, payload);
   const links = await messageLinks(appOrigin(), "linear", store, [findingId]);
   const marker = links.url("finding", findingId);
-  const recover = async () => {
-    const found = await sentIssue(store, token, teamId, findingId);
-    return found && saveSentIssue(store, findingId, found, payload);
-  };
-  // Recover older creations as well as a provider success whose response was lost.
-  const recovered = await recover();
-  if (recovered) return recovered;
   const reservation = await store.transaction(async () => {
     await requireAccountNotDeleted(store);
     await checkAccess?.();
@@ -786,8 +815,8 @@ export async function createLinearIssue(
   if (!reservation.rowCount) {
     const linked = await linearLink(store, findingId);
     if (linked) return linked;
-    const recovered = await recover();
-    if (recovered) return recovered;
+    const sent = await sentIssue(store, token, teamId, findingId);
+    if (sent) return saveSentIssue(store, findingId, sent, payload);
     throw new UserError(allowedTeamId ? askQueueOwner : linkFromLinear, 409);
   }
   const description = payload?.body ?? linearIssueText(finding, marker);

@@ -48,6 +48,7 @@ import {
   restoreRepositoryAccess,
 } from "./private-repositories.ts";
 import { seal, unseal } from "./secrets.ts";
+import { eachOwnerTogether } from "./settled.ts";
 import { deploymentRuleSchema } from "./deployment-inputs.ts";
 import {
   receivePreviewDeployment,
@@ -1011,7 +1012,7 @@ export async function receiveGithubWebhook(
   const event = eventInput.parse(payload);
   if (event.deployment_status.state !== "success") return;
   const environment = event.deployment.environment.toLowerCase();
-  const rules = await store.query(
+  const rules: { rows: { id: string; owner: string }[] } = await store.query(
     "SELECT id,owner FROM lux_deployment_rules WHERE installation_id=$1 AND repository_id=$2 AND environment=$3 AND enabled ORDER BY id",
     [
       event.installation.id,
@@ -1020,7 +1021,8 @@ export async function receiveGithubWebhook(
       environment.startsWith("preview ") ? "preview" : environment,
     ],
   );
-  for (const rule of rules.rows) {
+  // Each rule waits for GitHub, so one customer doesn't hold up the others.
+  await eachOwnerTogether(rules.rows, Infinity, async (rule) => {
     const account = new PostgresStore(rule.owner, store.pool);
     if (environment.startsWith("preview")) {
       await receivePreviewDeployment(account, rule.id, {
@@ -1032,7 +1034,7 @@ export async function receiveGithubWebhook(
           event.deployment_status.environment_url ||
           event.deployment_status.target_url,
       });
-      continue;
+      return;
     }
     await startProductionDeployment(account, rule.id, event.deployment.id, {
       statusId: event.deployment_status.id,
@@ -1042,7 +1044,7 @@ export async function receiveGithubWebhook(
       repository: event.repository.full_name,
       installationId: event.installation.id,
     });
-  }
+  });
 }
 
 // Dispatch retries have the deployment ID but no webhook body. Fetch its
@@ -1477,8 +1479,8 @@ async function retryProductionChecks(deadline: number) {
      WHERE due<=now() AND (fix_retry_at IS NULL OR fix_retry_at<=now())
      ORDER BY fix_attempt_at NULLS FIRST,id LIMIT 10`,
   );
-  for (const row of rows) {
-    if (Date.now() >= deadline) break;
+  // GitHub can be slow for one customer, so the others don't wait for it.
+  await eachOwnerTogether(rows, deadline, async (row) => {
     const store = new PostgresStore(row.owner, pool);
     const deploymentId = Number(row.deployment_id);
     try {
@@ -1489,7 +1491,7 @@ async function retryProductionChecks(deadline: number) {
            AND (fix_retry_at IS NULL OR fix_retry_at<=now())`,
         key,
       );
-      if (!claimed.rowCount) continue;
+      if (!claimed.rowCount) return;
       const token = await userAccessToken(store, Number(row.installation_id));
       const repository = await github(
         gh.repositoryId,
@@ -1524,7 +1526,7 @@ async function retryProductionChecks(deadline: number) {
           valid ? revision.created_at : null,
         ],
       );
-      if (!saved.rowCount || !valid) continue;
+      if (!saved.rowCount || !valid) return;
       await checkFixesAfterDeploy(
         store,
         row.production_project_id,
@@ -1556,7 +1558,7 @@ async function retryProductionChecks(deadline: number) {
         owner: store.owner,
       });
     }
-  }
+  });
 }
 
 export async function retryDeployments(deadline: number) {

@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { enterpriseFixture } from "./enterprise-fixture.ts";
 import { installLinearFixture } from "./linear-fixture.ts";
-import { deliverProjectIssue } from "../src/issue-dispatch.ts";
+import { deliverProjectIssues } from "../src/issue-dispatch.ts";
 
 test(
   "single sign-on pauses automatic filing and says so only when it is the cause",
@@ -66,7 +66,7 @@ test(
       "UPDATE lux_workspace_members SET revoked_at=now() WHERE owner=$1",
       [owner],
     );
-    assert.equal(await deliverProjectIssue(f.pool), true);
+    assert.equal(await deliverProjectIssues(1, f.pool), 1);
     await f.pool.query(
       "UPDATE lux_workspace_members SET revoked_at=NULL WHERE owner=$1",
       [owner],
@@ -83,7 +83,7 @@ test(
       [owner, "clerk:" + person, sessionId, revision],
     );
     const paused = await confirm();
-    assert.equal(await deliverProjectIssue(f.pool), true);
+    assert.equal(await deliverProjectIssues(1, f.pool), 1);
     assert.equal(linear.created.length, 0);
 
     const shown = await preview(paused);
@@ -105,7 +105,7 @@ test(
     assert.equal(linear.created.length, 1);
 
     const late = await confirm();
-    await deliverProjectIssue(f.pool);
+    await deliverProjectIssues(1, f.pool);
     await f.pool.query(
       "UPDATE lux_workspace_sso SET required_since=NULL WHERE owner=$1",
       [owner],
@@ -114,7 +114,7 @@ test(
     const after = await preview(late);
     assert.equal(after.delivery, "skipped");
     assert.equal(after.skippedForSso, false, "it no longer requires it");
-    assert.equal(await deliverProjectIssue(f.pool), false, "no later retry");
+    assert.equal(await deliverProjectIssues(1, f.pool), 0, "no later retry");
     assert.equal(linear.created.length, 1);
   },
 );
