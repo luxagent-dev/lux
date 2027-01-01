@@ -540,6 +540,11 @@ async function applyReviewDecision(
   store?: Pick<PostgresStore, "owner" | "query">,
 ): Promise<{ message: string; merged?: PublishedPull }> {
   const root = `/repos/${input.repository}`;
+  // The request names the commit, so its checks don't wait for the pull
+  // request. A failure counts only when everything before it is in order.
+  const checksPassed =
+    input.action === "merge" ? passingChecks(api, root, input) : undefined;
+  checksPassed?.catch(() => {});
   const [repo, pr] = await Promise.all([
     api(root).then((value) => gh.repository.parse(value)),
     api(`${root}/pulls/${input.number}`).then((value) => gh.pull.parse(value)),
@@ -645,7 +650,7 @@ async function applyReviewDecision(
       409,
     );
     ensure(
-      await passingChecks(api, root, input),
+      await checksPassed,
       "All commit checks must pass before merge. Open GitHub if the check list is too large.",
       409,
     );
