@@ -82,6 +82,7 @@ export type RepairRequestInput = z.infer<typeof repairRequestSchema>;
 
 export type RepairPlan = {
   findingId: string;
+  fork?: { repositoryId: number; sourceRunId: string };
   repository: string;
   baseBranch?: string;
   workspace?: RepairWorkspaceConfig;

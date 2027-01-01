@@ -21,7 +21,12 @@ import {
   repairFilePath,
   repairWorkspaceConfig,
 } from "./repair-plan.ts";
-import type { RepairSettings, RepairResult } from "./repair-plan.ts";
+import type {
+  RepairSettings,
+  RepairResult,
+  RepairPlan,
+  RepairPayload,
+} from "./repair-plan.ts";
 const assertionFailure = /AssertionError|assertion|expect\(/i;
 export async function repairGithub(
   store: PostgresStore,
@@ -208,7 +213,7 @@ async function requiresSignature(
   return true;
 }
 
-async function commitCredit(
+export async function commitCredit(
   run: Run,
   api: GithubRequest,
   prefix: string,
@@ -242,12 +247,7 @@ async function commitCredit(
       : "",
   };
 }
-export async function publishRepair(
-  store: Storage,
-  run: Run,
-  raw: unknown,
-  api: GithubRequest,
-): Promise<RepairResult> {
+export function checkedRepair(run: Run, raw: unknown) {
   ensure(
     Buffer.byteLength(JSON.stringify(raw)) < 3_500_000,
     "Repair upload is too large.",
@@ -308,6 +308,17 @@ export async function publishRepair(
       "Invalid evidence format.",
     );
   }
+  return { plan, payload, baseBranch };
+}
+
+export async function publishRepair(
+  store: Storage,
+  run: Run,
+  raw: unknown,
+  api: GithubRequest,
+): Promise<RepairResult> {
+  const { plan, payload, baseBranch } = checkedRepair(run, raw);
+  ensure(!plan.fork, "Review this fix before publishing.", 409);
   const publishedOrReady = async () => {
     const current = await store.get("run", run.id);
     if (current.repairResult) return current.repairResult;
@@ -363,39 +374,13 @@ export async function publishRepair(
     return result;
   });
   if (claimed) return claimed;
-  const entries = [];
-  for (const file of [
-    ...payload.files,
-    payload.media.before,
-    payload.media.after,
-  ]) {
-    const blob = gh.sha.parse(
-      await api(prefix + "/git/blobs", "POST", {
-        content: file.content,
-        encoding: "base64",
-      }),
-    );
-    entries.push({
-      path: file.path,
-      mode: file.mode,
-      type: "blob",
-      sha: blob.sha,
-    });
-  }
-  const title = repairTitle(payload.summary, plan.title);
-  const tree = gh.sha.parse(
-    await api(prefix + "/git/trees", "POST", {
-      base_tree: parent.tree.sha,
-      tree: entries,
-    }),
-  );
-  const commit = gh.sha.parse(
-    await api(prefix + "/git/commits", "POST", {
-      ...credit.identities,
-      message: title + credit.trailer,
-      tree: tree.sha,
-      parents: [plan.startSha],
-    }),
+  const { commit, title } = await createRepairCommit(
+    api,
+    prefix,
+    plan,
+    payload,
+    parent.tree.sha,
+    credit,
   );
   // If a response is lost after this, the commit ID shows what was published.
   await store.update("run", run.id, { repairCommit: commit.sha });
@@ -425,10 +410,63 @@ export async function publishRepair(
     "Published PR head does not match the checked fix.",
     409,
   );
+  return saveRepairResult(store, run, pr);
+}
+
+export async function createRepairCommit(
+  api: GithubRequest,
+  prefix: string,
+  plan: RepairPlan,
+  payload: RepairPayload,
+  baseTree: string,
+  credit: Awaited<ReturnType<typeof commitCredit>>,
+) {
+  const entries = [];
+  for (const file of [
+    ...payload.files,
+    payload.media.before,
+    payload.media.after,
+  ]) {
+    const blob = gh.sha.parse(
+      await api(prefix + "/git/blobs", "POST", {
+        content: file.content,
+        encoding: "base64",
+      }),
+    );
+    entries.push({
+      path: file.path,
+      mode: file.mode,
+      type: "blob",
+      sha: blob.sha,
+    });
+  }
+  const title = repairTitle(payload.summary, plan.title);
+  const tree = gh.sha.parse(
+    await api(prefix + "/git/trees", "POST", {
+      base_tree: baseTree,
+      tree: entries,
+    }),
+  );
+  const commit = gh.sha.parse(
+    await api(prefix + "/git/commits", "POST", {
+      ...credit.identities,
+      message: title + credit.trailer,
+      tree: tree.sha,
+      parents: [plan.startSha],
+    }),
+  );
+  return { commit, title };
+}
+
+export async function saveRepairResult(
+  store: Storage,
+  run: Run,
+  pr: ReturnType<typeof gh.publishedPull.parse>,
+): Promise<RepairResult> {
   const result: RepairResult = {
     number: pr.number,
     url: pr.html_url,
-    commit: commit.sha,
+    commit: pr.head.sha,
     state: pr.draft ? "draft" : "review",
   };
   await store.transaction(async () => {
