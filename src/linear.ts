@@ -204,17 +204,35 @@ export async function connectLinear(
   return workspace;
 }
 export async function accessToken(store: PostgresStore) {
-  return store.transaction(async () => {
-    await requireAccountNotDeleted(store);
+  const read = async () => {
     const row = (
       await store.query(
         "SELECT access_box,refresh_box,expires_at FROM lux_linear_connections WHERE owner=$1",
         [store.owner],
       )
     ).rows[0];
+    return {
+      row,
+      token:
+        row && new Date(row.expires_at).getTime() > Date.now() + 60000
+          ? unseal(row.access_box, `${store.owner}:linear:access`)
+          : undefined,
+    };
+  };
+  // Most reads find a current token. Take the account lock only to refresh, so
+  // reading from Linear doesn't wait for other work in the account.
+  const [, current] = await Promise.all([
+    requireAccountNotDeleted(store),
+    read(),
+  ]);
+  ensure(current.row, "Connect Linear in Settings first.", 409);
+  if (current.token) return current.token;
+  return store.transaction(async () => {
+    await requireAccountNotDeleted(store);
+    // Another request may have refreshed the token while this one waited.
+    const { row, token: refreshed } = await read();
     ensure(row, "Connect Linear in Settings first.", 409);
-    if (new Date(row.expires_at).getTime() > Date.now() + 60000)
-      return unseal(row.access_box, `${store.owner}:linear:access`);
+    if (refreshed) return refreshed;
     let token;
     try {
       token = await tokenRequest(
