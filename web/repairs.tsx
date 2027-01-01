@@ -1,3 +1,4 @@
+import { RepairApproval } from "./repair-approval.tsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { readFailure, transientRead } from "./read-error.tsx";
 import { PullReference, type PullState } from "./pull-reference.tsx";
@@ -20,6 +21,7 @@ import {
   LoadingIcon as LoadingCircle,
 } from "./icons.tsx";
 type Status = {
+  forkRepository?: string;
   settings: RepairSettings;
   reviewUrl: string | null;
   attempts: {
@@ -32,6 +34,8 @@ type Status = {
     reviewExpired?: boolean;
     mergeVerification?: "started" | "waiting_for_deploy" | "unavailable";
     publicationPending?: boolean;
+    awaitingApproval?: boolean;
+    forkClaimed?: boolean;
     repair: RepairPlan;
     result?: RepairResult;
   }[];
@@ -51,6 +55,8 @@ function findingFixPhase(
       "paused",
     ].includes(latest.state);
     if (ended && latest.error) return "ended";
+    if (latest.awaitingApproval && latest.state === "completed")
+      return "approval";
     if (latest.publicationPending) return "publishing";
     if (latest.result && ["completed", "stopped"].includes(latest.state))
       return "draft";
@@ -189,6 +195,8 @@ export function Repairs({
     latest &&
     !latest.result &&
     !latest.publicationPending &&
+    !latest.forkClaimed &&
+    (!latest.repair.fork || status?.forkRepository) &&
     ["completed", "stopped", "failed", "blocked"].includes(latest.state) &&
     latest.repair.revision < (status?.settings.revisionLimit ?? 3),
   );
@@ -249,23 +257,26 @@ export function Repairs({
       )
     : undefined;
   const heading =
-    phase === "draft"
-      ? "Draft fix ready"
-      : pollError
-        ? "Status unavailable"
-        : phase === "publishing"
-          ? "Publishing draft fix"
-          : phase === "active"
-            ? "Fix in progress"
-            : phase === "ended"
-              ? "Fix needs attention"
-              : phase === "setup"
-                ? "Let Lux draft this fix"
-                : "Fix this bug";
+    phase === "approval"
+      ? "Fix ready for review"
+      : phase === "draft"
+        ? "Draft fix ready"
+        : pollError
+          ? "Status unavailable"
+          : phase === "publishing"
+            ? "Publishing draft fix"
+            : phase === "active"
+              ? "Fix in progress"
+              : phase === "ended"
+                ? "Fix needs attention"
+                : phase === "setup"
+                  ? "Let Lux draft this fix"
+                  : "Fix this bug";
   if (
     findingId &&
     phase === "draft" &&
     latest?.result &&
+    !latest.repair.fork &&
     (latest.published || latest.mergeVerification)
   )
     return (
@@ -310,7 +321,14 @@ export function Repairs({
       </LayerCard>
     );
   // Setting fixes up is all this could offer, and the role does not allow it.
-  if (findingId && status && phase === "setup" && !configure && !error)
+  if (
+    findingId &&
+    status &&
+    phase === "setup" &&
+    !configure &&
+    !status.forkRepository &&
+    !error
+  )
     return null;
   if (configure && !findingId)
     return (
@@ -399,6 +417,41 @@ export function Repairs({
                   ) : null}
                 </dl>
               ) : null}
+              {phase === "approval" && latest && !readOnly && (
+                <RepairApproval
+                  key={latest.id}
+                  request={request}
+                  findingId={findingId}
+                  runId={latest.id}
+                  refresh={() => act(async () => {})}
+                />
+              )}
+              {(phase === "setup" || phase === "ready") &&
+                !readOnly &&
+                status?.forkRepository && (
+                  <>
+                    <p className="fix-setup-copy">
+                      Review the fix before @lux-qa opens a public draft pull
+                      request in {status.forkRepository}. Up to{" "}
+                      {settings.maxMinutes} min · $
+                      {(settings.maxCostCents / 100).toFixed(2)} projected
+                      limit.
+                    </p>
+                    <Button
+                      disabled={busy}
+                      onClick={() =>
+                        void act(() =>
+                          request(`/api/findings/${findingId}/repair`, "POST", {
+                            publisher: "lux-qa",
+                            action: "prepare",
+                          }),
+                        )
+                      }
+                    >
+                      Prepare fix
+                    </Button>
+                  </>
+                )}
               {phase === "setup" && configure ? (
                 <>
                   <p className="fix-setup-copy">
@@ -457,6 +510,10 @@ export function Repairs({
                 void act(() =>
                   request(`/api/findings/${findingId}/repair`, "POST", {
                     retry: true,
+                    ...(latest.repair.fork && {
+                      publisher: "lux-qa",
+                      action: "prepare",
+                    }),
                   }),
                 )
               }
