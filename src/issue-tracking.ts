@@ -33,6 +33,7 @@ import {
 import { messageLinks } from "./message-links.ts";
 import type { PostgresStore } from "./postgres.ts";
 import { digest } from "./secrets.ts";
+import { eachTogether } from "./settled.ts";
 import {
   currentWorkspaceRequest,
   requireWorkspaceGrant,
@@ -74,6 +75,8 @@ async function connections(store: PostgresStore) {
 export async function destinations(
   store: PostgresStore,
   tracker: Tracker,
+  // Asks GitHub about this installation only.
+  connection?: string,
 ): Promise<Destination[]> {
   if (tracker === "lux") return [lux];
   const c = await connections(store);
@@ -101,8 +104,13 @@ export async function destinations(
           }))
       : [];
   }
-  const options: Destination[] = [];
-  for (const { key } of c.github) {
+  const found = new Map<string, Destination[]>();
+  const installations = c.github.filter(
+    ({ key }) => connection === undefined || key === connection,
+  );
+  await eachTogether(installations, async ({ key }) => {
+    const options: Destination[] = [];
+    found.set(key, options);
     for (let page = 1; page <= 10; page++) {
       const result = await installationRepositories(store, Number(key), page);
       for (const repo of result.repositories)
@@ -115,8 +123,8 @@ export async function destinations(
           });
       if (!result.hasMore) break;
     }
-  }
-  return options;
+  });
+  return installations.flatMap(({ key }) => found.get(key) ?? []);
 }
 
 const routeColumns = `p.id,p.data->>'name' AS name,r.revision,COALESCE(r.tracker,CASE WHEN c.owner IS NOT NULL THEN 'linear' ELSE 'lux' END) AS tracker,
@@ -187,7 +195,9 @@ export async function saveIssueRoute(
     "This tracker only supports manual creation.",
   );
   const project = await store.get("project", id);
-  const selected = (await destinations(store, value.tracker)).find(
+  const selected = (
+    await destinations(store, value.tracker, value.connection)
+  ).find(
     (o) =>
       o.destination === value.destination && o.connection === value.connection,
   );
@@ -612,7 +622,7 @@ export async function runIssueAction(
       409,
     );
     ensure(
-      (await destinations(store, "github")).some(
+      (await destinations(store, "github", route.connection)).some(
         (d) =>
           d.destination === route.destination &&
           d.connection === route.connection &&
