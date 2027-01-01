@@ -186,9 +186,11 @@
 .admin-benchmarks a:hover {
   text-decoration: underline;
 }
+.admin-benchmarks small {
+  display: block;
+}
 .admin-benchmarks small,
 .benchmark-bug small a {
-  display: block;
   color: var(--color-subtle);
   font-size: var(--text-xs);
   font-weight: var(--font-weight-normal);

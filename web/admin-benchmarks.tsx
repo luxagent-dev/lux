@@ -2,6 +2,8 @@
 import { Panel, day, money } from "./benchmark-panel.tsx";
 import { useSearchParams } from "next/navigation";
 import {
+  confirmedBug,
+  decisionLabels,
   matchesBenchmark,
   benchmarkPeriods as periods,
   type Benchmarks,
@@ -38,7 +40,8 @@ export default function AdminBenchmarks({ data }: { data: Benchmarks }) {
           {
             ...r.pull,
             id: r.id,
-            verified: r.result === "confirmed",
+            verified: confirmedBug(r),
+            decision: r.decision,
             run: r.runId,
           },
         ]
@@ -235,7 +238,8 @@ export default function AdminBenchmarks({ data }: { data: Benchmarks }) {
                     <small>
                       <a href={r.url}>
                         {r.repository} #{r.number}
-                      </a>
+                      </a>{" "}
+                      · {decisionLabels[r.decision]}
                     </small>
                   </div>
                   <span role="cell" className="benchmark-author">

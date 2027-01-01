@@ -1,5 +1,10 @@
 import type { ReactNode } from "react";
-import { benchmarkTotals, type Benchmarks } from "../src/benchmark-inputs.ts";
+import {
+  confirmedBug,
+  decisionLabels,
+  benchmarkTotals,
+  type Benchmarks,
+} from "../src/benchmark-inputs.ts";
 import { PullStatus } from "./pull-status.tsx";
 const missing = "Not recorded";
 export const day = (date?: string | null) =>
@@ -93,8 +98,12 @@ function overview(data: Benchmarks) {
       <div className="benchmark-pairs">
         {facts("Investigations", [
           ["Recorded runs", t.runs, "?runs"],
-          ["Reviewed findings", t.findings],
+          ["Manually reviewed", t.findings],
           ["Confirmed bugs", t.confirmed],
+          [
+            "Confirmed by merge",
+            data.results.filter((r) => r.decision === "merge").length,
+          ],
           [
             "False positive rate",
             t.reviewed
@@ -113,13 +122,24 @@ function overview(data: Benchmarks) {
         {facts("Pull requests", [
           ["Opened", t.pulls, list],
           ["Merged", t.merged, merged],
-          ["Pending", t.pending, "?prs&status=open"],
+          ["Open", t.pending, "?prs&status=open"],
           ["Closed without merging", t.closed, "?prs&status=closed"],
           [
-            "Unconfirmed · excluded",
-            data.results.filter((r) => r.pull && r.result === "unchecked")
-              .length,
+            "Unconfirmed",
+            data.results.filter(
+              (r) => r.pull && !confirmedBug(r) && r.result === "unchecked",
+            ).length,
             "?unconfirmed",
+          ],
+          [
+            "Pending",
+            data.results.filter((r) => r.decision === "pending").length,
+            "?unconfirmed&status=open",
+          ],
+          [
+            "Needs review",
+            data.results.filter((r) => r.decision === "needs_review").length,
+            "?unconfirmed&status=closed",
           ],
         ])}
         {facts("Cost per result", [
@@ -133,7 +153,7 @@ function overview(data: Benchmarks) {
 }
 function directory(data: Benchmarks, history: boolean) {
   const pulls = data.results.flatMap((r) =>
-    r.result === "confirmed" && r.pull ? [r.pull] : [],
+    confirmedBug(r) && r.pull ? [r.pull] : [],
   );
   const projects = [
     ...new Set([...data.runs, ...pulls].map((p) => p.repository)),
@@ -252,23 +272,22 @@ export function Panel({
               ["Reasoning effort", pull.fixEffort ?? missing],
             ])
           : facts("Findings", [
-              [
-                "Confirmed",
-                group.filter((r) => r.result === "confirmed").length,
-              ],
+              ["Confirmed", group.filter(confirmedBug).length],
               [
                 "False positives",
                 group.filter((r) => r.result === "false_positive").length,
               ],
               [
                 "Unchecked",
-                group.filter((r) => r.result === "unchecked").length,
+                group.filter(
+                  (r) => !confirmedBug(r) && r.result === "unchecked",
+                ).length,
               ],
             ])}
       </div>
       {group.some((r) => r.pull) && <h2>Pull requests</h2>}
       {group.map(
-        ({ pull: x, id, result }) =>
+        ({ pull: x, id, decision }) =>
           x && (
             <div className="benchmark-fact" key={id}>
               <div>
@@ -277,8 +296,7 @@ export function Panel({
                   <a href={x.url}>
                     {x.repository} #{x.number}
                   </a>{" "}
-                  · {x.author}
-                  {result === "unchecked" ? " · Unconfirmed" : ""}
+                  · {x.author} · {decisionLabels[decision]}
                 </small>
               </div>
               <PullStatus state={x.state ?? "unavailable"} />
