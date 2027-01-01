@@ -89,6 +89,7 @@ export async function readBenchmarks(
     if (!aliases.has(alias)) aliases.set(alias, row.runId);
     else if (aliases.get(alias) !== row.runId) aliases.set(alias, null);
   }
+  const groupRuns = new Map<string, string>();
   const selected = new Map<string, Benchmarks["results"][number]>();
   const entries = results.rows.map((row) => {
     const attached = aliases.get(row.repository + ":" + row.finding);
@@ -103,6 +104,7 @@ export async function readBenchmarks(
       : row.github_id
         ? "pull:" + row.github_id
         : "result:" + row.id;
+    if (row.runId) groupRuns.set(key, row.runId);
     const decision = benchmarkDecision(row.result, row.state, !!row.merged_at);
     const prior = selected.get(key);
     const result: Benchmarks["results"][number] = {
@@ -137,6 +139,7 @@ export async function readBenchmarks(
     runs: runs.rows,
     results: entries.map(({ key, result }) => {
       const winner = selected.get(key)!;
+      result.runId = groupRuns.get(key) ?? null;
       return winner === result
         ? result
         : { ...result, groupedUnder: winner.id };

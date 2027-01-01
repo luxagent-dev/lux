@@ -359,6 +359,30 @@ test(
           ?.decision,
         "merge",
       );
+      await call(owner, "PUT", [
+        { findingId, result: "unchecked", pull: repository + "#3" },
+      ]);
+      await pool.query(
+        "UPDATE lux_benchmark_runs SET usd_micros=1000000,check_usd_micros=200000 WHERE run_id=$1",
+        [id],
+      );
+      const priced = await readBenchmarks(store);
+      const totals = benchmarkTotals(priced);
+      assert.deepEqual(
+        [
+          totals.confirmed,
+          totals.reviewTotal,
+          totals.covered,
+          totals.coveredMerged,
+        ],
+        [1, 1, 1, 1],
+      );
+      assert.equal(priced.results.find((r) => !r.groupedUnder)?.runId, id);
+      await pool.query(
+        "UPDATE lux_benchmark_results SET run_id=NULL,finding_id=NULL WHERE run_id=$1",
+        [id],
+      );
+      await call(owner, "DELETE");
       await pool.query(
         "UPDATE lux_outcome_pulls SET state='merged',merged_at=now() WHERE number=3",
       );
@@ -374,7 +398,7 @@ test(
       assert.equal(benchmarkTotals(attached).confirmed, 1);
       assert.equal(benchmarkTotals(attached).reviewed, 1);
       assert.equal(benchmarkTotals(attached).merged, 2);
-      const manual = attached.results.find((r) => r.runId === id);
+      const manual = attached.results.find((r) => !r.groupedUnder);
       assert.equal(
         attached.results.find((r) => r.pull?.number === 3)?.groupedUnder,
         manual?.id,

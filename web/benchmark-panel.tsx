@@ -246,6 +246,7 @@ export function Panel({
   const group = data.results.filter((r) =>
     item ? r === item : r.runId === run?.id,
   );
+  const findings = group.filter((r) => !r.groupedUnder);
   const pull = item?.pull;
   return (
     <>
@@ -274,14 +275,14 @@ export function Panel({
               ["Reasoning effort", pull.fixEffort ?? missing],
             ])
           : facts("Findings", [
-              ["Confirmed", group.filter(confirmedBug).length],
+              ["Confirmed", findings.filter(confirmedBug).length],
               [
                 "False positives",
-                group.filter((r) => r.result === "false_positive").length,
+                findings.filter((r) => r.result === "false_positive").length,
               ],
               [
                 "Unchecked",
-                group.filter(
+                findings.filter(
                   (r) => !confirmedBug(r) && r.result === "unchecked",
                 ).length,
               ],
