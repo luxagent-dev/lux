@@ -41,8 +41,9 @@ test("a fix's branch and pull request are read together", async () => {
     const name =
       path.replace("/repos/acme/shop", "").replace(/\?.*/, "") || "/";
     asked.push(name);
-    await answers.work();
+    // A failure comes before every other answer.
     if (down && name.startsWith(down)) throw new Error("GitHub is down.");
+    await answers.work();
     if (name === "/")
       return {
         full_name: "acme/shop",
