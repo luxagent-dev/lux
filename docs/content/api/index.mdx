@@ -126,3 +126,5 @@ curl -H "Authorization: Bearer $LUX_TOKEN" https://luxagent.dev/api/v1/operator/
 ```
 
 The response lists runs and results. Match each result's `runId` to the run's `id`. Lux refreshes PR states from GitHub. Only confirmed results count toward PR totals. Cost per result uses runs with both investigation and recheck costs recorded. A missing cost is unknown.
+
+Leave the link blank if Lux opened the PR. During a GitHub refresh, Lux links the PR when its current commit and evidence match the publication for that finding. This also works for merged and closed PRs. If the evidence is missing or the commit has changed, paste the link yourself. Lux keeps links you enter.

@@ -1,3 +1,10 @@
+import { reviewEvidence } from "./review-evidence.ts";
+import { repairEvidencePath } from "./repair-plan.ts";
+import {
+  reviewPublications,
+  matchesPublication,
+} from "./review-publications.ts";
+import type { Pool } from "pg";
 import { runFinished } from "./run-transitions.ts";
 import * as z from "zod";
 import {
@@ -163,6 +170,20 @@ export async function benchmarkAdmin(store: PostgresStore) {
   return role && role !== "viewer" ? person : null;
 }
 
+function eligibleInvestigation(run: Run) {
+  return (
+    run.investigation &&
+    !run.investigation.private &&
+    run.snapshot?.project &&
+    !run.snapshot.project.privateRepository &&
+    !run.pullRequest &&
+    !run.fixCheck &&
+    !run.nativeCheck &&
+    !run.repair &&
+    runFinished(run)
+  );
+}
+
 // The run, if this person can open it in its own workspace.
 async function openRun(store: PostgresStore, id: string) {
   const { rows } = await store.query(
@@ -193,11 +214,7 @@ async function openRun(store: PostgresStore, id: string) {
     409,
   );
   ensure(
-    !run.pullRequest &&
-      !run.fixCheck &&
-      !run.nativeCheck &&
-      !run.repair &&
-      runFinished(run),
+    eligibleInvestigation(run),
     "Only a finished investigation can be a benchmark.",
     409,
   );
@@ -305,6 +322,12 @@ export async function trackPull(
   pull: SavedPull,
   discovery: "lux" | "unknown",
 ) {
+  const linked = await store.query(
+    `SELECT p.id FROM lux_benchmark_results b JOIN lux_outcome_pulls p ON p.id=b.pull_id
+     WHERE coalesce(p.current_repository,p.repository)=$1 AND p.number=$2 AND p.owner<>$3`,
+    [pull.repository, pull.number, CATALOG],
+  );
+  if (linked.rows.length) return linked.rows[0].id as string;
   const key = [CATALOG, pull.repository, pull.number];
   await store.query(
     `INSERT INTO lux_outcome_pulls(owner,repository,number,context,discovery,fix,state,opened_at,merged_at,github_id,updated_at)
@@ -348,23 +371,18 @@ export async function trackPull(
   return rows[0].id as string;
 }
 
-// What the run page shows before someone saves. A pull request that Lux opened
-// for a finding is filled in.
+// A suggestion submitted by the form is indistinguishable from a manual
+// link. Leave blank links for the outcome worker to verify after the mark.
 async function readMark(store: PostgresStore, id: string) {
-  const { workspace } = await openRun(store, id);
-  const [marked, saved, published] = await Promise.all([
+  await openRun(store, id);
+  const published: Record<string, string> = {};
+  const [marked, saved] = await Promise.all([
     store.query("SELECT FROM lux_benchmark_runs WHERE run_id=$1", [id]),
     store.query(
       `SELECT b.finding_id,b.result,coalesce(p.current_repository,p.repository)||'#'||p.number AS pull
        FROM lux_benchmark_results b LEFT JOIN lux_outcome_pulls p ON p.id=b.pull_id
        WHERE b.run_id=$1 AND b.finding_id IS NOT NULL`,
       [id],
-    ),
-    workspace.query(
-      `SELECT DISTINCT ON (l.finding_id) l.finding_id,coalesce(p.current_repository,p.repository)||'#'||p.number AS pull
-       FROM lux_outcome_publications l JOIN lux_outcome_pulls p ON p.owner=l.owner AND p.id=l.pull_id
-       WHERE l.owner=$1 AND l.discovery_run_id=$2 ORDER BY l.finding_id,l.published_at DESC`,
-      [workspace.owner, id],
     ),
   ]);
   return {
@@ -374,9 +392,7 @@ async function readMark(store: PostgresStore, id: string) {
       result: row.result as BenchmarkResult,
       pull: row.pull as string | null,
     })),
-    published: Object.fromEntries(
-      published.rows.map((row) => [row.finding_id, row.pull]),
-    ) as Record<string, string>,
+    published,
   };
 }
 export type BenchmarkMark = Awaited<ReturnType<typeof readMark>>;
@@ -472,6 +488,18 @@ async function saveMark(store: PostgresStore, id: string, raw: unknown) {
         409,
       );
     }
+    // An in-flight claim predates this mark. Invalidate it so the old
+    // response cannot put the pull back to sleep without checking its body.
+    await benchmarks.query(
+      `UPDATE lux_outcome_pulls p SET lease=NULL,urgent=true,history_due=false,pull_etag=NULL,
+       due_at=CASE WHEN p.attempts>0 THEN p.due_at ELSE least(p.due_at,now()) END
+       FROM lux_outcome_publications l JOIN lux_benchmark_results b
+         ON b.run_id=l.discovery_run_id AND b.finding_id=l.finding_id
+       WHERE l.owner=$1 AND l.discovery_run_id=$2 AND p.owner=l.owner AND p.id=l.pull_id
+         AND p.github_id IS NOT NULL AND p.fix='lux' AND coalesce(p.current_repository,p.repository)=$3
+         AND b.pull_id IS NULL AND b.result<>'false_positive'`,
+      [workspace.owner, id, repository.toLowerCase()],
+    );
   });
 }
 
@@ -512,4 +540,79 @@ export async function benchmarksAPI(
       removed: method === "DELETE",
     });
   return send(await readMark(store, id));
+}
+
+// Only a response for a pull Lux already identified at publication can
+// supply a link. The body supplies no workspace, investigation or finding.
+export async function linkBenchmark(
+  pool: Pool,
+  id: string,
+  pull: z.infer<typeof publicPull>,
+) {
+  if (
+    !pull.body ||
+    !pull.title ||
+    !pull.user?.login ||
+    pull.body.split("```patch-review").length !== 2
+  )
+    return;
+  const evidence = reviewEvidence(pull.body, pull.head.sha);
+  if (!evidence) return;
+  const repository = pull.base.repo.full_name.toLowerCase();
+  const title = pull.title.slice(0, 300),
+    author = pull.user.login;
+  const store = new PostgresStore("__benchmarks__", pool);
+  await store.transaction(async () => {
+    const { rows } = await store.query(
+      `SELECT p.owner,l.run_id,l.discovery_run_id,l.finding_id,r.data,b.id
+       FROM lux_outcome_pulls p JOIN lux_outcome_publications l ON l.owner=p.owner AND l.pull_id=p.id
+       JOIN lux_benchmark_runs m ON m.owner=l.owner AND m.run_id=l.discovery_run_id
+       JOIN lux_benchmark_results b ON b.run_id=m.run_id AND b.finding_id=l.finding_id
+       JOIN lux_records r ON r.owner=m.owner AND r.kind='run' AND r.id=m.run_id
+       JOIN lux_records f ON f.owner=l.owner AND f.kind='finding' AND f.id=l.finding_id
+       WHERE p.id=$1 AND p.github_id=$2 AND p.number=$3 AND p.head_sha=$4 AND l.commit_sha=$4
+         AND coalesce(p.current_repository,p.repository)=$5 AND m.repository=$5 AND f.data->>'runId'=m.run_id::text
+         AND p.updated_at=$6 AND b.pull_id IS NULL AND b.result<>'false_positive'
+       FOR UPDATE OF b,p`,
+      [id, pull.id, pull.number, pull.head.sha, repository, pull.updated_at],
+    );
+    if (rows.length !== 1) return;
+    const row = rows[0];
+    if (
+      !eligibleInvestigation(row.data) ||
+      row.data.investigation.repository?.toLowerCase() !== repository
+    )
+      return;
+    const publication = (
+      await reviewPublications(
+        { owner: row.owner, query: store.query.bind(store) },
+        repository,
+        [pull.number],
+      )
+    ).get(pull.number);
+    if (
+      !publication ||
+      !matchesPublication(publication, pull) ||
+      publication.run_id !== row.run_id ||
+      publication.finding_id !== row.finding_id
+    )
+      return;
+    for (const phase of ["before", "after"] as const) {
+      const path = repairEvidencePath(row.run_id, phase, evidence.kind);
+      if (
+        !evidence[phase].endsWith("/" + path) ||
+        evidence[phase].toLowerCase() !==
+          `https://raw.githubusercontent.com/${repository}/${pull.head.sha}/${path}`
+      )
+        return;
+    }
+    await store.query(
+      `UPDATE lux_benchmark_results SET pull_id=$2,title=$3,author=$4 WHERE id=$1
+       AND NOT EXISTS(
+         SELECT FROM lux_benchmark_results other JOIN lux_outcome_pulls linked ON linked.id=other.pull_id
+         WHERE linked.github_id=$5 OR (coalesce(linked.current_repository,linked.repository)=$6 AND linked.number=$7)
+       )`,
+      [row.id, id, title, author, pull.id, repository, pull.number],
+    );
+  });
 }

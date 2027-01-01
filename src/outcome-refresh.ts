@@ -1,3 +1,4 @@
+import { linkBenchmark } from "./benchmarks.ts";
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { publicPull, timeline } from "./outcome-github.ts";
@@ -56,6 +57,7 @@ type Work = {
   timeline_cursor: string | null;
   urgent: boolean;
   history_checked_at: Date | null;
+  benchmark: boolean;
 };
 // Half the slots favor signed notifications. The rest always take the
 // oldest due work, even under continuous webhook traffic. Empty slots spill
@@ -82,7 +84,13 @@ async function claim(pool: Pool, batch: boolean) {
   WHERE resume_at<=now() AND EXISTS(SELECT FROM candidate) RETURNING singleton
  )
  UPDATE lux_outcome_pulls p SET lease=$1,due_at=now()+interval '2 minutes'
- FROM candidate,budget WHERE p.id=candidate.id RETURNING p.id,coalesce(p.current_repository,p.repository) AS repository,p.redirect_id,p.number,p.github_id,p.updated_at,p.notified_at,p.state,p.lease,p.history_due,p.page,p.timeline_etag,p.pull_etag,p.timeline_cursor,p.urgent,p.history_checked_at`,
+ FROM candidate,budget WHERE p.id=candidate.id RETURNING p.id,coalesce(p.current_repository,p.repository) AS repository,p.redirect_id,p.number,p.github_id,p.updated_at,p.notified_at,p.state,p.lease,p.history_due,p.page,p.timeline_etag,p.pull_etag,p.timeline_cursor,p.urgent,p.history_checked_at,
+  p.github_id IS NOT NULL AND p.fix='lux' AND EXISTS(
+    SELECT FROM lux_outcome_publications l JOIN lux_benchmark_runs m ON m.owner=l.owner AND m.run_id=l.discovery_run_id
+    JOIN lux_benchmark_results b ON b.run_id=m.run_id AND b.finding_id=l.finding_id
+    WHERE l.owner=p.owner AND l.pull_id=p.id AND m.repository=coalesce(p.current_repository,p.repository)
+      AND b.pull_id IS NULL AND b.result<>'false_positive'
+  ) AS benchmark`,
       [randomUUID(), batch],
     )
   ).rows;
@@ -146,11 +154,12 @@ async function refresh(
   const path = history
     ? `issues/${work.number}/timeline?per_page=100&page=${work.page}`
     : `pulls/${work.number}`;
-  const tag = work.redirect_id
-    ? null
-    : history
-      ? work.timeline_etag
-      : work.pull_etag;
+  const tag =
+    work.redirect_id || (work.benchmark && !history)
+      ? null
+      : history
+        ? work.timeline_etag
+        : work.pull_etag;
   const root = work.redirect_id
     ? "repositories/" + work.redirect_id
     : "repos/" + work.repository;
@@ -259,10 +268,10 @@ async function refresh(
       throw new Error("Mismatched pull base.");
   }
   validate(work, pull);
-  await pool.query(
+  const saved = await pool.query(
     `UPDATE lux_outcome_pulls SET current_repository=$12,redirect_id=NULL,github_id=$3,state=$4,opened_at=$5,updated_at=$6,
-   closed_at=$7,merged_at=$8,head_sha=$9,merge_sha=$10,pull_etag=$11,history_due=true,
-   due_at=now(),lease=NULL,attempts=0 WHERE id=$1 AND lease=$2`,
+   closed_at=$7,merged_at=$8,head_sha=$9,merge_sha=$10,pull_etag=$11,history_due=NOT $13,
+   due_at=CASE WHEN $13 THEN due_at ELSE now() END,lease=CASE WHEN $13 THEN lease END,attempts=0 WHERE id=$1 AND lease=$2`,
     [
       work.id,
       work.lease,
@@ -276,8 +285,11 @@ async function refresh(
       pull.merged_at ? pull.merge_commit_sha : null,
       etag,
       pull.base.repo.full_name.toLowerCase(),
+      work.benchmark,
     ],
   );
+  if (saved.rowCount && work.benchmark)
+    await finishLink(pool, work.id, work.lease, pull, false);
 }
 
 function validate(work: Work, pull: ReturnType<typeof publicPull.parse>) {
@@ -300,6 +312,29 @@ async function retry(pool: Pool, lease: string, ids: string[]) {
  due_at=now()+least(interval '24 hours',interval '5 minutes'*power(2,least(attempts,9)))
  WHERE id=ANY($1::bigint[]) AND lease=$2`,
     [ids, lease],
+  );
+}
+
+// Keep the short claim until linking finishes. A crash then leaves a
+// reclaimable pull, and a failed link retries the body before REST history.
+async function finishLink(
+  pool: Pool,
+  id: string,
+  lease: string,
+  pull: ReturnType<typeof publicPull.parse>,
+  batch: boolean,
+) {
+  try {
+    await linkBenchmark(pool, id, pull);
+  } catch {
+    await retry(pool, lease, [id]);
+    return;
+  }
+  await pool.query(
+    `UPDATE lux_outcome_pulls SET lease=NULL,history_due=NOT $3,
+      due_at=now()+CASE WHEN NOT $3 OR urgent OR timeline_cursor IS NOT NULL THEN interval '0' ELSE ${interval()} END
+      WHERE id=$1 AND lease=$2`,
+    [id, lease, batch],
   );
 }
 
@@ -367,6 +402,7 @@ async function refreshBatch(
     resume_at=CASE WHEN $1<=500 THEN greatest(resume_at,$2) ELSE resume_at END`,
       [limit.data.remaining, limit.data.resetAt],
     );
+    const candidates = new Map<string, ReturnType<typeof publicPull.parse>>();
     const records = [],
       failed: string[] = [];
     for (const [i, row] of work.entries()) {
@@ -377,8 +413,10 @@ async function refreshBatch(
           result.data["p" + i],
         );
         validate(row, pull);
+        if (row.benchmark && pull.body) candidates.set(row.id, pull);
         records.push({
           id: row.id,
+          linking: candidates.has(row.id),
           github_id: pull.id,
           repository: pull.base.repo.full_name.toLowerCase(),
           state: pull.merged_at ? "merged" : pull.state,
@@ -403,7 +441,7 @@ async function refreshBatch(
     const save = () =>
       pool.query<{ id: string }>(
         `WITH input AS (
-   SELECT * FROM jsonb_to_recordset($1::jsonb) AS d(id bigint,github_id bigint,repository text,state text,opened_at timestamptz,updated_at timestamptz,closed_at timestamptz,merged_at timestamptz,head_sha text,merge_sha text,cursor text,more boolean,decisions jsonb,notice timestamptz)
+   SELECT * FROM jsonb_to_recordset($1::jsonb) AS d(id bigint,linking boolean,github_id bigint,repository text,state text,opened_at timestamptz,updated_at timestamptz,closed_at timestamptz,merged_at timestamptz,head_sha text,merge_sha text,cursor text,more boolean,decisions jsonb,notice timestamptz)
   ), eligible AS (
     SELECT DISTINCT ON (p.owner,d.github_id) d.*
     FROM input d JOIN lux_outcome_pulls p ON p.id=d.id AND p.lease=$2
@@ -415,9 +453,9 @@ async function refreshBatch(
   ), saved AS (
     UPDATE lux_outcome_pulls p SET current_repository=d.repository,redirect_id=NULL,github_id=d.github_id,state=d.state,opened_at=d.opened_at,
       updated_at=d.updated_at,closed_at=d.closed_at,merged_at=d.merged_at,head_sha=d.head_sha,merge_sha=d.merge_sha,
-      checked_at=now(),timeline_cursor=d.cursor,history_due=false,attempts=0,lease=NULL,
+      checked_at=now(),timeline_cursor=d.cursor,history_due=false,attempts=0,lease=CASE WHEN d.linking THEN p.lease END,
       pull_etag=NULL,timeline_etag=NULL,page=1,urgent=p.notified_at IS DISTINCT FROM d.notice,
-      due_at=now()+CASE WHEN d.more OR p.notified_at IS DISTINCT FROM d.notice THEN interval '0' ELSE ${interval("d.")} END
+      due_at=CASE WHEN d.linking THEN p.due_at ELSE now()+CASE WHEN d.more OR p.notified_at IS DISTINCT FROM d.notice THEN interval '0' ELSE ${interval("d.")} END END
     FROM eligible d WHERE p.id=d.id AND p.lease=$2 RETURNING p.id,d.decisions
   ), recorded AS (
   INSERT INTO lux_outcome_decisions(pull_id,evidence,kind,occurred_at,revision)
@@ -434,6 +472,9 @@ async function refreshBatch(
       return save();
     });
     await retry(pool, lease, failed.concat(skipped.rows.map((row) => row.id)));
+    for (const { id } of skipped.rows) candidates.delete(id);
+    for (const [id, pull] of candidates)
+      await finishLink(pool, id, lease, pull, true);
   } catch {
     await pool.query(
       `UPDATE lux_outcome_budget SET last_error=$1,resume_at=greatest(resume_at,now()+interval '5 minutes')`,

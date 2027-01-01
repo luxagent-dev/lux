@@ -309,6 +309,31 @@ test(
       );
       const items = [{ findingId, result: "confirmed", pull: pull.url }];
       await call(owner, "PUT", items);
+      // Saving a previously automatic link must survive publication retention.
+      const repair = randomUUID();
+      await pool.query(
+        "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'run',$2,$3)",
+        [owner, repair, { id: repair, repair: { findingId } }],
+      );
+      await pool.query(
+        `WITH tracked AS (
+        INSERT INTO lux_outcome_pulls(owner,repository,number,context,discovery,fix,state)
+        VALUES($1,$2,1,'unknown','lux','lux','open') RETURNING id
+      ), published AS (
+        INSERT INTO lux_outcome_publications(owner,pull_id,run_id,finding_id,discovery_run_id,revision,commit_sha)
+        SELECT $1,id,$3,$4,$5,1,$6 FROM tracked RETURNING pull_id
+      ) UPDATE lux_benchmark_results SET pull_id=published.pull_id FROM published WHERE run_id=$5`,
+        [owner, repository, repair, findingId, id, "a".repeat(40)],
+      );
+      await call(owner, "PUT", items);
+      await pool.query("DELETE FROM lux_outcome_publications WHERE run_id=$1", [
+        repair,
+      ]);
+      const retained = (await readBenchmarks(store)).results[0]!;
+      assert.equal(retained.result, "confirmed");
+      assert.equal(retained.pull?.url, pull.url);
+      assert.equal(retained.pull?.title, pull.title);
+      assert.equal(retained.pull?.author, pull.author);
       const checkId = randomUUID();
       await pool.query(
         "INSERT INTO lux_records(owner,kind,id,data) VALUES($1,'run',$2,$3)",

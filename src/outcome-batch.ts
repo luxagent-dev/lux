@@ -8,6 +8,7 @@ export function batchQuery(
     repository: string;
     number: number;
     timeline_cursor: string | null;
+    benchmark?: boolean;
   }[],
 ) {
   const variables: Record<string, string | number | null> = {};
@@ -23,7 +24,7 @@ export function batchQuery(
     );
     return `p${i}:repository(owner:$org${i},name:$repo${i}){
   id visibility nameWithOwner pullRequest(number:$number${i}){
-    baseRepository{id} fullDatabaseId number state createdAt updatedAt closedAt mergedAt headRefOid mergeCommit{oid}
+    ${row.benchmark ? "title body author{login}" : ""} baseRepository{id} fullDatabaseId number state createdAt updatedAt closedAt mergedAt headRefOid mergeCommit{oid}
     timelineItems(first:50,after:$cursor${i},itemTypes:[PULL_REQUEST_COMMIT PULL_REQUEST_REVIEW CLOSED_EVENT REOPENED_EVENT HEAD_REF_FORCE_PUSHED_EVENT MERGED_EVENT REVIEW_DISMISSED_EVENT]){
       pageInfo{endCursor hasNextPage}
       nodes{__typename ... on Node{id}
@@ -63,6 +64,9 @@ const repository = z.object({
   visibility: z.literal("PUBLIC"),
   nameWithOwner: z.string(),
   pullRequest: z.object({
+    title: z.string().nullish(),
+    body: z.string().nullish(),
+    author: z.object({ login: z.string() }).nullish(),
     baseRepository: z.object({ id: z.string().min(1) }),
     fullDatabaseId: z.coerce.number().int().positive(),
     number: z.number(),
@@ -125,6 +129,9 @@ export function batchItem(input: unknown) {
   if (id !== p.baseRepository.id) throw new Error("Mismatched pull base.");
   const pull = publicPull.parse({
     id: p.fullDatabaseId,
+    title: p.title,
+    body: p.body,
+    user: p.author,
     number: p.number,
     state: p.state === "OPEN" ? "open" : "closed",
     created_at: p.createdAt,

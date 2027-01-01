@@ -30,6 +30,9 @@ export async function notifyPull(store: PostgresStore, payload: unknown) {
 }
 
 export const publicPull = z.object({
+  title: z.string().nullish(),
+  user: z.object({ login: z.string() }).nullish(),
+  body: z.string().nullish(),
   id,
   number: id,
   state: z.enum(["open", "closed"]),
