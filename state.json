@@ -49298,11 +49298,19 @@
       "number": 2146,
       "head": "758446760c5f10b32eae0d92dc32af601013e3d5",
       "devSha": "758446760c5f10b32eae0d92dc32af601013e3d5",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2027-01-01T06:49:13.289Z",
       "requestedAt": "2027-01-01T06:48:58.000Z",
       "separateRelease": false,
-      "checkId": 164439539679
+      "checkId": 164439539679,
+      "base": "8f6f86160aa4c866b906543bd4e27be97a95b443",
+      "candidate": {
+        "sha": "86b50035c8c0836b9f3a812b056148e6a8423bd1",
+        "tree": "706327d02c955bcfa45748d75ab27305d21e9cad",
+        "base": "8f6f86160aa4c866b906543bd4e27be97a95b443",
+        "head": "758446760c5f10b32eae0d92dc32af601013e3d5",
+        "branch": "lux-queue/candidate/2146-758446760c5f-8f6f86160aa4"
+      }
     }
   ],
   "release": null,
