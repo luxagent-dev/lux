@@ -533,7 +533,8 @@ span.frame-action {
   height: 16px;
   stroke-width: 1px;
 }
-.mobile-menu-row + .mobile-menu-row {
+.mobile-menu-row + .mobile-menu-row,
+.mobile-menu-row + .personal-trigger {
   margin-top: var(--space-2);
 }
 .mobile-menu-row svg *,
@@ -11202,6 +11203,7 @@ input[type="search"]::-webkit-search-cancel-button {
     min-height: 44px;
   }
   .arc-square,
+  .repository-filter .arc-square,
   .arc-button.frame-action {
     width: 44px;
   }
@@ -11281,6 +11283,17 @@ input[type="search"]::-webkit-search-cancel-button {
 .sidebar-projects .project-name {
   overflow: hidden;
   white-space: nowrap;
+}
+.lux-sidebar .sidebar-projects [data-sidebar="menu-button"] .project-name {
+  text-overflow: ellipsis;
+}
+/* As wide as in the open sidebar beside a scrollbar, so the ellipsis stays
+   still while it folds. */
+@media not (pointer: coarse) {
+  .lux-sidebar:not([data-mobile="true"]) .sidebar-projects .project-name {
+    flex: none;
+    width: calc(var(--sidebar-width) - var(--u) * 4.75);
+  }
 }
 @media (pointer: coarse) {
   .lux-sidebar[data-state="collapsed"]:not([data-mobile="true"])
@@ -11458,6 +11471,72 @@ input[type="search"]::-webkit-search-cancel-button {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* It keeps its left edge whatever it names, and the X its place at the end. */
+.repository-filter {
+  display: flex;
+  width: 54%;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+}
+.repository-filter > .control-tooltip:first-child {
+  min-width: 0;
+}
+.repository-filter .arc-button {
+  max-width: 100%;
+  font-size: var(--text-menu);
+}
+.repository-filter .arc-button:focus-visible {
+  outline-offset: -2px;
+}
+.repository-filter > :not(:first-child) {
+  flex: none;
+}
+.repository-filter-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.repository-options {
+  display: flex;
+  max-height: inherit;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2);
+}
+.repository-options > .arc-input {
+  flex: none;
+}
+.repository-options-list {
+  max-height: 48dvh;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.repository-option {
+  width: 100%;
+  height: auto;
+  min-height: var(--space-10);
+  padding: var(--space-2);
+  font-size: var(--text-menu);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  white-space: normal;
+}
+.repository-option:focus-visible {
+  outline-offset: -2px;
+}
+.repository-option[aria-selected="true"] {
+  background: var(--console-active);
+  color: var(--color-strong);
+}
+.repository-option .arc-item-value {
+  flex: none;
+}
+/* The mark's column is kept, so choosing never moves a count. */
+.repository-option-mark {
+  flex: none;
+  width: var(--space-4);
+}
 .finding-inbox-owner {
   margin-left: calc(var(--u) * 0.5);
   color: var(--color-subtle);
@@ -11576,11 +11655,16 @@ input[type="search"]::-webkit-search-cancel-button {
   gap: calc(var(--em) * 0.7);
   color: var(--color-subtle);
 }
-.finding-list-area {
+.finding-list-area,
+.finding-list-repository {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.finding-list-repository {
+  flex: none;
+  max-width: 55%;
 }
 .finding-list-age {
   /* Above the row's menu, which is invisible until the age gives way to it. */

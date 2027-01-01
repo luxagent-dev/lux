@@ -323,14 +323,13 @@ try {
       .frameLocator("iframe")
       .locator('[data-design-ready="true"]')
       .waitFor();
-    const originalName = await page
-      .frameLocator("iframe")
-      .locator("#f-name")
-      .inputValue();
-    await page
-      .frameLocator("iframe")
-      .locator("#f-name")
-      .fill("Renamed sample agent");
+    const editor = page.frameLocator("iframe");
+    const nameSetting = editor.getByRole("button", { name: /^Agent name:/ });
+    const nameField = editor.locator("#f-name");
+    await nameSetting.click();
+    const originalName = await nameField.inputValue();
+    await nameField.fill("Renamed sample agent");
+    await nameField.press("Enter");
     await page.frameLocator("iframe").locator("#save-editor").click();
     await page
       .frameLocator("iframe")
@@ -341,10 +340,8 @@ try {
       .frameLocator("iframe")
       .locator('[data-design-ready="true"]')
       .waitFor();
-    assert.equal(
-      await page.frameLocator("iframe").locator("#f-name").inputValue(),
-      originalName,
-    );
+    await nameSetting.click();
+    assert.equal(await nameField.inputValue(), originalName);
     receipts.push({ flow: "save a sample edit, reset, restore original data" });
     // A failed frame must be recoverable, and settled attempts ignore late data.
     await page.route("**/design/preview?**", (route) =>

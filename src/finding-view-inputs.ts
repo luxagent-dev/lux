@@ -63,7 +63,7 @@ export function findingViewLocation(
       if (!["true", "false"].includes(value))
         throw new Error("This finding view link has invalid filters.");
       raw[key] = value === "true";
-    } else raw[key] = value;
+    } else raw[key] = key === "projectIds" ? value.split(",") : value;
   }
   const result = findingViewQuerySchema.safeParse(raw);
   if (!result.success)

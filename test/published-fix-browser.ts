@@ -461,20 +461,19 @@ try {
             .locator(".sidebar-projects")
             .getByRole("link", { name: "Checkout" })
             .click();
-          const chip = page
-            .locator(".finding-chips")
+          // The heading names it, whether or not the sidebar can.
+          const name = page
+            .locator(".repository-filter")
             .getByText("Checkout", { exact: true });
-          await page.locator(".clear-project").waitFor();
-          await button("Projects").click();
-          await chip.waitFor();
+          await name.waitFor();
+          await button("Repositories").click();
+          await name.waitFor();
           await shot("folded");
-          await button("Projects").click();
-          await chip.waitFor({ state: "hidden" });
+          await button("Repositories").click();
           await page.keyboard.press("[");
-          await chip.waitFor();
+          await name.waitFor();
           await shot("collapsed");
           await page.keyboard.press("[");
-          await chip.waitFor({ state: "hidden" });
         }
         await row.click();
         const review = page.getByRole("link", {

@@ -260,12 +260,16 @@ export type FindingQueue = {
   page: number;
   pageSize: number;
   total: number;
+  /** How many of the total this person has not read. */
+  unread: number;
+  /** Open findings in the whole workspace, whatever the filters. */
+  openCount: number;
   workflow: {
     key: string;
     name: string;
     category: "open" | "done" | "canceled";
   }[];
-  projects: { id: string; name: string; origin: string }[];
+  projects: { id: string; name: string; origin: string; openCount: number }[];
   tags: string[];
 };
 export type FindingQueueHistoryItem = Pick<

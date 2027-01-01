@@ -40,8 +40,11 @@ export async function saveFindingView(
       "A view with this name already exists.",
       409,
     );
-    if (input.query.projectId)
-      await store.get("project", input.query.projectId);
+    for (const id of new Set([
+      ...(input.query.projectId ? [input.query.projectId] : []),
+      ...(input.query.projectIds ?? []),
+    ]))
+      await store.get("project", id);
     const result = await store.query(
       `INSERT INTO lux_finding_views(owner,user_id,id,name,query) VALUES($1,$2,$3,$4,$5)
        ON CONFLICT(owner,user_id,id) DO UPDATE SET name=EXCLUDED.name,query=EXCLUDED.query,updated_at=now()

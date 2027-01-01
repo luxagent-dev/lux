@@ -247,10 +247,6 @@ try {
   const { edge, unread } = await checkRowEdges(page);
   assert(unread.every(Boolean), "Every finding starts unread");
   await pickInFindingsMenu(page, "More filters");
-  assert.equal(
-    await page.getByLabel("Filter by project", { exact: true }).count(),
-    1,
-  );
   const severity = page.getByLabel("Filter by severity", { exact: true });
   await severity.click();
   await page.getByRole("option", { name: "High", exact: true }).click();

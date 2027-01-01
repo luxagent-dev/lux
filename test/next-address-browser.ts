@@ -766,7 +766,8 @@ try {
     const stays = async (what: string, shown = page) => {
       if (width === 1440)
         await shown
-          .getByRole("button", { name: /project filter: Shop/ })
+          .locator(".repository-filter")
+          .getByRole("button", { name: "Shop", exact: true })
           .waitFor();
       else
         await shown

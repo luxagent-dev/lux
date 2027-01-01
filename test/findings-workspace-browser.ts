@@ -398,8 +398,11 @@ try {
     assert.match(page.url(), new RegExp(data.projects[1]!));
     await page.reload();
     await rows(page, 6);
-    // A folded Projects group stays folded.
-    const fold = page.getByRole("button", { name: "Projects", exact: true });
+    // A folded Repositories group stays folded.
+    const fold = page.getByRole("button", {
+      name: "Repositories",
+      exact: true,
+    });
     await fold.click();
     await page.reload();
     await rows(page, 6);

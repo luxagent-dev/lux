@@ -23,6 +23,27 @@ test("every on or off filter survives its own address", () => {
   }
 });
 
+test("several repositories survive their own address", async (t) => {
+  const { projectsInAddress } = await import("../web/finding-view-memory.ts");
+  const projectIds = [crypto.randomUUID(), crypto.randomUUID()];
+  const query = findingViewQuerySchema.parse({ projectIds });
+  const hash = findingViewHash(query, "acme");
+  assert.deepEqual(findingViewLocation(hash), {
+    query,
+    workspaceOwner: "acme",
+  });
+  const url = new URL("https://example.test/" + hash);
+  Object.assign(globalThis, { location: url, window: { location: url } });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "window");
+    Reflect.deleteProperty(globalThis, "location");
+  });
+  assert.equal(projectsInAddress(), projectIds.join(","));
+  url.hash = "#findings?projectIds=" + projectIds[0] + ",broken";
+  assert.equal(projectsInAddress(), "");
+  assert.throws(() => findingViewLocation(url.hash));
+});
+
 test("choosing the open project repairs a broken time zone", async (t) => {
   const { openFindingsRoute, projectHref } =
     await import("../web/finding-view-memory.ts");

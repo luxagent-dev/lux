@@ -227,9 +227,7 @@ try {
         JSON.stringify([
           (
             await page
-              .locator(
-                '.finding-chips button, .lux-sidebar .sidebar-projects [aria-current="page"] .project-name',
-              )
+              .locator(".finding-chips button, .repository-filter-name")
               .evaluateAll((labels: HTMLElement[]) =>
                 labels
                   .filter((label) => {
@@ -252,7 +250,7 @@ try {
               )
           )
             .map((text) => text.trim())
-            .filter((text) => text && !/^(Clear|Reset)/.test(text))
+            .filter((text) => text && !/^(Clear|Reset|All repos)/.test(text))
             .sort(),
           (await page.locator(".finding-list-title a").allInnerTexts())
             .map((text) => text.trim())
@@ -341,15 +339,15 @@ try {
     await shows("open a project", [shop]);
     if (width === 1440 && entries) {
       const projects = first.getByRole("button", {
-        name: "Projects",
+        name: "Repositories",
         exact: true,
       });
       await projects.click();
       assert.equal(await projects.getAttribute("aria-expanded"), "false");
-      await shows("fold Projects", [shop]);
+      await shows("fold Repositories", [shop]);
       await projects.click();
       assert.equal(await projects.getAttribute("aria-expanded"), "true");
-      await shows("expand Projects", [shop]);
+      await shows("expand Repositories", [shop]);
       await first.keyboard.press("[");
       await first.locator('.lux-sidebar[data-state="collapsed"]').waitFor();
       await shows("fold the sidebar", [shop]);
@@ -527,7 +525,7 @@ try {
     if (width === 1440) {
       await open(`${shop} page is blank`);
       await first
-        .getByRole("button", { name: `Remove project filter: ${shop}` })
+        .getByRole("button", { name: "Show all repositories" })
         .click();
       await shows("remove the filter beside a finding", []);
       await first.goBack();
@@ -561,7 +559,7 @@ try {
       );
       await open(`${shop} page is blank`);
       await first
-        .getByRole("button", { name: `Remove project filter: ${shop}` })
+        .getByRole("button", { name: "Show all repositories" })
         .click();
       await shows("remove its filter there", []);
       await openProject(blog);
