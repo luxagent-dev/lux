@@ -269,9 +269,22 @@ For guides, docs, policies, and any other page people read. Values marked **new*
 
 **D6.** Lengths in the dashboard are multiples of `--u`, the size the homepage gives one `rem` in the same window. Text uses `--text-console`, `--text-menu`, `--text-title`, `--text-page` or `--text-answer`, and `--text-xs` for a label. Corners use the `--radius-*` tokens. Buttons, menus, selects and inputs come from `web/arc`, and icons from [web/icons.tsx](web/icons.tsx).
 
-**D7.** Every window in the dashboard must use `DialogFrame` from [web/ui.tsx](web/ui.tsx), which has the title and the close button. Two windows are exceptions: search ([web/palette.tsx](web/palette.tsx)), which has only its field, and the Settings sheet on phones ([web/app.tsx](web/app.tsx)), which closes with the word "Close". The close button's square must be `2.125 × --u`, or `1.75 × --u` up to 900px, and its X must sit on the window's right padding, level with the title. Below 1024px and on touch screens, the button must answer to 44px around the square, which meets A3, and the extra room must not be drawn. A window opened without the keyboard must show no focus outline on the close button and no "Close" label. Opened with the keyboard, it must show both, unless the window starts in a field. A panel that closes with an X, as in Reviews, must use the same button, `CloseButton`.
+**D7.** A window in the dashboard is a [`DialogFrame`](#shared-components), and a panel that closes with an X, as in Reviews, uses the same `CloseButton`. Two windows draw their own heading: search ([web/palette.tsx](web/palette.tsx)), which has only its field, and the Settings sheet on phones ([web/app.tsx](web/app.tsx)), which closes with the word "Close". If a window needs a look that `DialogFrame` doesn't have, add it there for every window.
 
-**D8.** A window's own padding is the only space above and below what it shows: its first and last items must add none. A title too long for the window must break. Help text under a field must be `.hint` or the `description` of a Kumo field, which look the same. Field labels must use `--font-weight-medium`.
+**D8.** A window's own padding is the only space above and below what it shows: its first and last items must add none. Help text under a field must be `.hint` or the `description` of a Kumo field, which look the same. Field labels must use `--font-weight-medium`.
+
+### Shared components
+
+Each has a folder with its code, its styles and an example.
+
+<!-- components: written by scripts/check-design.mjs -->
+
+| Component                              | For                                                                       | Example                                                  |
+| -------------------------------------- | ------------------------------------------------------------------------- | -------------------------------------------------------- |
+| [`DialogFrame`](web/dialog/dialog.tsx) | Every window: its title, its close button, what it shows and its actions. | [`/design?screen=dialog`](web/dialog/dialog.example.tsx) |
+| [`CloseButton`](web/dialog/dialog.tsx) | The small X of every window and panel. Name what it closes in aria-label. | [`/design?screen=dialog`](web/dialog/dialog.example.tsx) |
+
+<!-- /components -->
 
 ### Runs and Reviews
 

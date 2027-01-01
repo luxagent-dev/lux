@@ -8,7 +8,8 @@ import { Button, LinkButton } from "./arc/button.tsx";
 import { Input } from "./arc/field.tsx";
 import { ServiceLogo } from "./icons.tsx";
 import { ConfirmDialog } from "./confirmation.tsx";
-import { DialogFrame, Disclosure } from "./ui.tsx";
+import { Disclosure } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 import { IssueContents, trackers } from "./issue-settings.tsx";
 import { readFailure } from "./read-error.tsx";
 

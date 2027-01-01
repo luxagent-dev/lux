@@ -25,7 +25,8 @@ import {
   type Search,
   type SearchFilters,
 } from "./search-address.ts";
-import { ControlTooltip, DialogFrame } from "./ui.tsx";
+import { ControlTooltip } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 
 type Labels = Record<string, string>;
 type Names = {

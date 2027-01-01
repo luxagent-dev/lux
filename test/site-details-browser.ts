@@ -296,6 +296,12 @@ async function goingBack(
     page.evaluate(
       () => document.documentElement.scrollHeight - innerHeight - scrollY,
     );
+  const backAtEnd = async (was: number, what: string) => {
+    if (!options.hasTouch) return near(await place(), was, what);
+    near(await toEnd(), 0, what);
+    const top = await place();
+    assert.ok(top > 2500, `${what}: ${top} is not far enough down the page.`);
+  };
 
   const toSection = () =>
     page.evaluate(() =>
@@ -488,7 +494,7 @@ async function goingBack(
       await page.goBack();
       await home.waitFor();
       await page.waitForTimeout(500);
-      if (start === "end") near(await toEnd(), 0, `${what}, back`);
+      if (start === "end") await backAtEnd(left, `${what}, back`);
       else near(await place(), left, `${what}, back`);
     }
 
@@ -506,7 +512,7 @@ async function goingBack(
   await page.waitForURL(`${app.origin}/`);
   await home.waitFor();
   await page.waitForTimeout(500);
-  near(await toEnd(), 0, `${name}, back after reloading Support`);
+  await backAtEnd(end, `${name}, back after reloading Support`);
 
   // Someone scrolls on while the next page is still on its way.
   let arrive!: () => void;

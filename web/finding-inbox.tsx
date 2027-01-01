@@ -67,7 +67,8 @@ import {
 } from "./finding-view-memory.ts";
 import { isFindingSnoozed } from "../src/finding-snooze-status.ts";
 import { FindingRowsPlaceholder } from "./finding-list-placeholder.tsx";
-import { VisibleSidebarProject, ControlTooltip, DialogFrame } from "./ui.tsx";
+import { VisibleSidebarProject, ControlTooltip } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 import { DeferredContent, lazy } from "./deferred.tsx";
 const FindingQueueSettingsDialog = lazy(() =>
   import("./finding-queue-settings.tsx").then((m) => ({

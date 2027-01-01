@@ -34,7 +34,8 @@ import {
   TrashIcon,
   UserPlusIcon,
 } from "./icons.tsx";
-import { ControlTooltip, DialogFrame, focusAfterKey } from "./ui.tsx";
+import { ControlTooltip, focusAfterKey } from "./ui.tsx";
+import { DialogFrame } from "./dialog/dialog.tsx";
 
 export const workspaceRoleDescriptions: Record<WorkspaceRole, string> = {
   admin: "Everything, including members, security and billing",
