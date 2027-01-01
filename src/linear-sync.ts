@@ -152,6 +152,7 @@ export async function reportFixCheckToLinear(
     linearLink(store, findingId),
   ]);
   if (removed || !connection.syncsStatus || !link) return;
+  const origin = appOrigin();
   const token = await accessToken(store);
   const [data, run] = await Promise.all([
     graphQL<{ issue: unknown }>(
@@ -159,7 +160,7 @@ export async function reportFixCheckToLinear(
       "query($id: String!) { issue(id: $id) { state { name type } team { states { nodes { id name type position } } } } }",
       { id: link.id },
     ),
-    messageLink("linear", store, appOrigin(), "run", status.runId),
+    messageLink("linear", store, origin, "run", status.runId),
   ]);
   if (!data.issue) return;
   const issue = teamStates.parse(data.issue);

@@ -117,6 +117,14 @@ test("a check's result moves and comments on the issue together", async (t) => {
     await report(unlinked, true);
     assert.deepEqual(asked, []);
 
+    // Nothing is asked before Lux knows its own address.
+    const origin = process.env.APP_ORIGIN;
+    process.env.APP_ORIGIN = "not an address";
+    await assert.rejects(report(id, true));
+    if (origin === undefined) delete process.env.APP_ORIGIN;
+    else process.env.APP_ORIGIN = origin;
+    assert.deepEqual(asked, []);
+
     answers.expect(2);
     await report(id, true);
     assert.equal(answers.most, 2);
