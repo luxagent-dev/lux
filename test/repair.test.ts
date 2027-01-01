@@ -3,7 +3,14 @@
 // failed checks, missing media, stale heads, duplicate publication, and lost writes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, symlink, rm } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  writeFile,
+  symlink,
+  rm,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -93,6 +100,12 @@ test("isolated repair preserves a failing check, runs checks, and binds files an
     await mkdir(join(root, "src"));
     await mkdir(join(root, "scripts"));
     await writeFile(join(root, "src/value.txt"), "broken");
+    const priceFile = join(root, "src/price.ts");
+    const original = "const label = price;";
+    await writeFile(
+      priceFile,
+      `const price = 5;\n${original}\nexport { label };\n`,
+    );
     await writeFile(join(root, "next-env.d.ts"), "export {};\n");
     await writeFile(
       join(root, "package.json"),
@@ -182,6 +195,12 @@ test("isolated repair preserves a failing check, runs checks, and binds files an
     await assert.rejects(
       workspace.write("scripts/lux-regression.mts", regression + "\n"),
       /unchanged|frozen/i,
+    );
+    const replacement = "const label = `$${price}`; // $& $` $'";
+    await workspace.write("src/price.ts", replacement, original);
+    assert.equal(
+      await readFile(priceFile, "utf8"),
+      `const price = 5;\n${replacement}\nexport { label };\n`,
     );
     await workspace.write("src/value.txt", "fixed");
     const after = await workspace.check("after");
