@@ -2380,7 +2380,13 @@ async function handleHostedAPI(
       !access && currentWorkspaceRequest()?.scopes.includes("write")
         ? investigationDraftKey(owner)
         : undefined;
+    // Platform roles change independently of the open company's revision.
+    const companyAdmin =
+      !access && currentWorkspaceRequest()?.company
+        ? await benchmarkAdmin(store)
+        : undefined;
     const revision = JSON.stringify([
+      companyAdmin ?? null,
       version.value,
       version.month,
       MODEL,
@@ -2423,7 +2429,11 @@ async function handleHostedAPI(
       providerKeyCatalog(store),
       launchDefaults(store),
       isOperator(store),
-      access ? null : benchmarkAdmin(store),
+      access
+        ? null
+        : companyAdmin === undefined
+          ? benchmarkAdmin(store)
+          : companyAdmin,
       workspacePolicy(store),
       listConnectors(store),
     ]);
