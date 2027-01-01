@@ -1200,21 +1200,20 @@ export default function AdminOverview({
       index: valid ? index : null,
       source: valid ? selection?.source : undefined,
       pinned: (valid && selection?.pinned) || false,
-      set: (i: number | null, source = "chart", pinned = false) =>
-        select(
-          i === null || !axis
-            ? null
-            : {
-                at: axis.start + i * axis.bucketMs,
-                anchor:
-                  axis.live && !axis.reduced
-                    ? Math.min(Date.now(), axis.anchor + axis.spanMs * 0.25)
-                    : axis.anchor,
-                source,
-                pinned,
-                window: axis.window,
-              },
-        ),
+      set: (i: number | null, source = "chart", pinned = false) => {
+        if (i === null || !axis) return select(null);
+        const at = axis.start + i * axis.bucketMs;
+        let anchor =
+          axis.live && !axis.reduced
+            ? Math.min(Date.now(), axis.anchor + axis.spanMs * 0.25)
+            : axis.anchor;
+        // A refresh can add buckets beyond the frozen view. Pan only when
+        // the selected interval would be entirely outside the plot.
+        if (at >= anchor) anchor = at + axis.bucketMs;
+        else if (at + axis.bucketMs <= anchor - axis.spanMs)
+          anchor = at + axis.spanMs;
+        select({ at, anchor, source, pinned, window: axis.window });
+      },
     };
   }, [selection, axis]);
   const inspecting = selection !== null;

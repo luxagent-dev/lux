@@ -629,6 +629,38 @@ try {
   await headline(quiet).filter({ hasText: HEALTHY }).waitFor();
   // Idle time counts from hydration, so the clock must not jump before it.
   await hydrated(quiet);
+  // A refresh can add intervals while the plot is frozen. End must reveal
+  // the newest highlight even when it was beyond the old right edge.
+  const track = quiet.locator(".overview-chart").last();
+  await track.focus();
+  await quiet.keyboard.press("End");
+  await quiet.locator(".admin-interactive").waitFor();
+  const later = (iso: string) =>
+    new Date(Date.parse(iso) + 120000).toISOString();
+  const next = {
+    ...overview,
+    start: later(overview.start),
+    end: later(overview.end),
+    generatedAt: later(overview.generatedAt),
+  };
+  await quiet.route(
+    "**/api/operator/overview?*",
+    (route) => route.fulfill({ json: next }),
+    { times: 1 },
+  );
+  await quiet.clock.fastForward("00:20");
+  await quiet
+    .locator(`main[data-generated-at="${next.generatedAt}"]`)
+    .waitFor();
+  await quiet.keyboard.press("End");
+  await track.locator(".overview-hover").waitFor();
+  const lastInterval = (await track.locator(".overview-hover").boundingBox())!;
+  const plot = (await track.boundingBox())!;
+  assert(
+    lastInterval.x < plot.x + plot.width,
+    "End selected a hidden interval",
+  );
+  await quiet.keyboard.press("Escape");
   const heading = quiet.locator(".admin-heading");
   const notice = heading.getByRole("status");
   assert.equal(await heading.getByText("Live", { exact: true }).count(), 0);
