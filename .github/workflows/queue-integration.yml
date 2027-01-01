@@ -686,7 +686,7 @@ jobs:
       - uses: ./.github/actions/dependencies
       - run: mkdir -p test-results
       - name: Read every validation partition from the CI artifact store
-        run: node scripts/ci-store.mjs get --pattern "queue-validation-*-${{ inputs.candidate }}" --dir .cache/ci-results
+        run: node scripts/ci-store.mjs get --pattern "queue-validation-*-${{ inputs.candidate }}" --dir .cache/ci-results --file ci-partition.json
       # A job that never wrote its receipt leaves no output, and the next step
       # reports it as missing.
       - name: Read the receipts from the job outputs
