@@ -114,7 +114,7 @@ export async function changeProviderKey(
   remove = false,
 ) {
   const key = remove ? null : providerKeySchema.parse(input).apiKey;
-  return store.transaction(async () => {
+  const replaceable = async () => {
     await requireAccountNotDeleted(store);
     const current = await storedProviderKey(store, provider);
     await requireProviderKeyFree(
@@ -126,7 +126,15 @@ export async function changeProviderKey(
       key,
       current.id,
     );
-    if (key) await validateProviderKey(provider, key);
+    return current;
+  };
+  // The provider can be slow, so ask before holding the account.
+  if (key) {
+    await replaceable();
+    await validateProviderKey(provider, key);
+  }
+  return store.transaction(async () => {
+    const current = await replaceable();
     await writeProviderKey(store, provider, current.id, key, current.name);
     return providerKeyStatus(store, provider);
   });
@@ -138,7 +146,9 @@ export async function changeSavedProviderKey(
 ) {
   const data = remove ? undefined : savedProviderKeySchema.parse(input);
   const body = data || providerKeyChoiceSchema.parse(input);
-  return store.transaction(async () => {
+  const key = remove ? null : data?.apiKey;
+  // Undefined means only the name changes.
+  const changeable = async () => {
     await requireAccountNotDeleted(store);
     const current = await storedProviderKey(store, body.provider, body.id);
     if (data?.createOnly) {
@@ -149,7 +159,26 @@ export async function changeSavedProviderKey(
       );
       ensure(data.apiKey, "Provide an API key to create a billing key.");
     }
-    if (!remove && !("apiKey" in body && body.apiKey)) {
+    if (remove || key)
+      await requireProviderKeyFree(
+        store,
+        body.provider,
+        current.value
+          ? unseal(current.value, `${store.owner}:${body.provider}`)
+          : null,
+        key ?? null,
+        body.id,
+      );
+    return current;
+  };
+  // The provider can be slow, so ask before holding the account.
+  if (key) {
+    await changeable();
+    await validateProviderKey(body.provider, key);
+  }
+  return store.transaction(async () => {
+    const current = await changeable();
+    if (!remove && !key) {
       ensure(
         current.configured,
         "This billing key is unavailable. Add a key before renaming it.",
@@ -166,17 +195,6 @@ export async function changeSavedProviderKey(
           [store.owner, body.provider, body.id, data!.name],
         );
     } else {
-      const key = remove ? null : data!.apiKey!;
-      await requireProviderKeyFree(
-        store,
-        body.provider,
-        current.value
-          ? unseal(current.value, `${store.owner}:${body.provider}`)
-          : null,
-        key,
-        body.id,
-      );
-      if (key) await validateProviderKey(body.provider, key);
       const hadKeys = (await providerKeyCatalog(store)).keys.some(
         (k) => k.provider === body.provider,
       );
@@ -184,7 +202,7 @@ export async function changeSavedProviderKey(
         store,
         body.provider,
         body.id,
-        key,
+        key ?? null,
         "name" in body ? body.name : current.name,
       );
       if (key && !hadKeys)
