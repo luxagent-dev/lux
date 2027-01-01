@@ -83,6 +83,7 @@ try {
               name: "Continue",
               exact: true,
             });
+            if (visible) await repository.waitFor();
             assert.equal(await repository.count(), visible ? 1 : 0);
             assert.equal(await next.count(), visible ? 1 : 0);
             if (user !== owner)
