@@ -235,7 +235,7 @@ export class RepairWorkspace {
         existing.split(oldText).length === 2,
         "The old text must match one exact passage.",
       );
-      content = existing.replace(oldText, content);
+      content = existing.replace(oldText, () => content);
     }
     ensure(Buffer.byteLength(content) <= 200000, "Changed file is too large.");
     await writeFile(file, content);
