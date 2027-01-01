@@ -17,6 +17,7 @@ import { AgentsAPI } from "../src/provider.ts";
 import { seal } from "../src/secrets.ts";
 import { receiveGithubWebhook } from "../src/github-deployments.ts";
 import { refreshOutcomes } from "../src/outcome-refresh.ts";
+import { reviewEvidence } from "../src/reviews.ts";
 import { reviewPublications } from "../src/review-publications.ts";
 
 const people = ["clerk:user_first", "clerk:user_second"];
@@ -34,7 +35,7 @@ const repo = {
   archived: false,
   disabled: false,
 };
-const user = { id: 99, login: publisher };
+const user = { id: 99, login: publisher, type: "User" };
 const fork = {
   id: 22,
   full_name: "lux-qa/shop",
@@ -51,6 +52,7 @@ test("only the two signed-in people can approve the exact public fix once", asyn
   Object.assign(process.env, {
     DATABASE_URL: db.url,
     LUX_RUNTIME: "hosted",
+    VERCEL_ENV: "production",
     LUX_TEST_TRANSPORT: "1",
     APP_ORIGIN: origin,
     LUX_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
@@ -261,7 +263,10 @@ test("only the two signed-in people can approve the exact public fix once", asyn
             merged_at: null,
             merge_commit_sha: null,
           };
-          if (index) throw Error("lost response");
+          if (index) {
+            pr.user = { ...user, id: 100 };
+            throw Error("lost response");
+          }
           return Response.json(pr);
         }
         assert(path.startsWith("/repos/lux-qa/shop/git/"));
@@ -283,6 +288,14 @@ test("only the two signed-in people can approve the exact public fix once", asyn
       (await call(prepare, "clerk:user_other")).status,
       index ? 403 : 404,
     );
+    process.env.VERCEL_ENV = "preview";
+    assert.equal((await call(prepare)).status, 403);
+    process.env.VERCEL_ENV = "production";
+    process.env.LUX_QA_PUBLISHING = "0";
+    assert.equal((await call(prepare)).status, 403);
+    process.env.LUX_QA_PUBLISHING = "1";
+    process.env.LUX_QA_APPROVERS = "clerk:user_third,clerk:user_fourth";
+    assert.equal((await call(prepare)).status, 403);
     process.env.LUX_QA_APPROVERS = actor + "," + actor;
     assert.equal((await call(prepare)).status, 403);
     process.env.LUX_QA_APPROVERS = people.join(",");
@@ -348,6 +361,30 @@ test("only the two signed-in people can approve the exact public fix once", asyn
     const { approval, files } = JSON.parse(preview.text);
     assert.equal(files[0].content, payload.files[0]!.content);
     const publish = { ...review, action: "publish", approval };
+    if (index) {
+      await store.query(
+        "INSERT INTO lux_workspace_policies(owner,policy) VALUES($1,$2)",
+        [owner, { exportRoles: ["admin"] }],
+      );
+      assert.equal((await call(publish)).status, 403);
+      await store.query("DELETE FROM lux_workspace_policies WHERE owner=$1", [
+        owner,
+      ]);
+    }
+    await store.query(
+      "UPDATE lux_repair_approvals SET expires_at=now() WHERE owner=$1",
+      [owner],
+    );
+    assert.equal((await call(publish)).status, 409);
+    await store.query(
+      "UPDATE lux_repair_approvals SET expires_at=now()+interval '1 hour' WHERE owner=$1",
+      [owner],
+    );
+    await store.update("run", runId, {
+      repair: { ...run.repair!, branch: "lux/fix-" + randomUUID() },
+    });
+    assert.equal((await call(publish)).status, 409);
+    await store.update("run", runId, { repair: run.repair });
     assert.equal(
       (await call({ ...publish, approval: "0".repeat(64) })).status,
       409,
@@ -378,9 +415,18 @@ test("only the two signed-in people can approve the exact public fix once", asyn
       ),
       JSON.stringify(competing),
     );
+    if (index) {
+      assert.equal((await call(publish)).status, 409);
+      assert.equal((await store.get("run", runId)).repairResult, undefined);
+      pr.user = user;
+      pr.body = pr.body.trimEnd();
+      moved = true;
+    }
     const result = await call(publish);
     assert.equal(result.status, 200, JSON.stringify([result, competing]));
     assert.equal(posts, 1);
+    assert.equal(reviewEvidence(pr.body, sha)?.commit, sha);
+    assert.equal(reviewEvidence(pr.body, base), null);
     assert.equal(JSON.parse(result.text).url, pr.html_url);
     const audit = (
       await store.query("SELECT * FROM lux_repair_approvals WHERE owner=$1", [
@@ -409,20 +455,23 @@ test("only the two signed-in people can approve the exact public fix once", asyn
       "merged",
     ].entries()) {
       pr.updated_at = "2026-01-0" + (step + 1) + "T00:00:00Z";
+      pr.merged = state === "merged";
       pr.state = state === "merged" ? "closed" : state;
       pr.closed_at = pr.state === "closed" ? pr.updated_at : null;
       if (state === "merged") {
         pr.merged_at = pr.updated_at;
         pr.merge_commit_sha = sha;
       }
-      if (step === 3)
+      if (step === 3 && index)
         await store.query(
           "UPDATE lux_outcome_pulls SET due_at=now() WHERE owner=$1",
           [owner],
         );
       else if (step)
         for (let i = 0; i < 2; i++)
-          await receiveGithubWebhook(store, "pull_request_review", {
+          await receiveGithubWebhook(store, "pull_request", {
+            action: step === 2 ? "reopened" : "closed",
+            installation: { id: 1 },
             repository: repo,
             pull_request: pr,
           });

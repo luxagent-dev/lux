@@ -74,6 +74,14 @@ export async function stageRepair(
     changed,
     409,
   );
+  for (const file of payload.files) {
+    const bytes = Buffer.from(file.content, "base64");
+    ensure(
+      !bytes.includes(0) && Buffer.from(bytes.toString("utf8")).equals(bytes),
+      "Only UTF-8 text files can be reviewed.",
+      409,
+    );
+  }
   const credit = await forkCredit(run);
   const saved = await store.get("run", run.id);
   ensure(
@@ -163,9 +171,13 @@ export async function reviewFork(
   }
   ensure(!row.approver || row.approver === actor, changed, 409);
   const context = binding(store.owner, run);
-  const { payload, credit }: Pick<ForkPatch, "payload" | "credit"> = JSON.parse(
-    openRecord(row.artifact, context),
-  );
+  let candidate: Pick<ForkPatch, "payload" | "credit">;
+  try {
+    candidate = JSON.parse(openRecord(row.artifact, context));
+  } catch {
+    ensure(false, changed, 409);
+  }
+  const { payload, credit } = candidate;
   const patch: ForkPatch = { ...checkedRepair(run, payload), credit };
   const { plan, baseBranch } = patch;
   const preview = {
@@ -245,8 +257,16 @@ export async function reviewFork(
       const result = await saveRepairResult(store, run, pr);
       const link = await store.query(
         `SELECT FROM lux_outcome_publications s JOIN lux_outcome_pulls p ON p.id=s.pull_id AND p.owner=s.owner
-        WHERE s.owner=$1 AND s.run_id=$2 AND s.commit_sha=$3 AND p.github_id=$4 AND p.fix='lux'`,
-        [store.owner, run.id, result.commit, pr.id],
+        WHERE s.owner=$1 AND s.run_id=$2 AND s.commit_sha=$3 AND p.github_id=$4
+        AND s.finding_id=$5 AND s.discovery_run_id=$6`,
+        [
+          store.owner,
+          run.id,
+          result.commit,
+          pr.id,
+          findingId,
+          plan.fork!.sourceRunId,
+        ],
       );
       ensure(link.rowCount, changed, 409);
       return result;

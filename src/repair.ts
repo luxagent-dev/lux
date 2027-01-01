@@ -21,8 +21,8 @@ import { gh } from "./github-deployments.ts";
 import type { GithubRequest } from "./github-deployments.ts";
 import { repairSettingsSchema, repairWorkspaceConfig } from "./repair-plan.ts";
 import type { RepairPlan, RepairRequestInput } from "./repair-plan.ts";
-export type RepairPreparation = { snapshot: Snapshot; repair: RepairPlan };
 import { forkOption, forkSource, publicDestination } from "./repair-fork.ts";
+export type RepairPreparation = { snapshot: Snapshot; repair: RepairPlan };
 export type RepairRequest = RepairRequestInput & {
   findingId: string;
   publisher?: "lux-qa";

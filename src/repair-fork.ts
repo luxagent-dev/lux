@@ -16,7 +16,11 @@ import {
 
 const publisher = "lux-qa";
 const id = z.number().int().positive();
-const account = z.object({ id, login: z.literal(publisher) });
+const account = z.object({
+  id,
+  login: z.literal(publisher),
+  type: z.literal("User"),
+});
 const unavailable = "This fix cannot be published from this account.";
 const changed = "The repository or branch changed. Review the fix again.";
 
@@ -36,7 +40,8 @@ function configuration() {
     !/^[1-9]\d*$/.test(raw) ||
     !Number.isSafeInteger(Number(raw)) ||
     !token?.trim() ||
-    process.env.LUX_RUNTIME === "local" ||
+    (process.env.LUX_RUNTIME ?? "hosted") !== "hosted" ||
+    (process.env.VERCEL_ENV && process.env.VERCEL_ENV !== "production") ||
     process.env.LUX_RUN_ID
   )
     return;
@@ -231,9 +236,21 @@ export async function publishFork(
     );
     ensure(ref.object.sha === plan.baseSha, changed, 409);
   };
-  await verifyBase();
+  // Check for a previous submission before creating anything. A response
+  // can be lost after GitHub has accepted the PR and before we save its ID.
+  const head = publisher + ":" + plan.branch;
+  const prior = z
+    .array(z.unknown())
+    .max(1)
+    .parse(
+      await api(
+        root + "/pulls?state=all&per_page=100&head=" + encodeURIComponent(head),
+      ),
+    );
+  ensure(!prior.length || run.repairCommit, changed, 409);
+  if (!prior.length) await verifyBase();
   let remote = await api(prefix);
-  if (remote === null) {
+  if (!prior.length && remote === null) {
     await api(root + "/forks", "POST", { default_branch_only: true });
     remote = await api(prefix);
   }
@@ -248,52 +265,44 @@ export async function publishFork(
     "GitHub hasn't confirmed the fork. Retry this fix.",
     409,
   );
-  const refs = gh.matchingRefs.parse(
-    await api(prefix + "/git/matching-refs/heads/" + plan.branch),
-  );
-  const existing = refs.find(
-    (item) => item.ref === "refs/heads/" + plan.branch,
-  );
   let sha = run.repairCommit;
-  ensure(!existing || existing.object.sha === sha, changed, 409);
-  if (!sha) {
-    const parent = gh.commit.parse(
-      await api(root + "/git/commits/" + plan.startSha),
-    );
-    const { commit } = await createRepairCommit(
-      api,
-      prefix,
-      plan,
-      payload,
-      parent.tree.sha,
-      credit,
-    );
-    await saveCommit(commit.sha);
-    sha = commit.sha;
-  }
-  if (!existing)
-    await api(prefix + "/git/refs", "POST", {
-      ref: "refs/heads/" + plan.branch,
-      sha,
-    });
-  const head = publisher + ":" + plan.branch;
-  const title = repairTitle(payload.summary, plan.title);
-  const body = repairBody(plan, payload, sha, run.execution);
-  const prior = z
-    .array(z.unknown())
-    .max(1)
-    .parse(
-      await api(
-        root + "/pulls?state=all&per_page=100&head=" + encodeURIComponent(head),
-      ),
-    );
   if (!prior.length) {
+    const refs = gh.matchingRefs.parse(
+      await api(prefix + "/git/matching-refs/heads/" + plan.branch),
+    );
+    const existing = refs.find(
+      (item) => item.ref === "refs/heads/" + plan.branch,
+    );
+    ensure(!existing || existing.object.sha === sha, changed, 409);
+    if (!sha) {
+      const parent = gh.commit.parse(
+        await api(root + "/git/commits/" + plan.startSha),
+      );
+      const { commit } = await createRepairCommit(
+        api,
+        prefix,
+        plan,
+        payload,
+        parent.tree.sha,
+        credit,
+      );
+      await saveCommit(commit.sha);
+      sha = commit.sha;
+    }
+    if (!existing)
+      await api(prefix + "/git/refs", "POST", {
+        ref: "refs/heads/" + plan.branch,
+        sha,
+      });
     await verifyBase();
     const ref = gh.ref.parse(
       await api(prefix + "/git/ref/heads/" + plan.branch),
     );
     ensure(ref.object.sha === sha, changed, 409);
   }
+  ensure(sha, changed, 409);
+  const title = repairTitle(payload.summary, plan.title);
+  const body = repairBody(plan, payload, sha, run.execution);
   const result = pull.safeParse(
     prior.length
       ? prior[0]
@@ -309,7 +318,8 @@ export async function publishFork(
   ensure(result.success, "GitHub could not confirm the pull request.", 409);
   const pr = result.data;
   ensure(
-    pr.user.id === publisherId &&
+    (prior.length || pr.draft) &&
+      pr.user.id === publisherId &&
       pr.head.repo.id === fork.data.id &&
       pr.head.repo.owner.id === publisherId &&
       pr.head.repo.full_name.toLowerCase() === name.toLowerCase() &&
@@ -320,7 +330,7 @@ export async function publishFork(
       pr.base.ref === baseBranch &&
       pr.base.sha === plan.baseSha &&
       pr.title === title &&
-      pr.body === body &&
+      pr.body.replaceAll("\r\n", "\n").trimEnd() === body.trimEnd() &&
       pr.html_url.toLowerCase() ===
         (
           "https://github.com/" +
