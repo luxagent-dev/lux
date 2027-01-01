@@ -1153,6 +1153,7 @@ export default function AdminOverview({
   const [selection, select] = useState<{
     at: number;
     source: string;
+    anchor: number;
     pinned: boolean;
     window: OverviewWindow;
   } | null>(null);
@@ -1163,14 +1164,16 @@ export default function AdminOverview({
     const bucketMs = data.bucketSeconds * 1000;
     const start = Date.parse(data.start);
     const buckets = Math.round((Date.parse(data.end) - start) / bucketMs);
-    // Freeze drift and show both edge buckets while inspecting.
+    // Stop at the live position without changing the time scale.
     const inspectingBucket =
       selection &&
       selection.window === data.window &&
       selection.at >= start &&
       selection.at < Date.parse(data.end);
-    const spanMs = (buckets - (inspectingBucket ? 0 : 1)) * bucketMs;
-    const anchor = Date.parse(inspectingBucket ? data.end : data.generatedAt);
+    const spanMs = (buckets - 1) * bucketMs;
+    const anchor = inspectingBucket
+      ? selection.anchor
+      : Date.parse(data.generatedAt);
     return {
       window: data.window,
       start,
@@ -1185,7 +1188,7 @@ export default function AdminOverview({
       reduced,
       local: hydrated,
     };
-  }, [data, feed.paused, reduced, hydrated, selection?.source]);
+  }, [data, feed.paused, reduced, hydrated, selection]);
   // Pin a UTC interval, not its position in the rolling window.
   const hoverValue = useMemo(() => {
     const index =
@@ -1203,6 +1206,10 @@ export default function AdminOverview({
             ? null
             : {
                 at: axis.start + i * axis.bucketMs,
+                anchor:
+                  axis.live && !axis.reduced
+                    ? Math.min(Date.now(), axis.anchor + axis.spanMs * 0.25)
+                    : axis.anchor,
                 source,
                 pinned,
                 window: axis.window,

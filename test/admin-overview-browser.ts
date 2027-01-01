@@ -534,6 +534,43 @@ try {
     "End selects the newest bucket; Escape clears it",
   );
 
+  // Inspect the right edge from a lower track without reframing the bars.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const lower = page.locator(".overview-chart").last();
+  await lower.evaluate((node) => node.scrollIntoView({ block: "center" }));
+  const geometry = () =>
+    page.evaluate(() => {
+      const box = (selector: string) => {
+        const { x, y, width, height } = document
+          .querySelector(selector)!
+          .getBoundingClientRect();
+        return { x, y, width, height };
+      };
+      return {
+        scrollX,
+        scrollY,
+        scale: visualViewport?.scale,
+        width: document.documentElement.scrollWidth,
+        chart: box(".overview-requests .overview-chart"),
+        bar: box(".overview-requests .overview-bar"),
+      };
+    });
+  const resting = await geometry();
+  const rect = (await lower.boundingBox())!;
+  await page.mouse.move(rect.x + rect.width - 2, rect.y + rect.height / 2);
+  await tooltip.waitFor();
+  assert.deepEqual(await geometry(), resting);
+  await page.mouse.move(0, 0);
+  await tooltip.waitFor({ state: "hidden" });
+  await lower.focus();
+  await page.keyboard.press("End");
+  await tooltip.waitFor();
+  assert.deepEqual(await geometry(), resting);
+  await page.keyboard.press("Escape");
+  await tooltip.waitFor({ state: "hidden" });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+
   // A check is one tier in one exact UTC bucket. Empty full checks are
   // common between deployments, even when the site is healthy.
   const site = page.getByRole("slider", {
