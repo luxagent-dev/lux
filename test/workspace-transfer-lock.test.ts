@@ -221,7 +221,8 @@ test("a workspace is transferred without waiting for its directory", async (t) =
     await transfer("user_boss", boss);
     assert.equal(await owner(), "clerk:user_boss");
 
-    // The member or the owner changes while the directory answers.
+    // The member, the directory settings or the owner change while the directory
+    // answers.
     roles.set("user_maya", "org:admin");
     const changed = {
       status: 409,
@@ -229,8 +230,12 @@ test("a workspace is transferred without waiting for its directory", async (t) =
     };
     for (const change of [
       `UPDATE lux_workspace_members SET role='viewer' WHERE owner=$1 AND actor='clerk:user_maya'`,
+      `UPDATE lux_workspace_directory SET revision=gen_random_uuid() WHERE owner=$1`,
       `UPDATE lux_workspaces SET owner_actor='clerk:user_viewer' WHERE owner=$1`,
     ]) {
+      // Lux remembers the person's own role until the settings change.
+      meanwhile = async () => {};
+      await assert.rejects(transfer("user_boss", randomUUID()), inactive);
       meanwhile = async () => void (await f.pool.query(change, [store.owner]));
       await assert.rejects(transfer("user_boss", maya), changed);
       await f.pool.query(
