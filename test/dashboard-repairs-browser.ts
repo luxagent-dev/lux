@@ -23,6 +23,7 @@ const { outputFiles } = await build({
 import React from "react";
 import {createRoot} from "react-dom/client";
 import {runEntry} from "./web/address.ts";
+import {Repairs} from "./web/repairs.tsx";
 import {RunFindings} from "./web/run-findings.tsx";
 import {RunLogs} from "./web/run-logs.tsx";
 import {Reviews} from "./web/reviews.tsx";
@@ -45,6 +46,7 @@ const request=async(path,method="GET",body)=>{
   return value;
 };
 const views={
+  approval(){return <Repairs projectId="shop" findingId="bug" request={request}/>},
   run(){
     const items=["1","2","3"].map(id=>({id,title:"Finding "+id,severity:"high",status:"confirmed"}));
     const [id,set]=React.useState(()=>runEntry().runFinding??"");
@@ -167,6 +169,66 @@ async function check(
     }
   }
 }
+await check(
+  "an expired preview refreshes without replaying approval",
+  async (page, _, open) => {
+    let expired = false,
+      attempts = 0;
+    await open("/?view=approval", (_path, method, body) => {
+      if (method === "GET")
+        return {
+          settings: repairSettingsSchema.parse({ enabled: false }),
+          forkRepository: "acme/shop",
+          attempts: [
+            {
+              id: "fix",
+              state: "completed",
+              createdAt: new Date().toISOString(),
+              awaitingApproval: !expired,
+              repair: {
+                findingId: "bug",
+                revision: 1,
+                fork: { repositoryId: 11 },
+                repository: "acme/shop",
+              },
+            },
+          ],
+        };
+      if (body.action === "review")
+        return {
+          title: "Keep green",
+          baseBranch: "main",
+          repository: "acme/shop",
+          files: [],
+          kind: "image",
+          media: {
+            before: { path: "before.png", content: "" },
+            after: { path: "after.png", content: "" },
+          },
+          approval: "signed",
+          credit: { identities: {} },
+        };
+      assert.equal(body.approval, "signed");
+      if (++attempts === 1) return { status: 502, error: "Temporary failure" };
+      expired = true;
+      return {
+        status: 409,
+        error: "This fix changed or expired. Review it again.",
+      };
+    });
+    await page.getByRole("button", { name: "Review fix" }).click();
+    const publish = page.getByRole("button", { name: "Publish as @lux-qa" });
+    await publish.click();
+    await page.getByText("Temporary failure").waitFor();
+    await publish.click();
+    await page.getByRole("button", { name: "Retry fix" }).waitFor();
+    await page
+      .getByText("This fix changed or expired. Review it again.")
+      .waitFor();
+    assert.equal(await publish.count(), 0);
+    assert.equal(attempts, 2);
+  },
+);
 await check(
   "Back moves between findings in place",
   async (page, width, open) => {

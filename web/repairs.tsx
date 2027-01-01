@@ -157,13 +157,13 @@ export function Repairs({
       generation.current++;
     };
   }, [projectId, findingId, request, load, revision]);
-  const act = async (fn: () => Promise<unknown>) => {
+  const act = async (fn: () => Promise<unknown>, message = "") => {
     let reading = false;
     const scope = generation.current;
     mutating.current = true;
     loadVersion.current++;
     setBusy(true);
-    setError("");
+    setError(message);
     try {
       await fn();
       if (scope !== generation.current) return;
@@ -195,10 +195,10 @@ export function Repairs({
     latest &&
     !latest.result &&
     !latest.publicationPending &&
-    !latest.forkClaimed &&
     (!latest.repair.fork || status?.forkRepository) &&
     ["completed", "stopped", "failed", "blocked"].includes(latest.state) &&
-    latest.repair.revision < (status?.settings.revisionLimit ?? 3),
+    (latest.forkClaimed ||
+      latest.repair.revision < (status?.settings.revisionLimit ?? 3)),
   );
   const phase = findingFixPhase(status, latest);
   const active = Boolean(
@@ -423,7 +423,7 @@ export function Repairs({
                   request={request}
                   findingId={findingId}
                   runId={latest.id}
-                  refresh={() => act(async () => {})}
+                  refresh={(message) => act(async () => {}, message)}
                 />
               )}
               {(phase === "setup" || phase === "ready") &&

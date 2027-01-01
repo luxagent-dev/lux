@@ -14,7 +14,7 @@ export function RepairApproval({
   request: RequestFn;
   findingId: string;
   runId: string;
-  refresh: () => Promise<void>;
+  refresh: (error?: string) => Promise<void>;
 }) {
   const [preview, setPreview] = useState<ForkPreview>();
   const [busy, setBusy] = useState(false);
@@ -43,9 +43,12 @@ export function RepairApproval({
         await refresh();
       } else setPreview(result);
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "Could not open this fix.",
-      );
+      const message =
+        cause instanceof Error ? cause.message : "Could not open this fix.";
+      if ((cause as { status?: number })?.status === 409) {
+        close();
+        await refresh(message);
+      } else setError(message);
     } finally {
       setBusy(false);
     }
