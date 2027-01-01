@@ -335,10 +335,11 @@ async function saveMark(store: PostgresStore, id: string, raw: unknown) {
         pulls.find((p) => p?.language)?.language ?? null,
       ],
     );
-    const previous = await benchmarks.query(
-      `DELETE FROM lux_benchmark_results b WHERE run_id=$1 AND finding_id IS NOT NULL
-       RETURNING pull_id,(SELECT number FROM lux_outcome_pulls p WHERE p.id=b.pull_id AND coalesce(p.current_repository,p.repository)=$2) AS number`,
-      [id, repository.toLowerCase()],
+    // An explicit save moves automatic links to the public catalog so
+    // publication retention cannot detach the operator's choice.
+    await benchmarks.query(
+      "DELETE FROM lux_benchmark_results WHERE run_id=$1 AND finding_id IS NOT NULL",
+      [id],
     );
     for (const [index, item] of results.entries()) {
       const pull = pulls[index];
@@ -354,10 +355,7 @@ async function saveMark(store: PostgresStore, id: string, raw: unknown) {
           id,
           item.findingId,
           item.result,
-          pull
-            ? (previous.rows.find((row) => row.number === pull.number)
-                ?.pull_id ?? (await trackPull(benchmarks, pull, "lux")))
-            : null,
+          pull ? await trackPull(benchmarks, pull, "lux") : null,
           pull?.title ?? null,
           pull?.author ?? null,
         ],
