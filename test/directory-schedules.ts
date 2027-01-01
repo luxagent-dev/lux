@@ -6,7 +6,7 @@ import {
   changeAllowance,
   settleReservation,
 } from "../src/account-allowances.ts";
-import { dispatch, queuedSchedules } from "../src/dispatch.ts";
+import { dispatch } from "../src/dispatch.ts";
 import { agentSchema, projectSchema } from "../src/domain.ts";
 import { activeRunCount, hostedRunCount } from "../src/hosted-runs.ts";
 import { PostgresStore } from "../src/postgres.ts";
@@ -15,7 +15,6 @@ import { noHostedWorkers } from "../src/worker-host.ts";
 import type { nativeIdentityFixture } from "./enterprise-identity.ts";
 import { directoryCompany, directoryGrant } from "./directory-company.ts";
 import { publicGithub } from "./public-github.ts";
-import { captureScheduleWaits } from "../src/schedule-waits.ts";
 import { scheduleTick, startScheduled } from "./scheduled-start.ts";
 
 export async function directorySchedules(
@@ -111,15 +110,15 @@ export async function directorySchedules(
     }
 
     // The same few companies must not use up the lookups in every batch.
+    directory.waitForMembership = undefined;
     const first = new Set<string>();
     for (let tick = 0; tick < 120; tick++) {
-      const captured = Date.now() + tick * 1000;
-      await captureScheduleWaits(personal, captured);
-      const rows = await queuedSchedules(captured);
+      const rows = await scheduleTick();
       assert.equal(rows.length, 20);
       for (const { owner } of rows.slice(0, 3)) first.add(owner);
     }
     assert.deepEqual(first, new Set(owners));
+    assert.deepEqual(await schedules(), original);
 
     // All twenty schedules have spent their monthly allowance. None can start,
     // and moving them to next month needs no lookup.
@@ -196,7 +195,8 @@ export async function directorySchedules(
         assert.equal(runs[0]!.startedBy, `service:${data.automationId}`);
         assert.equal(runs[0]!.source, "schedule");
         assert.equal(data.scheduledRuns, 2);
-        assert.equal(data.skippedScheduledRuns, undefined);
+        // The allowance ran out while the first time waited.
+        assert.equal(data.skippedScheduledRuns, 1);
         assert.ok(data.nextRunAt > data.lastScheduledRunAt);
       }
 

@@ -260,6 +260,7 @@ export async function runScheduleQueue(captured: number, started = Date.now()) {
   // A slow GitHub response can cost this batch at most one second.
   const signal = AbortSignal.timeout(1000);
   const served = new Set<string>();
+  const failed = new Set<string>();
   let platformFull = false;
   let hostedTurns: Promise<unknown> = Promise.resolve();
   const start = async ({ owner, id, turn }: (typeof rows)[number]) => {
@@ -267,6 +268,7 @@ export async function runScheduleQueue(captured: number, started = Date.now()) {
     const result = await enqueueScheduled(store, id, captured, signal).catch(
       (error) => {
         // A failure leaves this schedule due for the next dispatch.
+        failed.add(owner);
         withLogContext({ owner }, () =>
           log.error("A scheduled start needs another attempt.", id, error),
         );
@@ -291,17 +293,22 @@ export async function runScheduleQueue(captured: number, started = Date.now()) {
   // Mark all waits of a workspace, because the one that started leaves the
   // queue. Without a hosted place there was no turn, so its place stays. Each
   // turn is later than the one before, or the last in line could lose a draw
-  // against a workspace that went first.
+  // against a workspace that went first. Failures go last and draw, or the same
+  // few broken directories would use up the lookups of every dispatch.
+  const places = new Map(
+    rows.map(({ owner }, i) => [
+      owner,
+      failed.has(owner) ? rows.length + Math.random() : i,
+    ]),
+  );
+  const turns = [...served].sort((a, b) => places.get(a)! - places.get(b)!);
   await database().query(
     `UPDATE lux_schedule_waits w SET turn_at=array_position($2,w.owner)
        +greatest($1,(SELECT max(turn_at) FROM lux_schedule_waits)) FROM (
        SELECT owner,agent_id FROM lux_schedule_waits WHERE owner=ANY($2)
        FOR UPDATE SKIP LOCKED) free
      WHERE w.owner=free.owner AND w.agent_id=free.agent_id`,
-    [
-      captured,
-      rows.map((row) => row.owner).filter((owner) => served.has(owner)),
-    ],
+    [captured, turns],
   );
   return rows;
 }

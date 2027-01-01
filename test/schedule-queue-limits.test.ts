@@ -29,6 +29,7 @@ test("a timed schedule keeps its turn until its wait ends", async (t) => {
   const f = await queueFixture(t);
   await t.test("an older wait left by an edit", (t) => checkLeftover(t, f));
   await t.test("directories that do not answer", (t) => checkLookups(t, f));
+  await t.test("directories take turns", (t) => checkDraw(t, f));
   await t.test("a full platform", (t) => checkFullPlatform(t, f));
   await t.test("the next time of a short schedule", (t) => checkNext(t, f));
   await t.test("another writer holds a record", (t) => checkLocked(t, f));
@@ -61,8 +62,14 @@ async function checkLeftover(t: TestContext, f: Fixture) {
   }
 }
 
-async function checkLookups(t: TestContext, f: Fixture) {
-  const at = clock(t);
+// Companies whose directory gives an error for every lookup.
+async function brokenCompanies(
+  t: TestContext,
+  f: Fixture,
+  at: ReturnType<typeof clock>,
+  from: number,
+  to: number,
+) {
   const transport = globalThis.fetch;
   t.mock.method(globalThis, "fetch", (...args: Parameters<typeof fetch>) => {
     const url = new URL(new Request(...args).url);
@@ -71,14 +78,37 @@ async function checkLookups(t: TestContext, f: Fixture) {
     return transport(...args);
   });
   const boss = person();
-  for (let i = 0; i < 25; i++) {
+  const owners = [];
+  for (let i = from; i < to; i++) {
     const owner = `workspace:${randomUUID()}`;
     const store = new PostgresStore(owner, f.pool);
     const account = await directoryCompany(store, boss, i);
     const w = await workspace(f, owner);
     t.after(w.clear);
     await directoryGrant(store, boss, await w.agent(at), account);
+    owners.push(owner);
   }
+  return owners;
+}
+
+// Three failures end the lookups of a minute. Each company gets to be among
+// the first three, or one with a working directory could wait for an hour.
+async function checkDraw(t: TestContext, f: Fixture) {
+  const at = clock(t);
+  const owners = await brokenCompanies(t, f, at, 25, 37);
+  const first = new Set<string>();
+  for (let i = 0; i < 50; i++) {
+    const rows = await tick(f);
+    assert.equal(rows.length, 12);
+    for (const { owner } of rows.slice(0, 3)) first.add(owner);
+    at.now += MINUTE;
+  }
+  assert.deepEqual(first, new Set(owners));
+}
+
+async function checkLookups(t: TestContext, f: Fixture) {
+  const at = clock(t);
+  await brokenCompanies(t, f, at, 0, 25);
   // The same branch twice. Whichever starts, the other needs one check to
   // become a branch wait.
   const shop = await workspace(f);
