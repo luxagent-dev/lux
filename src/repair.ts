@@ -19,7 +19,11 @@ import {
 } from "./repair-github.ts";
 import { gh } from "./github-deployments.ts";
 import type { GithubRequest } from "./github-deployments.ts";
-import { repairSettingsSchema, repairWorkspaceConfig } from "./repair-plan.ts";
+import {
+  forkBranch,
+  repairSettingsSchema,
+  repairWorkspaceConfig,
+} from "./repair-plan.ts";
 import type { RepairPlan, RepairRequestInput } from "./repair-plan.ts";
 import { forkOption, forkSource, publicDestination } from "./repair-fork.ts";
 export type RepairPreparation = { snapshot: Snapshot; repair: RepairPlan };
@@ -230,6 +234,7 @@ export async function prepareRepair(
       task: `Fix only this bug: ${finding.title}`,
     },
   };
+  const revision = (previous?.repair?.revision || 0) + 1;
   return {
     snapshot,
     repair: {
@@ -242,7 +247,9 @@ export async function prepareRepair(
       workspace: repairWorkspaceConfig(settings),
       baseSha: base.object.sha,
       startSha: open?.commit || base.object.sha,
-      branch: previous?.repair?.branch || `lux/fix-${finding.id}`,
+      branch: fork
+        ? forkBranch(finding.id, revision)
+        : previous?.repair?.branch || `lux/fix-${finding.id}`,
       title: finding.title.slice(0, 200),
       expected: finding.expected,
       actual: finding.actual,
@@ -251,7 +258,7 @@ export async function prepareRepair(
         input.feedback ||
         (input.retry && open ? previous?.repair?.feedback : undefined),
       pullNumber: open?.number,
-      revision: (previous?.repair?.revision || 0) + 1,
+      revision,
     },
   };
 }
@@ -319,7 +326,8 @@ export async function repairStatus(store: Storage, projectId: string) {
         error: r.error,
         publicationPending:
           r.repairPublishing && !r.repairResult && !r.repair?.fork,
-        ...(waiting.has(r.id) && { awaitingApproval: true }),
+        ...(waiting.has(r.id) &&
+          !r.repairPublishing && { awaitingApproval: true }),
         ...(r.repair?.fork && r.repairPublishing && { forkClaimed: true }),
         repair: r.repair,
         result: r.repairResult,

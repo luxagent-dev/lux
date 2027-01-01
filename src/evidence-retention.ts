@@ -85,10 +85,12 @@ export async function evidenceMaintenanceStatus() {
 
 async function purgeReplay(store: PostgresStore, runIds: string[]) {
   if (!runIds.length) return;
+  // Let an already leased publication finish recording its result and link.
+  // The next sweep applies ordinary retention once it finishes or times out.
   const eligible = `r.owner=$1 AND r.kind='run' AND r.id=ANY($2::uuid[]) AND ${expiredRun}
     AND NOT EXISTS(SELECT 1 FROM lux_records e WHERE e.owner=r.owner AND e.kind='evidence' AND e.data->>'runId'=r.id::text)`;
   await store.query(
-    `DELETE FROM lux_repair_approvals s USING lux_records r LEFT JOIN lux_evidence_retention p ON p.owner=r.owner WHERE s.owner=r.owner AND (s.source_run_id=r.id OR s.run_id=r.id) AND ${eligible}`,
+    `DELETE FROM lux_repair_approvals s USING lux_records r LEFT JOIN lux_evidence_retention p ON p.owner=r.owner WHERE s.owner=r.owner AND (s.source_run_id=r.id OR s.run_id=r.id) AND (s.lease IS NULL OR s.lease_until<=now()) AND ${eligible}`,
     [store.owner, runIds],
   );
   await store.query(

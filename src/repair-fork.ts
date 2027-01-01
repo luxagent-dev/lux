@@ -184,10 +184,15 @@ export async function forkCredit(run: Run) {
 
 // The token never leaves this transport. Redirects, error bodies and headers
 // from GitHub are not forwarded to the dashboard, the sandbox or diagnostics.
-async function publisherClient(expected: number, signal: AbortSignal) {
+async function publisherClient(
+  expected: number,
+  signal: AbortSignal,
+  writeUntil: number,
+) {
   const config = configuration();
   ensure(config?.publisherId === expected, unavailable, 403);
   const api: GithubRequest = async (path, method = "GET", body) => {
+    ensure(method === "GET" || Date.now() < writeUntil, changed, 409);
     const response = await fetch("https://api.github.com" + path, {
       method,
       redirect: "error",
@@ -231,12 +236,13 @@ export async function publishFork(
   publisherId: number,
   saveCommit: (sha: string) => Promise<void>,
   signal: AbortSignal,
+  writeUntil: number,
 ) {
   const { plan, payload, credit, baseBranch } = patch;
   const root = "/repos/" + plan.repository;
   const name = publisher + "/" + plan.repository.split("/")[1];
   const prefix = "/repos/" + name;
-  const api = await publisherClient(publisherId, signal);
+  const api = await publisherClient(publisherId, signal, writeUntil);
   const verifyBase = async () => {
     const { repo } = await publicDestination(plan.repository);
     ensure(
@@ -260,6 +266,13 @@ export async function publishFork(
         root + "/pulls?state=all&per_page=100&head=" + encodeURIComponent(head),
       ),
     );
+  // An absent PR is actionable only after a successful all-states lookup.
+  // Recovery stops here, before any path that could write to GitHub.
+  if (!writeUntil && !prior.length) {
+    const { repo } = await publicDestination(plan.repository);
+    ensure(repo.id === plan.fork!.repositoryId, changed, 409);
+    return;
+  }
   ensure(!prior.length || run.repairCommit, changed, 409);
   if (!prior.length) await verifyBase();
   let remote = await api(prefix);
@@ -341,7 +354,9 @@ export async function publishFork(
       pr.base.repo.id === plan.fork!.repositoryId &&
       pr.base.repo.full_name.toLowerCase() === plan.repository.toLowerCase() &&
       pr.base.ref === baseBranch &&
-      pr.base.sha === plan.baseSha &&
+      // GitHub reports the current tip of the target branch on later reads.
+      // The immutable head commit already pins the approved parent.
+      (prior.length || pr.base.sha === plan.baseSha) &&
       pr.title === title &&
       pr.body.replaceAll("\r\n", "\n").trimEnd() === body.trimEnd() &&
       pr.html_url.toLowerCase() ===

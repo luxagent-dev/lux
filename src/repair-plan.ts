@@ -80,6 +80,10 @@ export const repairRequestSchema = z
   .strict();
 export type RepairRequestInput = z.infer<typeof repairRequestSchema>;
 
+// A retired fork branch can still exist. Never overwrite or delete it.
+export const forkBranch = (findingId: string, revision: number) =>
+  "lux/fix-" + findingId + (revision > 1 ? "-r" + revision : "");
+
 export type RepairPlan = {
   findingId: string;
   fork?: { repositoryId: number; sourceRunId: string };

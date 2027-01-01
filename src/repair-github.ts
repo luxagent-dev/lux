@@ -15,6 +15,7 @@ import type { GithubRequest } from "./github-deployments.ts";
 import { LUX_AUTHOR } from "./hosted-service.ts";
 import { localRuntime } from "./runtime.ts";
 import {
+  forkBranch,
   regressionPath,
   repairEvidencePath,
   repairPayloadSchema,
@@ -285,7 +286,10 @@ export function checkedRepair(run: Run, raw: unknown) {
   );
   ensure(
     /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(plan.repository) &&
-      /^lux\/fix-[a-f0-9-]{36}$/.test(plan.branch),
+      (plan.fork
+        ? /^[a-f0-9-]{36}$/.test(plan.findingId) &&
+          plan.branch === forkBranch(plan.findingId, plan.revision)
+        : /^lux\/fix-[a-f0-9-]{36}$/.test(plan.branch)),
     "Invalid repair branch.",
   );
   for (const phase of ["before", "after"] as const) {

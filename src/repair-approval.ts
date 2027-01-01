@@ -12,6 +12,7 @@ import {
   publishFork,
   type ForkPatch,
 } from "./repair-fork.ts";
+import { SETTLE_AFTER_MS } from "./repair-settle.ts";
 import { repairBody, repairTitle } from "./repair-description.ts";
 import { digest, openRecord, sealRecord } from "./secrets.ts";
 import { requireWorkspacePolicy } from "./workspace-policy.ts";
@@ -68,7 +69,6 @@ export async function stageRepair(
     plan.fork &&
       run.execution === "openai_hosted" &&
       !plan.pullNumber &&
-      plan.branch === "lux/fix-" + plan.findingId &&
       plan.startSha === plan.baseSha &&
       /^[a-f0-9]{40}$/.test(plan.startSha),
     changed,
@@ -148,14 +148,45 @@ async function current(store: PostgresStore, findingId: string, runId: string) {
     [store.owner, runId, finding.runId, findingId],
   );
   const row = rows[0];
-  ensure(row && approvalState(row) !== "expired", changed, 409);
+  ensure(row, changed, 409);
   return { run, row };
+}
+
+// A retry may find the accepted PR even after the original review expired.
+// Never use a retry to authorize a GitHub write on the previous attempt.
+export async function recoverForkForRetry(
+  store: PostgresStore,
+  findingId: string,
+) {
+  const { rows } = await store.query(
+    `SELECT r.id, a.request_hash FROM lux_records r
+     JOIN lux_repair_approvals a ON a.owner=r.owner AND a.run_id=r.id
+     WHERE r.owner=$1 AND r.kind='run' AND r.data#>>'{repair,findingId}'=$2
+       AND r.data->>'repairPublishing'='true' AND a.used_at IS NULL
+     ORDER BY r.sequence DESC LIMIT 1`,
+    [store.owner, findingId],
+  );
+  const pending = rows[0];
+  if (!pending) return;
+  const result = await reviewFork(
+    store,
+    findingId,
+    {
+      action: "publish",
+      publisher: "lux-qa",
+      runId: pending.id,
+      approval: pending.request_hash,
+    },
+    true,
+  );
+  if (result) return pending.id as string;
 }
 
 export async function reviewFork(
   store: PostgresStore,
   findingId: string,
   input: Review,
+  retry = false,
 ) {
   const { actor, publisherId } = await forkApprover(store);
   const { run, row } = await current(store, findingId, input.runId);
@@ -170,6 +201,18 @@ export async function reviewFork(
     return run.repairResult;
   }
   ensure(!row.approver || row.approver === actor, changed, 409);
+  const readOnly = retry || approvalState(row) === "expired";
+  if (readOnly)
+    ensure(
+      input.action === "publish" &&
+        run.repairPublishing &&
+        run.repairCommit &&
+        row.approver === actor &&
+        row.request_hash === input.approval &&
+        String(row.publisher_id) === String(publisherId),
+      changed,
+      409,
+    );
   const context = binding(store.owner, run);
   let candidate: Pick<ForkPatch, "payload" | "credit">;
   try {
@@ -213,16 +256,18 @@ export async function reviewFork(
     const latest = await current(store, findingId, run.id);
     ensure(
       binding(store.owner, latest.run) === context &&
-        latest.row.artifact === row.artifact,
+        latest.row.artifact === row.artifact &&
+        latest.run.repairCommit === run.repairCommit &&
+        latest.row.lease_until?.getTime() === row.lease_until?.getTime(),
       changed,
       409,
     );
     const claimed = await store.query(
       `UPDATE lux_repair_approvals SET approver=$4,publisher_id=$5,request_hash=$6,
       decided_at=coalesce(decided_at,now()),lease=$3,lease_until=now()+interval '90 seconds'
-      WHERE owner=$1 AND run_id=$2 AND used_at IS NULL AND expires_at>now()
+      WHERE owner=$1 AND run_id=$2 AND used_at IS NULL AND (expires_at>now() OR ($7 AND request_hash=$6 AND approver=$4 AND publisher_id=$5))
       AND (lease IS NULL OR lease_until<now()) AND (request_hash IS NULL OR request_hash=$6)`,
-      [...key, actor, publisherId, approval],
+      [...key, actor, publisherId, approval, readOnly],
     );
     ensure(claimed.rowCount, occupied, 409);
     return latest.run;
@@ -246,11 +291,33 @@ export async function reviewFork(
         });
       },
       signal,
+      readOnly ? 0 : row.expires_at.getTime(),
     );
+    if (!pr) {
+      // A timed-out request can still become visible. Leave the attempt
+      // reserved until the same settling interval used by ordinary repairs.
+      ensure(retry, changed, 409);
+      ensure(
+        row.lease_until &&
+          row.lease_until.getTime() + SETTLE_AFTER_MS <= Date.now(),
+        occupied,
+        409,
+      );
+      await store.transaction(async () => {
+        const retired = await store.query(
+          `UPDATE lux_repair_approvals SET lease=NULL,artifact=NULL,expires_at=now()
+           WHERE owner=$1 AND run_id=$2 AND lease=$3 AND lease_until>now() AND used_at IS NULL`,
+          key,
+        );
+        ensure(retired.rowCount, occupied, 409);
+        await store.update("run", run.id, { repairPublishing: false });
+      });
+      return;
+    }
     return await store.transaction(async () => {
       const saved = await store.query(
-        `UPDATE lux_repair_approvals SET lease=NULL,used_at=now(),github_id=$4,pull_url=$5,artifact=NULL
-        WHERE owner=$1 AND run_id=$2 AND lease=$3`,
+        `UPDATE lux_repair_approvals SET used_at=now(),github_id=$4,pull_url=$5,artifact=NULL
+        WHERE owner=$1 AND run_id=$2 AND lease=$3 AND lease_until>now()`,
         [...key, pr.id, pr.html_url],
       );
       ensure(saved.rowCount, occupied, 409);
@@ -269,12 +336,17 @@ export async function reviewFork(
         ],
       );
       ensure(link.rowCount, changed, 409);
+      await store.query(
+        "UPDATE lux_repair_approvals SET lease=NULL WHERE owner=$1 AND run_id=$2 AND lease=$3",
+        key,
+      );
       return result;
     });
   } catch (error) {
     await store.query(
-      "UPDATE lux_repair_approvals SET lease=NULL WHERE owner=$1 AND run_id=$2 AND lease=$3",
-      key,
+      `UPDATE lux_repair_approvals SET lease=NULL,lease_until=CASE WHEN $4 THEN $5 ELSE lease_until END
+       WHERE owner=$1 AND run_id=$2 AND lease=$3`,
+      [...key, readOnly, row.lease_until],
     );
     throw error;
   }

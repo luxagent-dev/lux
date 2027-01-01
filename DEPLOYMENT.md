@@ -56,7 +56,7 @@ Use a production secret store accessible only to the trusted control server. Che
 
 An eligible person selects **Prepare fix** on a finding from a public repository investigation. The usual time and cost limits apply. After the checks pass, **Review fix** shows the destination, commit credit, pull request description, files and evidence. **Publish as @lux-qa** approves that version once. The files, evidence and commit credit become public. Lux keeps the approving Clerk identity and resulting pull request together in the private database until run data expires or is deleted.
 
-The review expires 24 hours after Lux saves the checked files. If GitHub times out, the same person can retry publication from the same review. Lux checks the existing fork, branch and pull request before writing again. A changed destination or mismatched pull request stops publication. Check GitHub before starting another fix. Public pull requests use the regular outcome queue below, including scheduled checks when the upstream repository sends no webhook.
+The review expires 24 hours after Lux saves the checked files. If GitHub times out, the same person can retry the approved version while the review is valid. After expiry, Lux can still recover a matching pull request without writing to GitHub. If no pull request appears after the publication lease and a 15-minute wait, **Retry fix** prepares a new version on a separate branch. The old branch stays untouched. The new version requires a fresh review and approval. A mismatched pull request stops recovery. Public pull requests use the regular outcome queue below, including scheduled checks when the upstream repository sends no webhook.
 
 ## Agent outcomes
 

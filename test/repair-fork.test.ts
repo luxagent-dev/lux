@@ -39,6 +39,8 @@ const { reviewEvidence } = await import("../src/reviews.ts");
 const { reviewPublications } = await import("../src/review-publications.ts");
 const { hostedAPI, csrf, failure } = await import("../src/hosted-api.ts");
 const { retainNativeArtifacts } = await import("../src/native-artifacts.ts");
+const { stageRepair } = await import("../src/repair-approval.ts");
+const { deleteExpiredEvidence } = await import("../src/evidence-retention.ts");
 hooks.deregister();
 
 const people = ["clerk:user_first", "clerk:user_second"];
@@ -108,7 +110,9 @@ test("only the two signed-in people can approve the exact public fix once", asyn
     async () => "88",
   );
   const transport = globalThis.fetch;
-  for (const [index, actor] of people.entries()) {
+  const scenarios = ["success", "lost response", "retention", "stale branch"];
+  for (const [index, scenario] of scenarios.entries()) {
+    const actor = people[index ? 1 : 0]!;
     const owner = index ? "workspace:" + randomUUID() : actor;
     const store = new PostgresStore(owner);
     if (index) {
@@ -305,7 +309,13 @@ test("only the two signed-in people can approve the exact public fix once", asyn
             merged_at: null,
             merge_commit_sha: null,
           };
-          if (index) {
+          if (scenario === "retention") {
+            await store.update("run", source.id, {
+              completedAt: new Date(Date.now() - 32 * 86400000).toISOString(),
+            });
+            await deleteExpiredEvidence();
+          }
+          if (scenario === "lost response") {
             pr.user = { ...user, id: 100 };
             throw Error("lost response");
           }
@@ -320,6 +330,7 @@ test("only the two signed-in people can approve the exact public fix once", asyn
         if (path.endsWith("/refs")) {
           assert(!branch);
           branch = body.ref;
+          if (scenario === "stale branch") moved = true;
         }
         return Response.json({ sha });
       },
@@ -392,8 +403,8 @@ test("only the two signed-in people can approve the exact public fix once", asyn
       sessionId: "fixture",
       state: "running",
     });
-    const media = (phase: string) => ({
-      path: "recordings/lux/" + run.id + "/" + phase + ".png",
+    const media = (phase: string, id = run.id) => ({
+      path: "recordings/lux/" + id + "/" + phase + ".png",
       content: Buffer.concat([
         Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
         Buffer.alloc(120),
@@ -493,6 +504,59 @@ test("only the two signed-in people can approve the exact public fix once", asyn
       badFork = false;
     }
     assert.equal(writes, 0);
+    if (scenario === "stale branch") {
+      assert.equal((await call(publish)).status, 409);
+      assert(branch);
+      assert.equal(posts, 0);
+      const before = writes;
+      // An ambiguous remote write cannot be retired during the settling window.
+      assert.equal((await call({ ...prepare, retry: true })).status, 409);
+      assert.equal((await store.get("run", runId)).repairPublishing, true);
+      await store.query(
+        "UPDATE lux_repair_approvals SET expires_at=now(),lease_until=now()-interval '1 hour' WHERE run_id=$1",
+        [runId],
+      );
+      assert.equal((await call(review)).status, 409);
+      assert.equal((await call(publish)).status, 409);
+      assert.equal(
+        (await call({ ...prepare, retry: true }, people[0])).status,
+        409,
+      );
+      const retry = await call({ ...prepare, retry: true });
+      assert.equal(retry.status, 201, retry.text);
+      const next = await store.get("run", JSON.parse(retry.text).id);
+      assert.equal(next.repair!.branch, "lux/fix-" + finding.id + "-r2");
+      assert.notEqual("refs/heads/" + next.repair!.branch, branch);
+      assert.equal((await store.get("run", runId)).repairPublishing, false);
+      assert.equal(next.repair!.baseSha, sha);
+      const active = await store.update("run", next.id, {
+        state: "running",
+        sessionId: "fixture",
+      });
+      await stageRepair(store, active, {
+        ...payload,
+        files: payload.files.map((file) => ({
+          ...file,
+          content: Buffer.from("export const color='blue'").toString("base64"),
+        })),
+        media: {
+          before: media("before", next.id),
+          after: media("after", next.id),
+        },
+      });
+      await store.update("run", next.id, {
+        state: "completed",
+        completedAt: new Date().toISOString(),
+      });
+      const revised = await call({ ...review, runId: next.id });
+      assert.equal(revised.status, 200, revised.text);
+      assert.notEqual(JSON.parse(revised.text).approval, approval);
+      assert.equal((await call({ ...publish, runId: next.id })).status, 409);
+      assert.equal((await call(publish)).status, 409);
+      assert.equal(writes, before);
+      api.mock.restore();
+      continue;
+    }
     const competing = await Promise.all([call(publish), call(publish)]);
     assert(
       competing.some(
@@ -500,11 +564,32 @@ test("only the two signed-in people can approve the exact public fix once", asyn
       ),
       JSON.stringify(competing),
     );
-    if (index) {
+    if (scenario === "retention") {
+      assert(
+        competing.some((r) => r.status === 200),
+        JSON.stringify(competing),
+      );
+      await store.update("run", source.id, {
+        completedAt: new Date().toISOString(),
+      });
+    }
+    if (scenario === "lost response") {
       assert.equal((await call(publish)).status, 409);
       assert.equal((await store.get("run", runId)).repairResult, undefined);
       pr.user = user;
       pr.body = pr.body.trimEnd();
+      await store.query(
+        "UPDATE lux_repair_approvals SET expires_at=now() WHERE run_id=$1",
+        [runId],
+      );
+      const before = writes;
+      pr.head.sha = base;
+      assert.equal((await call({ ...prepare, retry: true })).status, 409);
+      pr.head.sha = sha;
+      pr.base.sha = sha;
+      const recovered = await call({ ...prepare, retry: true });
+      assert.equal(recovered.status, 200, recovered.text);
+      assert.equal(writes, before);
       moved = true;
     }
     const result = await call(publish);
@@ -521,6 +606,7 @@ test("only the two signed-in people can approve the exact public fix once", asyn
     assert.equal(audit.approver, actor);
     assert.equal(audit.github_id, String(pr.id));
     assert.equal(audit.artifact, null);
+    assert.equal(audit.lease, null);
     const publication = (
       await reviewPublications(store, "acme/shop", [pr.number])
     ).get(pr.number)!;
@@ -577,6 +663,26 @@ test("only the two signed-in people can approve the exact public fix once", asyn
           title: pr.title,
         },
       ]);
+    }
+    if (scenario === "retention") {
+      await store.update("run", source.id, {
+        completedAt: new Date(Date.now() - 32 * 86400000).toISOString(),
+      });
+      await deleteExpiredEvidence();
+      for (const table of [
+        "lux_repair_approvals",
+        "lux_outcome_publications",
+      ]) {
+        assert.equal(
+          (
+            await store.query(
+              `SELECT FROM ${table} WHERE owner=$1 AND run_id=$2`,
+              [owner, runId],
+            )
+          ).rowCount,
+          0,
+        );
+      }
     }
     api.mock.restore();
   }

@@ -1,4 +1,8 @@
-import { forkRequest, reviewFork } from "./repair-approval.ts";
+import {
+  forkRequest,
+  recoverForkForRetry,
+  reviewFork,
+} from "./repair-approval.ts";
 import { forkApprover } from "./repair-fork.ts";
 import { effectiveFixRule } from "./repair-rules.ts";
 import { repairRevision } from "./repair.ts";
@@ -2271,6 +2275,11 @@ async function handleHostedAPI(
         return send(await reviewFork(store, createRepair, fork.data));
       }
       await forkApprover(store);
+      if (fork.data.retry) {
+        const recovered = await recoverForkForRetry(store, createRepair);
+        if (recovered)
+          return send(withoutPrompts(await store.get("run", recovered)));
+      }
     }
     const input =
       fork.success && fork.data.action === "prepare"
