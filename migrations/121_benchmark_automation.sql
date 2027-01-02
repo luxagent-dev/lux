@@ -9,7 +9,7 @@ CREATE TABLE lux_benchmark_skips (
   run_kind text NOT NULL DEFAULT 'run' CHECK(run_kind='run'),
   attempts integer NOT NULL DEFAULT 0,
   retry_at timestamptz NOT NULL,
-  FOREIGN KEY(owner,run_kind,run_id) REFERENCES lux_records(owner,kind,id) ON DELETE CASCADE
+  FOREIGN KEY(owner,run_kind,run_id) REFERENCES lux_records(owner,kind,id) ON UPDATE CASCADE ON DELETE CASCADE
 );
 
 -- When Lux last read the run's findings and costs. Checks and continuations can
