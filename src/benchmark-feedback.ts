@@ -133,7 +133,8 @@ export const feedbackDueSql = () =>
      (SELECT max(w.due_at) FROM lux_benchmark_feedback_pulls w
       WHERE w.last_error='rate_limit' AND w.lease IS NULL AND w.due_at>now())
      ${process.env.LUX_OUTCOME_GITHUB_CONNECTION ? "" : ",(SELECT resume_at FROM lux_outcome_budget)"})
-   FROM lux_benchmark_feedback_pulls WHERE due_at<=now() OR attempts>0 OR lease IS NOT NULL
+   FROM lux_benchmark_feedback_pulls
+   WHERE due_at<=now() OR attempts>0 OR lease IS NOT NULL OR last_error='rate_limit'
    HAVING count(*)>0`;
 
 const linked = `EXISTS(SELECT FROM lux_benchmark_results b WHERE b.pull_id=f.pull_id)`;
@@ -420,10 +421,10 @@ async function step(
     const more = /rel="next"/.test(response.headers.get("link") || "");
     const rows = feedbackRows(work.stage, page);
     // The repository can turn private while a connection reads the pages, and
-    // the connection would still see it. Look once more before the pass
-    // counts. The last page is saved after that, so a failure here retries
-    // from this page and not from the start.
-    if (token && !more && work.stage === stages.at(-1)) {
+    // the connection would still see it. Look again before saving each page,
+    // so nothing from a private repository is kept. A failure here retries
+    // from this page.
+    if (token) {
       const again = await get(`${root}/pulls/${work.number}`);
       if (!again.ok) {
         await refused(pool, work, again, token);
