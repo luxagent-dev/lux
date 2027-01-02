@@ -119,7 +119,7 @@ The API keeps your selection in `result`. For example, an automatic confirmation
 
 On hosted Lux, a platform admin or owner can open a finished investigation of a public repository and choose **More**, then **Mark as benchmark**. Paste the public GitHub pull request link for each finding, if available. With **Automatic**, a merged PR confirms the bug, an open PR stays pending and a PR closed without merging needs review. **Confirmed** and **False positive** override GitHub until you change the result. Choose **Leave out** to omit a finding. To change a result, open the same menu again.
 
-Platform viewers can read **Benchmarks** in **Admin**. Lux checks linked public pull requests in the background. The page refreshes when you return and every 15 seconds while visible. GitHub rate limits can delay updates. To read benchmarks through the API, create a token in your personal workspace. Select **Choose permissions one by one**, then select `observe`.
+Platform viewers can read **Benchmarks** in **Admin**. Lux checks linked public pull requests in the background. The page refreshes when you return and every 15 seconds while visible. GitHub rate limits can delay updates. For each linked pull request, Lux also saves its public comments and reviews. Only platform owners and admins can read them, and they never change a result. To read benchmarks through the API, create a token in your personal workspace. Select **Choose permissions one by one**, then select `observe`.
 
 ```sh
 curl -H "Authorization: Bearer $LUX_TOKEN" https://luxagent.dev/api/v1/operator/benchmarks

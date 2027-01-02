@@ -84,7 +84,7 @@ An identical import adds nothing. A conflicting entry rolls back the batch. Cata
 
 ### Record a maintainer’s reason
 
-GitHub supplies review states and closure times. Lux does not analyze comments. If a maintainer gives an explicit reason, an operator can add an annotation to the public catalog and import it again. Use the exact GitHub closure time for `closedAt` and the time of the cited evidence for `at`. For example, this fictional entry records a duplicate without claiming discovery or fix credit.
+GitHub supplies review states and closure times. Lux does not analyze comments, including [saved feedback](#feedback-on-benchmark-pull-requests). If a maintainer gives an explicit reason, an operator can add an annotation to the public catalog and import it again. Use the exact GitHub closure time for `closedAt` and the time of the cited evidence for `at`. For example, this fictional entry records a duplicate without claiming discovery or fix credit.
 
 ```json
 [
@@ -122,6 +122,29 @@ Other open pulls come due after 12 hours, daily after a week without updates and
 Routine future checks leave an idle database asleep until the next scheduled wake, up to six hours later. A due backlog, webhook, retry or expired lease can wake it sooner. Sustained work can keep the database running. At a constant 0.25 compute units, a 400-minute sweep on an otherwise idle server adds about 1.67 compute unit hours before the idle timeout. See [Neon pricing](https://neon.com/pricing) and [scale to zero](https://neon.com/docs/introduction/scale-to-zero).
 
 Operators can run `SELECT * FROM lux_outcome_backlog` to inspect queue depth, oldest wait, retries and quota across workspaces. If `last_error` is `connection`, check the selected operator’s authorization. If it is `rate_limit`, check `resume_at`.
+
+### Feedback on benchmark pull requests
+
+Apply migration 121 first. Lux saves the conversation comments, reviews and inline comments of every pull request linked in **Admin → Benchmarks**, open, closed or merged. Nobody else can read them: platform owners and admins use `GET /api/operator/benchmarks/results/{id}/feedback` while signed in, and viewers, API tokens and MCP are refused. The text is untrusted. Lux never logs it, publishes it or gives it to an agent, and it never changes a verdict, a count or a pull request's state.
+
+- **Origin.** A GitHub bot account is `automated`. Everything else is `unknown`, because a normal account doesn't prove that a person wrote the text. `human` is reserved for an admin's own decision. There is no screen for that yet.
+- **Schedule.** The minute cron reads a new link at once, and again when GitHub reports newer activity. Otherwise it reads open pull requests every 12 hours and closed or merged ones every seven days. Each pass reads every page without ETags. Failures retry after five minutes, up to one day.
+- **Limits.** With `LUX_OUTCOME_GITHUB_CONNECTION`, Lux reads through that operator's REST quota and stops at 500 remaining requests. Without it, feedback makes one request per dispatch and shares the 48 anonymous requests an hour with outcome checks. One pull request takes at least four.
+- **Edits.** Only the latest text is kept. GitHub's REST API has no edit time for a review, so Lux records when it first saw the change.
+- **Deletions.** When two full passes no longer find an item, Lux removes its text and keeps its ID, author, times and state.
+- **Retention.** Text stays while its pull request is linked to a benchmark. Removing the link, the benchmark or the pull request's record deletes its feedback, at the latest on the next dispatch. Deleting a run's data deletes the feedback of pull requests Lux published for it. A pull request imported from the public catalog stays linked, and so does its feedback. Database backups follow their own retention period.
+- **Private or missing repositories.** Lux hides the feedback as soon as GitHub stops showing the pull request publicly, and deletes it after 30 days. It checks hourly for a day and then daily. If the pull request becomes public again, Lux reads it from the start.
+
+Links made before migration 121 wait for a backfill. Set `LUX_OUTCOME_DATABASE_URL` to the migrated database:
+
+```sh
+node scripts/benchmark-feedback.ts --dry-run
+node scripts/benchmark-feedback.ts --queue
+node scripts/benchmark-feedback.ts --report
+node scripts/benchmark-feedback.ts --list example/project#42
+```
+
+`--dry-run` counts the linked pull requests. `--queue` starts a new full pass for each one, whatever was saved before, and the cron does the reading. `--report` compares what is saved with GitHub's totals and exits with 1 while anything differs. It makes two requests per pull request, so set `GITHUB_TOKEN` for more than 30. Its totals leave out pull requests that GitHub no longer shows. `--list` prints the saved IDs, kinds, times and text lengths. No command prints an author or any text.
 
 A local PostgreSQL 17 sample with 10,000 synthetic pulls and 100,000 commit events used about 34 MiB including indexes. This excludes publication links, existing run data, database churn, backups and compute. Tracking requires no model calls or extra services.
 
