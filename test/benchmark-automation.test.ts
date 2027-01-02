@@ -5,10 +5,11 @@
 // person's review changes; later checks leave a saved cost too low; an older
 // reading of a cost replaces a newer one; a continued run whose new work has no
 // price keeps its old cost; a check that settles during a save is never
-// counted.
+// counted; a tick out of time still claims runs it can't add.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { addFinishedRuns } from "../src/benchmark-automation.ts";
 import { benchmarkTotals } from "../src/benchmark-inputs.ts";
 import { benchmarksAPI, readBenchmarks } from "../src/benchmarks.ts";
 import { dispatch, nextDispatchDue } from "../src/dispatch.ts";
@@ -80,6 +81,9 @@ test("the chosen workspace", async (t) => {
           return result;
         });
         const synced = /ORDER BY m\.synced_at LIMIT 10/;
+        let skew = 0;
+        const clock = Date.now;
+        t.mock.method(Date, "now", () => clock() + skew);
         const at = new Date(Date.now() - 60000).toISOString();
         const save = async (data: object = {}, to = owner, micros = 500) => {
           const sessionId = randomUUID();
@@ -341,6 +345,23 @@ test("the chosen workspace", async (t) => {
           await save();
           await tick();
           assert.deepEqual(await ids(), added);
+
+          // A tick that runs out of time before the check claims nothing, so
+          // the waiting run isn't pushed back for a request that can't finish.
+          await retry();
+          const waiting = async () =>
+            (
+              await pool.query(
+                `SELECT (SELECT requests FROM lux_outcome_budget) AS requests,
+                   (SELECT sum(attempts)::int FROM lux_benchmark_skips WHERE retry_at<>'infinity') AS attempts`,
+              )
+            ).rows[0];
+          const untouched = [await waiting(), asked.length];
+          between = [synced, async () => (skew = 10000)];
+          await addFinishedRuns(pool, Date.now() + 5000);
+          skew = 0;
+          assert.equal(between, undefined);
+          assert.deepEqual([await waiting(), asked.length], untouched);
 
           // The hourly GitHub limit holds work back instead of dropping it.
           await retry();

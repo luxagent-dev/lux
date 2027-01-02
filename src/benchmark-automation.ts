@@ -169,7 +169,11 @@ async function add(
 
 // Checks of its findings, and a continuation, can change a saved run. Findings
 // a person left out are older than synced_at, so they stay out.
-async function syncRuns(benchmarks: PostgresStore, workspace: PostgresStore) {
+async function syncRuns(
+  benchmarks: PostgresStore,
+  workspace: PostgresStore,
+  deadline: number,
+) {
   const { rows } = await workspace.query(
     `SELECT m.run_id AS id,m.repository,now()::text AS at
      FROM lux_benchmark_runs m JOIN lux_records r ON r.owner=m.owner AND r.kind='run' AND r.id=m.run_id
@@ -189,6 +193,7 @@ async function syncRuns(benchmarks: PostgresStore, workspace: PostgresStore) {
     [workspace.owner],
   );
   for (const { id, repository, at } of rows) {
+    if (Date.now() >= deadline) return;
     try {
       const run = await workspace.get("run", id);
       const cost = await costs(workspace, run, await findingIds(workspace, id));
@@ -227,7 +232,10 @@ export async function addFinishedRuns(
   if (!owner || Date.now() >= deadline) return;
   const benchmarks = benchmarkStore(pool);
   const workspace = new PostgresStore(owner, pool);
-  await syncRuns(benchmarks, workspace);
+  await syncRuns(benchmarks, workspace, deadline);
+  // A claim spends a GitHub request and pushes its runs back, so it needs time
+  // left to use the answer.
+  if (Date.now() >= deadline) return;
   const runs = await claim(pool, owner);
   if (!runs.length) return;
   const repository = await readRepository(
