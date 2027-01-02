@@ -39,7 +39,7 @@ export function Message({
 }: {
   index?: number;
   note: Note;
-  review: Review;
+  review: Pick<Review, "url" | "sha">;
   jump?: () => void;
 }) {
   const label = note.path && note.path + (note.line ? " · L" + note.line : "");
