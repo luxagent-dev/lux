@@ -648,6 +648,8 @@ test("the backfill report matches GitHub's totals and prints no text", async (t)
     github: { comment: 2, review: 6, inline: 2 },
     differences: [],
   });
+  // A token's owner also sees their own unsent review. It isn't a difference.
+  assert.deepEqual(await feedbackReport(pool, fetch, "test-token"), report);
   const ids = await feedbackIds(pool, "studio/calendar#42");
   assert(ids.some((row) => row.id === "8288213646" && row.characters > 0));
   assert(!JSON.stringify([report, ids]).match(/SECRET|casey|helper/));
