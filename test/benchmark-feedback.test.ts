@@ -471,6 +471,11 @@ test("limits, errors and lost leases retry without storing what GitHub said", as
     ["rate_limit", 0, null],
   );
   assert(row.due_at.getTime() > Date.now() + 100_000);
+  // The end of the limit wakes an idle database, with nothing else due.
+  assert(
+    (await pool.query(feedbackDueSql())).rows[0].greatest.getTime() >
+      Date.now() + 100_000,
+  );
   assert(
     (
       await pool.query("SELECT resume_at FROM lux_outcome_budget")
@@ -618,7 +623,7 @@ test("a connection reads every page in one tick, follows a rename and never save
 });
 
 test("a repository that turns private during a connected pass is hidden, not completed", async (t) => {
-  const { state, pool, result, sync, tick } = await linkedPull(t);
+  const { state, pool, result, sync, saved, tick } = await linkedPull(t);
   await saveConnection(pool);
   connect(t);
   // The check at the start of the pass still saw a public repository.
@@ -629,6 +634,11 @@ test("a repository that turns private during a connected pass is hidden, not com
   let row = await sync();
   assert(row.unavailable_at);
   assert.equal(row.completed_at, null);
+  // The reviews came from a private repository, so they were never saved.
+  assert.deepEqual(
+    [...new Set((await saved()).map((item) => item.kind))],
+    ["comment"],
+  );
   const feedback = await readFeedback(new PostgresStore(admin, pool), result, {
     limit: 50,
   });
@@ -642,10 +652,11 @@ test("a repository that turns private during a connected pass is hidden, not com
   await pool.query("UPDATE lux_benchmark_feedback_pulls SET due_at=now()");
   await tick();
   row = await sync();
-  // The last page waits with it, so the retry doesn't read every page again.
+  // The page waits with it: nothing from it is saved, and the retry starts
+  // there and not at the beginning.
   assert.deepEqual(
     [row.last_error, row.attempts, row.completed_at, row.stage],
-    ["request", 1, null, "inline"],
+    ["request", 1, null, "comment"],
   );
   state.status = 200;
   state.before = () => {};
