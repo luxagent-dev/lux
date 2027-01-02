@@ -1,3 +1,4 @@
+import { keptPagesOf, repairsPath } from "./early-reads.ts";
 import { RepairApproval } from "./repair-approval.tsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { readFailure, transientRead } from "./read-error.tsx";
@@ -84,8 +85,17 @@ export function Repairs({
   /** Absent when the person's role cannot change the project's fix settings. */
   configure?: () => void;
 }) {
-  const [status, setStatus] = useState<Status>();
-  const [settings, setSettings] = useState<RepairSettings>();
+  // Fixes show as last read while they are read again. The buttons stay off
+  // until then.
+  const [status, setStatus] = useState(() =>
+    keptPagesOf(request).get<Status>(repairsPath(projectId)),
+  );
+  const arriving = useRef(Boolean(status));
+  const [settings, setSettings] = useState<RepairSettings | undefined>(
+    status?.settings,
+  );
+  // The limits of a kept copy give way to those read now.
+  const keptSettings = useRef(settings);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [pollError, setPollError] = useState("");
@@ -111,12 +121,19 @@ export function Repairs({
     const version = ++loadVersion.current;
     loads.current++;
     try {
-      const value = await request<Status>(`/api/projects/${projectId}/repairs`);
+      const keep = keptPagesOf(request).reading();
+      const value = await request<Status>(repairsPath(projectId));
       if (scope !== generation.current || version !== loadVersion.current)
         return;
+      keep(repairsPath(projectId), value);
       setStatus(value);
       setObservedAt(Date.now());
-      setSettings((current) => current || value.settings);
+      // Read now: the update below runs later, after the reference is cleared.
+      const kept = keptSettings.current;
+      keptSettings.current = undefined;
+      setSettings((current) =>
+        current && current !== kept ? current : value.settings,
+      );
       setPollError("");
     } catch (cause) {
       if (scope === generation.current && version === loadVersion.current)
@@ -130,11 +147,14 @@ export function Repairs({
     generation.current++;
     // A finding is keyed by its id. Keep its opener mounted during the
     // refresh, but don't start a fix with the previous settings.
-    if (!findingId) {
+    // The copy kept from before stays for the first read only.
+    const kept = arriving.current;
+    arriving.current = false;
+    if (!findingId && !kept) {
       setStatus(undefined);
       setSettings(undefined);
     }
-    setBusy(Boolean(findingId));
+    setBusy(Boolean(findingId) || kept);
     mutating.current = false;
     setError("");
     setPollError("");

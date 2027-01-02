@@ -509,7 +509,11 @@ try {
         .getByRole("button", { name: "Clear search: Finding 1", exact: true })
         .waitFor();
       await phone.page.goto(new URL("#agents", phone.page.url()).toString());
-      await phone.page.getByRole("heading", { name: "Agents" }).waitFor();
+      // The search still applies, so the list may already say that no agent
+      // matches it.
+      await phone.page
+        .getByRole("heading", { name: "Agents", exact: true })
+        .waitFor();
       assert.equal(await comingSoon(phone.page), 0);
       await phone.context.close();
     }

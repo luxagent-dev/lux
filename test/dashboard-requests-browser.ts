@@ -327,6 +327,135 @@ try {
       await overlapPage.close();
     }
   }
+  // A finding opened from its list reads its evidence with the finding, not
+  // after it, and each address is read once.
+  const togetherPage = await browser.newPage({
+    viewport: { width: 1440, height: 960 },
+    reducedMotion: "reduce",
+  });
+  try {
+    await togetherPage.goto(`${app.origin}/#findings`);
+    const row = togetherPage
+      .locator(`main a[href="#finding/${finding.id}"]`)
+      .first();
+    await row.waitFor();
+    await togetherPage.waitForLoadState("networkidle");
+    // The first movement of the pointer lets the first agents' results be
+    // read ahead of a visit. Those reads are over before these are counted.
+    const ahead = togetherPage.waitForResponse((response) =>
+      response.url().endsWith(`/api/runs/${run.id}?view=results`),
+    );
+    await togetherPage.mouse.move(1, 1);
+    await ahead;
+    await togetherPage.waitForLoadState("networkidle");
+    const parts = [
+      `/api/findings/${finding.id}/queue`,
+      `/api/runs/${run.id}?view=results`,
+      `/api/runs/${run.id}/logs?findingId=${finding.id}&limit=8`,
+    ];
+    const asked: string[] = [];
+    togetherPage.on("request", (request) => {
+      const url = new URL(request.url());
+      if (parts.includes(url.pathname + url.search))
+        asked.push(url.pathname + url.search);
+    });
+    let releaseFinding!: () => void;
+    const release = new Promise<void>((resolve) => (releaseFinding = resolve));
+    await togetherPage.route(`**${parts[0]}`, async (route) => {
+      await release;
+      await route.continue();
+    });
+    const evidence = Promise.all(
+      parts
+        .slice(1)
+        .map((part) =>
+          togetherPage.waitForRequest(
+            (request) => request.url().endsWith(part),
+            { timeout: 5000 },
+          ),
+        ),
+    ).then(
+      () => true,
+      () => false,
+    );
+    await row.click();
+    const startedWithFinding = await evidence;
+    releaseFinding();
+    await togetherPage.locator("h1[data-finding-title]").waitFor();
+    await togetherPage.getByText("Steps to reproduce").first().waitFor();
+    await togetherPage.waitForLoadState("networkidle");
+    receipts.push({
+      case: "finding reads together",
+      startedWithFinding,
+      asked,
+    });
+    await writeFile(
+      `${output}/receipt.json`,
+      JSON.stringify(receipts, null, 2),
+    );
+    assert.equal(startedWithFinding, true);
+    assert.deepEqual([...asked].sort(), [...parts].sort());
+  } finally {
+    await togetherPage.close();
+  }
+  // Going back to a list, a finding or a run shows it as it was last read,
+  // before the server answers again.
+  const keptPage = await browser.newPage({
+    viewport: { width: 1440, height: 960 },
+    reducedMotion: "reduce",
+  });
+  try {
+    await keptPage.goto(`${app.origin}/#findings`);
+    const row = keptPage
+      .locator(`main a[href="#finding/${finding.id}"]`)
+      .first();
+    await row.click();
+    await keptPage.getByText("Steps to reproduce").first().waitFor();
+    await keptPage.waitForLoadState("networkidle");
+    await keptPage.goto(`${app.origin}/#runs`);
+    const runRow = keptPage.locator(`a[href="#run/${run.id}"]`).first();
+    await runRow.click();
+    await keptPage.locator(".run-layout").waitFor();
+    await keptPage.waitForLoadState("networkidle");
+    // From here the server does not answer until each page has shown.
+    let releaseReads!: () => void;
+    const release = new Promise<void>((resolve) => (releaseReads = resolve));
+    await keptPage.route("**/api/**", async (route) => {
+      // This server has no workspace address, so the list learns whose
+      // findings it shows from this read. A hosted page already knows.
+      if (!route.request().url().endsWith("/api/findings/workspaces"))
+        await release;
+      await route.continue().catch(() => undefined);
+    });
+    const shown: Record<string, boolean> = {};
+    const shows = (locator: ReturnType<typeof keptPage.locator>) =>
+      locator.waitFor({ timeout: 3000 }).then(
+        () => true,
+        () => false,
+      );
+    await keptPage.goBack();
+    await runRow.waitFor();
+    await runRow.click();
+    shown.run = await shows(keptPage.locator(".run-layout"));
+    await keptPage.evaluate(() => {
+      location.hash = "findings";
+    });
+    shown.list = await shows(row);
+    await row.click();
+    shown.finding = await shows(
+      keptPage.getByText("Steps to reproduce").first(),
+    );
+    releaseReads();
+    await keptPage.waitForLoadState("networkidle");
+    receipts.push({ case: "kept pages", ...shown });
+    await writeFile(
+      `${output}/receipt.json`,
+      JSON.stringify(receipts, null, 2),
+    );
+    assert.deepEqual(shown, { run: true, list: true, finding: true });
+  } finally {
+    await keptPage.close();
+  }
   // Resting the pointer on a run link reads the run once, and opening it
   // soon after uses that read. Passing over a link quickly reads nothing.
   const preloadPage = await browser.newPage({
@@ -338,6 +467,14 @@ try {
     await preloadPage.goto(`${app.origin}/#runs`);
     const row = preloadPage.locator(`a[href="#run/${run.id}"]`).first();
     await row.waitFor();
+    await preloadPage.waitForLoadState("networkidle");
+    // The first movement of the pointer lets the newest runs be read ahead of
+    // a visit. That read is over before the link's own reads are counted.
+    const ahead = preloadPage.waitForResponse(
+      (response) => new URL(response.url()).pathname === `/api/runs/${run.id}`,
+    );
+    await preloadPage.mouse.move(1, 1);
+    await ahead;
     await preloadPage.waitForLoadState("networkidle");
     const runReads: number[] = [];
     preloadPage.on("request", (request) => {

@@ -57,8 +57,10 @@ export async function pickInFindingMenu(page: Page, name: string | RegExp) {
 
 /** Where each row's title and second line start, from the row's left edge. */
 export const rowEdges = (page: Page) =>
-  page.locator(".finding-list-row").evaluateAll((rows) =>
-    rows.map((row) => {
+  // A resize can replace the list with placeholder rows between browser calls.
+  // Resolve the loaded list and measure all its rows in the same call.
+  page.locator("ul.finding-list").evaluate((list) =>
+    Array.from(list.querySelectorAll(".finding-list-row"), (row) => {
       const left = (selector: string) => {
         const box = row.querySelector(selector)!.getBoundingClientRect();
         return Math.round((box.left - row.getBoundingClientRect().left) * 10);

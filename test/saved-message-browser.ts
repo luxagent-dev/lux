@@ -67,9 +67,15 @@ try {
 
   // Lux shows some messages and then opens the page they are about.
   await save(true);
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
+    const changed = new Promise<void>((resolve) =>
+      window.addEventListener("hashchange", () => resolve(), { once: true }),
+    );
     location.hash = "agents";
+    await changed;
   });
+  // Lux has checked the message age. Let the destination finish rendering.
+  await page.clock.resume();
   await page.getByRole("heading", { name: "Agents", level: 1 }).waitFor();
   assert(await message.isVisible(), "A new message survives the first move");
   checks.push("survives-an-immediate-move");

@@ -1,3 +1,4 @@
+import { findingLogPath, keptPagesOf } from "./early-reads.ts";
 import { workspaceApi } from "./workspace-api.ts";
 import { useEffect, useState } from "react";
 import { Link } from "@cloudflare/kumo/components/link";
@@ -183,8 +184,6 @@ export function EvidenceGallery({
   );
 }
 
-const LOG_ROWS = 8;
-
 /** The records a finding cites, one quiet line each. A row opens its record. */
 export function FindingLog({
   finding,
@@ -194,7 +193,10 @@ export function FindingLog({
   request: RequestFn;
 }) {
   const { id, runId } = finding;
-  const [page, setPage] = useState<RunLogPage>();
+  // What was read before shows while it is read again.
+  const [page, setPage] = useState(() =>
+    keptPagesOf(request).get<RunLogPage>(findingLogPath(runId, id)),
+  );
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -202,10 +204,12 @@ export function FindingLog({
     const load = async () => {
       setError("");
       try {
-        const next = await request<RunLogPage>(
-          `/api/runs/${runId}/logs?findingId=${id}&limit=${LOG_ROWS}`,
-        );
-        if (live) setPage(next);
+        const path = findingLogPath(runId, id);
+        const keep = keptPagesOf(request).reading();
+        const next = await request<RunLogPage>(path);
+        if (!live) return;
+        keep(path, next);
+        setPage(next);
       } catch (cause) {
         if (live)
           setError(

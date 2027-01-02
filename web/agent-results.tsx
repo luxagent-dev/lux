@@ -7,7 +7,6 @@ import { regressionOutcome } from "../src/regression-result.ts";
 import {
   date,
   terminalRun,
-  testsSite,
   type RunResults,
   type FindingSummary,
   type RequestFn,
@@ -15,6 +14,12 @@ import {
 } from "./model.ts";
 import { reviewPath } from "../src/review-route.ts";
 import { useHistoryRequest } from "./history.tsx";
+import {
+  agentLatestKey,
+  keptPagesOf,
+  latestResultRun,
+  runResultsPath,
+} from "./early-reads.ts";
 
 type Result =
   | { phase: "loading" }
@@ -43,7 +48,14 @@ export function AgentLatestResult({
   findings: FindingSummary[];
   runs: RunSummary[];
 }) {
-  const [result, setResult] = useState<Result>({ phase: "loading" });
+  // What was read before, or ahead of this visit, shows while it is read
+  // again.
+  const [result, setResult] = useState<Result>(() => {
+    const detail = keptPagesOf(request).get<RunResults>(
+      agentLatestKey(agentId),
+    );
+    return detail ? { phase: "ready", detail } : { phase: "loading" };
+  });
   const [attempt, setAttempt] = useState(0);
   const requestPage = useHistoryRequest(request, revision);
   useEffect(() => {
@@ -67,14 +79,17 @@ export function AgentLatestResult({
               })
             ).items
           : undefined;
-      const id = items ? (items.find(testsSite) ?? items[0])?.id : latestRunId;
+      const id = items ? latestResultRun(items) : latestRunId;
       if (!current) return;
       if (!id) {
         setResult({ phase: "empty" });
         return;
       }
-      const detail = await request<RunResults>(`/api/runs/${id}?view=results`);
-      if (current) setResult({ phase: "ready", detail });
+      const keep = keptPagesOf(request).reading();
+      const detail = await request<RunResults>(runResultsPath(id));
+      if (!current) return;
+      keep(agentLatestKey(agentId), detail);
+      setResult({ phase: "ready", detail });
     };
     void load().catch((cause: unknown) => {
       if (current)
