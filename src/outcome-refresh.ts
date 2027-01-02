@@ -104,7 +104,7 @@ const interval = (
  WHEN ${prefix}updated_at<now()-interval '7 days' THEN interval '1 day'
  ELSE interval '12 hours' END`;
 
-async function pause(pool: Pool, response: Response) {
+export async function pauseOutcomes(pool: Pool, response: Response) {
   const headers = response.headers;
   if (
     !githubLimit(response) &&
@@ -178,7 +178,7 @@ async function refresh(
       ...(tag ? { "If-None-Match": tag } : {}),
     },
   });
-  await pause(pool, response);
+  await pauseOutcomes(pool, response);
   if (response.status === 301 && !work.redirect_id) {
     // Never follow a supplied URL. Reserve a new request for the numeric API
     // path, then verify the immutable pull ID and public base before adopting a name.
@@ -378,7 +378,7 @@ async function refreshBatch(
       },
       body: JSON.stringify(batchQuery(work)),
     });
-    await pause(pool, response);
+    await pauseOutcomes(pool, response);
     if (!response.ok) {
       await response.body?.cancel();
       failure =

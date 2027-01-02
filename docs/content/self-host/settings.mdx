@@ -13,22 +13,22 @@ In the addresses below, put your own `APP_ORIGIN` in front.
 
 Lux sends email through [Resend](https://resend.com).
 
-| Setting | Value |
-| --- | --- |
-| `RESEND_API_KEY` | Your Resend key |
+| Setting          | Value                                          |
+| ---------------- | ---------------------------------------------- |
+| `RESEND_API_KEY` | Your Resend key                                |
 | `LUX_EMAIL_FROM` | The sender, such as `Lux <alerts@example.com>` |
 
 ## Single sign-on
 
 Register Lux with your OpenID Connect provider, with the redirect address `/sso/callback`.
 
-| Setting | Value |
-| --- | --- |
-| `LUX_OIDC_ISSUER` | The provider's address |
-| `LUX_OIDC_CLIENT_ID`, `LUX_OIDC_CLIENT_SECRET` | From the provider |
-| `LUX_OIDC_NAME` | The name on the sign-in button |
-| `LUX_REQUIRE_SSO` | `true` lets only the owner use a password |
-| `LUX_CA_CERTIFICATES` | A certificate file, if the provider uses an internal authority |
+| Setting                                        | Value                                                          |
+| ---------------------------------------------- | -------------------------------------------------------------- |
+| `LUX_OIDC_ISSUER`                              | The provider's address                                         |
+| `LUX_OIDC_CLIENT_ID`, `LUX_OIDC_CLIENT_SECRET` | From the provider                                              |
+| `LUX_OIDC_NAME`                                | The name on the sign-in button                                 |
+| `LUX_REQUIRE_SSO`                              | `true` lets only the owner use a password                      |
+| `LUX_CA_CERTIFICATES`                          | A certificate file, if the provider uses an internal authority |
 
 ## Gemini
 
@@ -60,8 +60,8 @@ Create [a Linear OAuth application](https://linear.app/developers/oauth-2-0-auth
 
 ## Limits
 
-| Setting | Starts at | What it limits |
-| --- | --- | --- |
-| `LUX_MONTHLY_CENTS` | 100000 | What all runs on the server may cost in a month, in cents. A limit you save under **Admin**, **Limits** replaces it |
-| `LUX_READ_REQUESTS_PER_MINUTE` | 1200 | API requests that read, for each account |
-| `LUX_WRITE_REQUESTS_PER_MINUTE` | 300 | API requests that write, for each account |
+| Setting                         | Starts at | What it limits                                                                                                      |
+| ------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------- |
+| `LUX_MONTHLY_CENTS`             | 100000    | What all runs on the server may cost in a month, in cents. A limit you save under **Admin**, **Limits** replaces it |
+| `LUX_READ_REQUESTS_PER_MINUTE`  | 1200      | API requests that read, for each account                                                                            |
+| `LUX_WRITE_REQUESTS_PER_MINUTE` | 300       | API requests that write, for each account                                                                           |
