@@ -388,13 +388,17 @@ try {
         const reachable = await tab.evaluate((button) => {
           const box = button.getBoundingClientRect();
           return (
-            box.width >= 44 &&
-            box.height >= 44 &&
-            [-21, 21].every((offset) =>
+            // The tap area can be wider than the button people see.
+            [
+              [-21, 0],
+              [21, 0],
+              [0, -21],
+              [0, 21],
+            ].every(([x, y]) =>
               button.contains(
                 document.elementFromPoint(
-                  box.left + box.width / 2 + offset,
-                  box.top + box.height / 2,
+                  box.left + box.width / 2 + x!,
+                  box.top + box.height / 2 + y!,
                 ),
               ),
             )
@@ -410,7 +414,7 @@ try {
       const labels = await tabs.evaluateAll((buttons) =>
         buttons.map((button) => {
           const range = document.createRange();
-          range.selectNodeContents(button.querySelector("span:last-child")!);
+          range.selectNodeContents(button);
           const { left, right } = range.getBoundingClientRect();
           return { left, right };
         }),

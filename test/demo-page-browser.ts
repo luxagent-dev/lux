@@ -2,7 +2,8 @@
 // drawing, throws, lists no findings until a click, or scrolls sideways; its
 // other views stop opening; a new investigation loses its repository or opens a
 // private one; the sample repository finding has no code; or another site can
-// show it in a frame.
+// show it in a frame. Search and the design gallery lose their look
+// (page-look.ts).
 //
 //   bun run build && node test/demo-page-browser.ts
 import assert from "node:assert/strict";
@@ -10,6 +11,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { previewUrl } from "../app/design/screens.ts";
 import { chromium, type Page } from "playwright";
 import { startProductionApp } from "./production-app.ts";
+import { checkGalleryLook, checkSearchLook } from "./page-look.ts";
 
 // Chrome can still click a display:contents label that swallows a Firefox tap.
 async function checkLabels(page: Page) {
@@ -190,6 +192,15 @@ try {
     assert(!saved.includes("https://github.com"));
     await page.screenshot({ path: `${output}/${width}-saved.png` });
     checks.push(`${width}px: saves a new investigation of a repository`);
+    for (const theme of ["dark", "light"] as const) {
+      await page.goto(`${app.origin}/demo?mode=${theme}#search`);
+      await checkSearchLook(page);
+      await page.screenshot({ path: `${output}/${width}-search-${theme}.png` });
+      await page.goto(`${app.origin}/design?mode=${theme}`);
+      await checkGalleryLook(page);
+      await page.screenshot({ path: `${output}/${width}-design-${theme}.png` });
+    }
+    checks.push(`${width}px: search and the design gallery keep their look`);
     assert.deepEqual(errors, []);
     checks.push(`${width}px: opens another view`);
     await page.close();

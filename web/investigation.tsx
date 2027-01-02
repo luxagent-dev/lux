@@ -732,7 +732,7 @@ export function InvestigationDialog({
                 <span>When</span>
                 <FilterTabs
                   label="When"
-                  variant="pills"
+                  variant="segmented"
                   value={when}
                   onChange={setWhen}
                   options={[
@@ -748,7 +748,7 @@ export function InvestigationDialog({
                   <span>How often</span>
                   <FilterTabs
                     label="How often"
-                    variant="pills"
+                    variant="segmented"
                     value={schedule.frequency}
                     onChange={(frequency) =>
                       setSchedule((current) => ({

@@ -232,7 +232,7 @@ async function checkEdges(page: Page, width: number, filtered = false) {
           }),
           edges: [
             ...document.querySelectorAll(
-              ".search-group h2, .search-page-filters [role='group'][aria-label='Show'], .search-page .finding-chip:first-child",
+              ".search-group h2, .search-page-filters [role='group'][aria-label='Show'] button:first-child, .search-page .finding-chip:first-child",
             ),
           ].map((element) => ({
             name: element.textContent,
@@ -262,10 +262,9 @@ async function checkEdges(page: Page, width: number, filtered = false) {
         ["All", "Findings", "Agents", "Runs", "Projects"],
       );
       assert(controls.every((c) => c.visible));
-      // Check both the visible frame and the first button. The frame has a
-      // one-pixel border and three pixels of padding around the buttons.
+      // The choices have no box of their own, so the first one is on the edge.
       assert(
-        Math.abs(controls[0]!.left - title.x - 4) <= 1,
+        Math.abs(controls[0]!.left - title.x) <= 1,
         `${size}px: All starts at ${controls[0]!.left}, titles at ${title.x}`,
       );
 
