@@ -601,6 +601,25 @@ try {
   await page.getByRole("link", { name: "Back to PRs" }).click();
   await page.locator(".fix-title").waitFor({ state: "detached" });
   assert.equal(await page.evaluate(() => Math.round(window.scrollY)), lower);
+  // Another page of Benchmarks scrolls too. That isn't the list's position.
+  const left = () =>
+    page.evaluate(() => sessionStorage.getItem("lux-benchmark-list"));
+  assert.equal(Number(await left()), lower);
+  await shown(page).nth(1).click();
+  await page.locator(".fix-title").waitFor();
+  const kept = await left();
+  await openReady(page, url(`?run=${runId}`));
+  await page.setViewportSize({ width: 390, height: 300 });
+  assert(
+    (await page.evaluate(async () => {
+      window.scrollTo(0, document.documentElement.scrollHeight);
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      return window.scrollY;
+    })) > 0,
+  );
+  assert.equal(await left(), kept);
+  await page.setViewportSize({ width: 390, height: 700 });
   check("the list returns to where it was last left, also after Forward");
 
   await page.setViewportSize({ width: 1440, height: 900 });

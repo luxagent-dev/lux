@@ -63,7 +63,9 @@ function usePlace(initial: Place) {
     // Back can show the list again, and it can move before Forward returns to
     // the pull request. Only opening one from the list passes through go().
     const keep = () => {
-      if (!readPlace(new URLSearchParams(location.search)).pr)
+      const params = new URLSearchParams(location.search);
+      // Runs, projects and the overview scroll too, and aren't the list.
+      if (params.has("prs") && !params.has("pr"))
         sessionStorage.setItem(LEFT_AT, String(window.scrollY));
     };
     window.addEventListener("popstate", read);
