@@ -121,10 +121,18 @@ type Work = {
   github_id: string | null;
 };
 
-// Due work, retries and lost leases wake an idle database. Routine later checks
-// wait for the next wake, like other outcome checks.
+// The pull request that met a limit waits until the limit ends, and until then
+// nothing else is read either, whatever became due in the meantime.
+const limited = `EXISTS(SELECT FROM lux_benchmark_feedback_pulls w
+  WHERE w.last_error='rate_limit' AND w.lease IS NULL AND w.due_at>now())`;
+
+// Due work, retries and lost leases wake an idle database, once any limit has
+// ended. Routine later checks wait for the next wake, like other outcome checks.
 export const feedbackDueSql = () =>
-  `SELECT ${process.env.LUX_OUTCOME_GITHUB_CONNECTION ? "min(due_at)" : "greatest((SELECT resume_at FROM lux_outcome_budget),min(due_at))"}
+  `SELECT greatest(min(due_at),
+     (SELECT max(w.due_at) FROM lux_benchmark_feedback_pulls w
+      WHERE w.last_error='rate_limit' AND w.lease IS NULL AND w.due_at>now())
+     ${process.env.LUX_OUTCOME_GITHUB_CONNECTION ? "" : ",(SELECT resume_at FROM lux_outcome_budget)"})
    FROM lux_benchmark_feedback_pulls WHERE due_at<=now() OR attempts>0 OR lease IS NOT NULL
    HAVING count(*)>0`;
 
@@ -139,10 +147,12 @@ async function prepare(pool: Pool) {
     `DELETE FROM lux_benchmark_feedback i USING lux_benchmark_feedback_pulls f
      WHERE i.pull_id=f.pull_id AND f.unavailable_at<now()-interval '30 days'`,
   );
-  // GitHub moves updated_at for a new comment or review.
+  // GitHub moves updated_at for a new comment or review. A pull request that
+  // waits for a limit keeps waiting.
   await pool.query(
     `UPDATE lux_benchmark_feedback_pulls f SET due_at=now() FROM lux_outcome_pulls p
      WHERE p.id=f.pull_id AND f.due_at>now() AND f.lease IS NULL AND f.attempts=0
+       AND f.last_error IS DISTINCT FROM 'rate_limit'
        AND f.unavailable_at IS NULL AND p.updated_at>f.saved_updated_at`,
   );
 }
@@ -152,7 +162,7 @@ async function prepare(pool: Pool) {
 async function claim(pool: Pool, anonymous: boolean) {
   const { rows } = await pool.query<Work>(
     `WITH candidate AS (
-       SELECT pull_id FROM lux_benchmark_feedback_pulls WHERE due_at<=now()
+       SELECT pull_id FROM lux_benchmark_feedback_pulls WHERE due_at<=now() AND NOT ${limited}
        ORDER BY due_at,pull_id LIMIT 1 FOR UPDATE SKIP LOCKED
      ), budget AS (
        UPDATE lux_outcome_budget SET
@@ -408,29 +418,25 @@ async function step(
     }
   } else if (work.stage !== "pull") {
     const more = /rel="next"/.test(response.headers.get("link") || "");
-    const stage = await savePage(
-      pool,
-      work,
-      work.stage,
-      feedbackRows(work.stage, page),
-      more,
-    );
+    const rows = feedbackRows(work.stage, page);
+    // The repository can turn private while a connection reads the pages, and
+    // the connection would still see it. Look once more before the pass
+    // counts. The last page is saved after that, so a failure here retries
+    // from this page and not from the start.
+    if (token && !more && work.stage === stages.at(-1)) {
+      const again = await get(`${root}/pulls/${work.number}`);
+      if (!again.ok) {
+        await refused(pool, work, again, token);
+        return false;
+      }
+      if (hidden(await readPage(again, 32_000_000))) {
+        await unavailable(pool, work);
+        return false;
+      }
+    }
+    const stage = await savePage(pool, work, work.stage, rows, more);
     if (!stage) return false;
     if (stage === "pull") {
-      // The repository can turn private while a connection reads the pages,
-      // and the connection would still see it. Look once more before the
-      // pass counts.
-      if (token) {
-        const again = await get(`${root}/pulls/${work.number}`);
-        if (!again.ok) {
-          await refused(pool, work, again, token);
-          return false;
-        }
-        if (hidden(await readPage(again, 32_000_000))) {
-          await unavailable(pool, work);
-          return false;
-        }
-      }
       await complete(pool, work);
       return false;
     }
