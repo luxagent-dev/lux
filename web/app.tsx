@@ -1033,43 +1033,52 @@ export function Dashboard({
 
   // What a page reads when it opens, as far as its link can tell.
   const routeReads = useCallback(
-    (name: string, id: string) =>
-      name === "run"
-        ? [runPath(id)]
-        : name === "finding"
-          ? findingReads(id, rememberedFinding(request, id))
-          : [],
+    (name: string, id: string) => {
+      if (name === "run") return [runPath(id)];
+      if (name === "finding")
+        return findingReads(id, rememberedFinding(request, id));
+      if (name !== "agent") return [];
+      // The agent's project is known once the workspace lists the agent.
+      const projectId = stateRef.current?.agents.find(
+        (item) => item.id === id,
+      )?.projectId;
+      return [
+        `/api/agents/${id}`,
+        ...(projectId ? [`/api/projects/${projectId}`] : []),
+      ];
+    },
     [request],
   );
   const readEarly = useCallback(
     (name: string, id: string) => {
+      if (!["run", "finding", "agent"].includes(name)) return;
       for (const path of routeReads(name, id))
         earlyReads.start(path, () => requestNow(path));
       // The page's code starts with its reads. Showing a part reports a
       // failed load.
       void Promise.resolve(detailParts()).catch(() => undefined);
-      if (name === "finding") {
-        void loadRepairs().catch(() => undefined);
-        void loadLinear().catch(() => undefined);
-      }
+      if (name !== "run") void loadRepairs().catch(() => undefined);
+      if (name === "finding") void loadLinear().catch(() => undefined);
     },
     [routeReads, earlyReads, requestNow],
   );
   const readEarlyRef = useRef(readEarly);
   readEarlyRef.current = readEarly;
-  // Resting the pointer on a link to a run or a finding, moving keyboard focus
-  // to one, or pressing it starts that page's reads, so it opens without
-  // waiting. A read is used once, within 10 seconds; the open page then checks
-  // for newer changes as usual.
+  // Resting the pointer on a link to a run, a finding or an agent, moving
+  // keyboard focus to one, or pressing it starts that page's reads and code, so
+  // it opens without waiting. A read is used once, within 10 seconds; the open
+  // page then checks for newer changes as usual.
   useEffect(() => {
     let timer: number | undefined;
     const target = (event: Event) => {
       const [, name, id] =
         (event.target instanceof Element
           ? event.target
-              .closest('a[href^="#run/"], a[href^="#finding/"]')
+              .closest(
+                'a[href^="#run/"], a[href^="#finding/"], a[href^="#agent/"]',
+              )
               ?.getAttribute("href")
-              ?.match(/^#(run|finding)\/([\w-]+)$/)
+              ?.match(/^#(run|finding|agent)\/([\w-]+)$/)
           : undefined) ?? [];
       // A click can focus the link and use its reads before this fires.
       const current = routeRef.current;
