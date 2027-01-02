@@ -164,6 +164,92 @@ try {
     assert.deepEqual(report.findings, []);
     await page.close();
   }
+  // The Agents and Runs lists are read once someone uses the page, so a
+  // first visit to either shows without waiting. An untouched or hidden tab
+  // reads nothing, and visiting does not read a list again.
+  {
+    const early = await browser.newPage({
+      viewport: { width: 1440, height: 900 },
+      reducedMotion: "reduce",
+    });
+    const kinds: string[] = [];
+    early.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/api/history/search")
+        kinds.push(request.postDataJSON().kind);
+    });
+    await early.goto(`${app.origin}/#usage`);
+    await early.locator("main h1").first().waitFor();
+    await early.waitForLoadState("networkidle");
+    await early.waitForTimeout(500);
+    const untouched = kinds.length;
+    const visibility = (state: string) =>
+      early.evaluate((value) => {
+        Object.defineProperty(document, "visibilityState", {
+          configurable: true,
+          get: () => value,
+        });
+      }, state);
+    await visibility("hidden");
+    await early.mouse.move(700, 450);
+    await early.waitForTimeout(500);
+    const hidden = kinds.length;
+    await visibility("visible");
+    const lists = Promise.all(
+      ["agent", "run"].map((kind) =>
+        early.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname === "/api/history/search" &&
+            response.request().postDataJSON().kind === kind,
+          { timeout: 5000 },
+        ),
+      ),
+    );
+    await early.mouse.move(710, 460);
+    await lists;
+    await early.waitForLoadState("networkidle");
+    // From here the server does not answer a list until both have shown.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await early.route("**/api/history/search", async (route) => {
+      await held;
+      await route.continue().catch(() => undefined);
+    });
+    const shows = (text: string) =>
+      early
+        .locator("main")
+        .getByText(text, { exact: true })
+        .first()
+        .waitFor({ timeout: 3000 })
+        .then(
+          () => true,
+          () => false,
+        );
+    const side = early.getByRole("complementary");
+    await side.getByRole("link", { name: "Agents", exact: true }).click();
+    const agents = await shows("Checkout");
+    await side.getByRole("link", { name: "Runs", exact: true }).click();
+    const runs = await shows("Page 1");
+    release();
+    await early.waitForLoadState("networkidle");
+    const receipt = {
+      case: "early lists",
+      untouched,
+      hidden,
+      agents,
+      runs,
+      reads: [...kinds].sort(),
+    };
+    receipts.push(receipt);
+    assert.deepEqual(receipt, {
+      case: "early lists",
+      untouched: 0,
+      hidden: 0,
+      agents: true,
+      runs: true,
+      reads: ["agent", "run"],
+    });
+    await early.close();
+  }
   // A later change recovers the visible page after a failed background read.
   {
     const runs = await browser.newPage({
@@ -220,6 +306,9 @@ try {
     const cursors: string[] = [];
     let fail = true;
     await runs.route("**/api/history/search", async (route) => {
+      // The first click also lets the Agents list be read ahead of a visit.
+      if (route.request().postDataJSON().kind !== "run")
+        return route.continue();
       cursors.push(route.request().postDataJSON().cursor);
       if (!fail) return route.continue();
       await held;
@@ -230,7 +319,12 @@ try {
     });
     try {
       const read = () =>
-        runs.waitForRequest("**/api/history/search", { timeout: 5000 });
+        runs.waitForRequest(
+          (request) =>
+            new URL(request.url()).pathname === "/api/history/search" &&
+            request.postDataJSON().kind === "run",
+          { timeout: 5000 },
+        );
       await Promise.all([read(), next.click()]);
       if (replace) {
         await runs.clock.runFor(8500);
@@ -248,9 +342,12 @@ try {
         .locator(".sidebar-projects")
         .getByText(name, { exact: true })
         .waitFor();
-      const failed = runs.waitForResponse("**/api/history/search", {
-        timeout: 5000,
-      });
+      const failed = runs.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === "/api/history/search" &&
+          response.request().postDataJSON().kind === "run",
+        { timeout: 5000 },
+      );
       release();
       assert.equal((await failed).status(), 503);
       const retryPage = runs.getByRole("button", { name: "Retry history" });
@@ -275,7 +372,7 @@ try {
   for (const receipt of receipts)
     if (receipt.case === "typing")
       assert.deepEqual(receipt.queries, ["Checkout"]);
-    else assert.equal(receipt.requests, 1);
+    else if (receipt.case !== "early lists") assert.equal(receipt.requests, 1);
 } finally {
   await browser.close();
   await app.close();

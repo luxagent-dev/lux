@@ -99,7 +99,12 @@ import {
   nextAgentRun,
   type AgentListOrder,
 } from "./agent-table.tsx";
-import { HistoryProvider, PagedHistory, HistorySelect } from "./history.tsx";
+import {
+  HistoryProvider,
+  PagedHistory,
+  HistorySelect,
+  useEarlyHistory,
+} from "./history.tsx";
 
 import {
   MODELS,
@@ -3191,6 +3196,7 @@ export function Dashboard({
               </div>
             ) : null}
             <div id="content">
+              {starting ? null : <EarlyPages {...viewProps} />}
               <DeferredContent
                 key={route.name}
                 suspend={!["agents", "runs"].includes(route.name)}
@@ -5238,13 +5244,7 @@ function AgentsView({
           resetOnRevision
           revision={state.revision}
           request={request}
-          query={{
-            search,
-            projectId: projectFilter || undefined,
-            agentStatus: agentView,
-            agentSort: sort,
-            agentGroup: grouped ? "status" : undefined,
-          }}
+          query={agentsQuery(search, projectFilter, agentView, agentSort)}
           empty={noMatches}
         >
           {(items, page) => list(items, page.groupCounts)}
@@ -6477,6 +6477,113 @@ function RunFilters({
   );
 }
 
+// The lists that the Agents and Runs pages ask for. A read made before either
+// page opens asks for the same ones.
+function agentsQuery(
+  search: string,
+  projectFilter: string,
+  agentView: AgentStatus,
+  agentSort: AgentListOrder,
+) {
+  const grouped = agentSort === "status";
+  return {
+    search,
+    projectId: projectFilter || undefined,
+    agentStatus: agentView,
+    agentSort: grouped ? "custom" : agentSort,
+    agentGroup: grouped ? "status" : undefined,
+  };
+}
+function runsQuery(
+  search: string,
+  projectFilter: string,
+  runFilters: RunHistoryFilters,
+) {
+  return {
+    search,
+    projectId: projectFilter || undefined,
+    ...runBounds(runFilters),
+  };
+}
+
+// The first inputs that show someone is using the page.
+const FIRST_INPUTS = [
+  "pointermove",
+  "pointerdown",
+  "keydown",
+  "touchstart",
+  "wheel",
+] as const;
+
+/**
+ * Reads what the Agents and Runs pages show first, so the first visit to
+ * either does not wait for the server. It starts once someone uses the page
+ * and the browser has nothing else to do: never on a hidden or untouched tab,
+ * never before the first page has loaded, and once for each list.
+ */
+function EarlyPages({
+  state,
+  request,
+  search,
+  projectFilter,
+  agentView,
+  agentSort,
+  runFilters,
+}: Pick<
+  Parameters<typeof WorkspaceView>[0],
+  | "state"
+  | "request"
+  | "search"
+  | "projectFilter"
+  | "agentView"
+  | "agentSort"
+  | "runFilters"
+>) {
+  const readList = useEarlyHistory(request, state.revision);
+  // As the lists would be asked for now, whenever the read starts.
+  const read = useRef<() => Promise<unknown>>(undefined);
+  read.current = () =>
+    Promise.all([
+      state.agents.length
+        ? readList(
+            "agent",
+            agentsQuery(search, projectFilter, agentView, agentSort),
+          )
+        : undefined,
+      readList("run", runsQuery(search, projectFilter, runFilters)),
+    ]);
+  // Smaller workspaces hold both lists already.
+  const wanted = Boolean(state.bounded) && state.role !== "billing";
+  useEffect(() => {
+    if (!wanted) return;
+    let waiting: number | undefined;
+    const start = () => {
+      if (document.visibilityState !== "visible" || waiting !== undefined)
+        return;
+      stop();
+      waiting = window.setTimeout(
+        () =>
+          (window.requestIdleCallback ?? window.setTimeout)(
+            () => void read.current?.().catch(() => undefined),
+          ),
+        // After what the first input itself asked for.
+        50,
+      );
+    };
+    const stop = () => {
+      for (const name of FIRST_INPUTS)
+        removeEventListener(name, start, { capture: true });
+    };
+    for (const name of FIRST_INPUTS)
+      addEventListener(name, start, { passive: true, capture: true });
+    return () => {
+      stop();
+      window.clearTimeout(waiting);
+    };
+  }, [wanted, request]);
+  return null;
+}
+
 function runName(run: RunSummary, titles: Map<string, string>) {
   const finding = run.repairFindingId ?? run.fixCheck?.findingId;
   return run.findingTitle || (finding && titles.get(finding)) || run.agentName;
@@ -6507,11 +6614,7 @@ function RunsView(props: Parameters<typeof WorkspaceView>[0]) {
           refreshTarget={props.refreshSlot}
           revision={props.state.revision}
           request={props.request}
-          query={{
-            search: props.search,
-            projectId: props.projectFilter || undefined,
-            ...filters,
-          }}
+          query={runsQuery(props.search, props.projectFilter, props.runFilters)}
           empty={empty}
         >
           {(runs) => <RunList runs={runs} state={props.state} />}

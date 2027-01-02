@@ -81,6 +81,53 @@ export function useHistoryRequest(request: RequestFn, revision?: string) {
   );
 }
 
+// The list a query asks for. Its first page is kept and requested under this.
+const pageKey = (
+  kind: string,
+  query: Record<string, unknown>,
+  search: string,
+) =>
+  JSON.stringify({
+    kind,
+    ...query,
+    ...(typeof query.search === "string" ? { search } : {}),
+  });
+const PAGE_SIZE = 25;
+const PAGES_KEPT = 20;
+
+/**
+ * Reads a list's first page before anyone opens the list, so it shows at once
+ * when they do. A list that is already kept is not read again. The answer is
+ * the page, or nothing when the list was kept.
+ */
+export function useEarlyHistory(request: RequestFn, revision?: string) {
+  const { pages: cache } = useContext(HistoryContext);
+  const requestPage = useHistoryRequest(request, revision);
+  return useCallback(
+    async <T,>(kind: string, query: Record<string, unknown>) => {
+      const key = pageKey(
+        kind,
+        query,
+        typeof query.search === "string" ? query.search : "",
+      );
+      if (cache.has(key)) return;
+      const result = await requestPage<T>({
+        kind,
+        ...JSON.parse(key),
+        pageSize: PAGE_SIZE,
+        cursor: undefined,
+      });
+      // The list may have opened, and read a later page, in the meantime.
+      if (!cache.has(key)) {
+        cache.set(key, { number: 1, cursor: undefined, result, revision });
+        if (cache.size > PAGES_KEPT) cache.delete(cache.keys().next().value!);
+      }
+      return result;
+    },
+    [cache, requestPage, revision],
+  );
+}
+
 export function PagedHistory<T>({
   kind,
   request,
@@ -114,11 +161,7 @@ export function PagedHistory<T>({
     const timer = window.setTimeout(() => setSettledSearch(search), 150);
     return () => window.clearTimeout(timer);
   }, [search]);
-  const key = JSON.stringify({
-    kind,
-    ...query,
-    ...(typeof query.search === "string" ? { search: settledSearch } : {}),
-  });
+  const key = pageKey(kind, query, settledSearch);
   const [saved, setSaved] = useState<Saved | undefined>(() => cache.get(key));
   const [pendingRequest, setPendingRequest] = useState(0);
   const pending = pendingRequest !== 0;
@@ -139,7 +182,7 @@ export function PagedHistory<T>({
         {
           kind,
           ...JSON.parse(key),
-          pageSize: 25,
+          pageSize: PAGE_SIZE,
           cursor,
         },
         retry,
@@ -148,7 +191,7 @@ export function PagedHistory<T>({
       const next = { number, cursor, result, revision };
       cache.delete(key);
       cache.set(key, next);
-      if (cache.size > 20) cache.delete(cache.keys().next().value!);
+      if (cache.size > PAGES_KEPT) cache.delete(cache.keys().next().value!);
       setSaved(next);
     } catch (cause) {
       if (current === sequence.current)
