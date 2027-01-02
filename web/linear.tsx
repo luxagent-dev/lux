@@ -1,4 +1,5 @@
 "use client";
+import { linearContextPath } from "./early-reads.ts";
 import { Handoff, Options } from "./direct-connection";
 
 import { RoutedIssue } from "./routed-issue.tsx";
@@ -231,7 +232,7 @@ export function LinearFindingAction({
   // reports a failure only after the user asks for an issue.
   useEffect(() => {
     let active = true;
-    void request<Context>(`/api/findings/${finding.id}/linear/context`)
+    void request<Context>(linearContextPath(finding.id))
       .then((value) => {
         if (active) setContext(value);
       })

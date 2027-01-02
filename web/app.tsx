@@ -36,6 +36,15 @@ import {
   runEntry,
 } from "./address.ts";
 import { findingHref } from "./finding-address.ts";
+import {
+  EarlyReads,
+  findingPath,
+  findingReads,
+  readsOnly,
+  rememberedFinding,
+  runPath,
+  runResultsPath,
+} from "./early-reads.ts";
 import { readFindingTeam } from "./finding-team.ts";
 import { NewRunMenu } from "./new-run-menu.tsx";
 import {
@@ -593,9 +602,6 @@ if (typeof window !== "undefined") {
     void Promise.resolve(pageCode[page]!()).catch(() => undefined);
 }
 
-// How long a run read started from a resting pointer stays usable.
-const RUN_PRELOAD_MS = 10000;
-
 // A section's code starts loading when someone points at or focuses its
 // link, so it is usually ready by the click. A failed early load is ignored
 // here; opening the section reports it as before.
@@ -889,7 +895,7 @@ export function Dashboard({
   }, []);
   const queueFindingUpdatedAt = useRef(0);
 
-  const request = useCallback<RequestFn>(
+  const requestNow = useCallback<RequestFn>(
     async <T,>(
       path: string,
       method = "GET",
@@ -981,6 +987,27 @@ export function Dashboard({
     },
     [selectedOwner, signingOut],
   );
+  // Reads started ahead of their page belong to one sign-in and workspace.
+  const earlyReads = useMemo(() => new EarlyReads(), [requestNow]);
+  const request = useCallback<RequestFn>(
+    <T,>(
+      path: string,
+      method = "GET",
+      data?: unknown,
+      headers?: Record<string, string>,
+      signal?: AbortSignal,
+    ) => {
+      if (method === "GET" && !headers && !signal) {
+        const read = earlyReads.take<T>(path);
+        if (read)
+          return read.then((value) =>
+            value === undefined ? requestNow<T>(path) : value,
+          );
+      } else if (!readsOnly(method, path)) earlyReads.clear();
+      return requestNow<T>(path, method, data, headers, signal);
+    },
+    [requestNow, earlyReads],
+  );
   const {
     list: workspaces,
     error: workspaceError,
@@ -999,47 +1026,79 @@ export function Dashboard({
       );
   }, [workspaces, resolveAddress, request, selectedOwner, selectedSlug]);
 
-  // Resting the pointer on a run link, or moving keyboard focus to one, starts
-  // reading that run so it opens without waiting. A read is used once, within
-  // 10 seconds; the open run page then checks for newer changes as usual.
-  const runPreloads = useRef(
-    new Map<string, { at: number; read: Promise<Detail | undefined> }>(),
+  // What a page reads when it opens, as far as its link can tell.
+  const routeReads = useCallback(
+    (name: string, id: string) =>
+      name === "run"
+        ? [runPath(id)]
+        : name === "finding"
+          ? findingReads(id, rememberedFinding(request, id))
+          : [],
+    [request],
   );
+  const readEarly = useCallback(
+    (name: string, id: string) => {
+      for (const path of routeReads(name, id))
+        earlyReads.start(path, () => requestNow(path));
+    },
+    [routeReads, earlyReads, requestNow],
+  );
+  const readEarlyRef = useRef(readEarly);
+  readEarlyRef.current = readEarly;
+  // Resting the pointer on a link to a run or a finding, moving keyboard focus
+  // to one, or pressing it starts that page's reads, so it opens without
+  // waiting. A read is used once, within 10 seconds; the open page then checks
+  // for newer changes as usual.
   useEffect(() => {
     let timer: number | undefined;
+    const target = (event: Event) => {
+      const [, name, id] =
+        (event.target instanceof Element
+          ? event.target
+              .closest('a[href^="#run/"], a[href^="#finding/"]')
+              ?.getAttribute("href")
+              ?.match(/^#(run|finding)\/([\w-]+)$/)
+          : undefined) ?? [];
+      // A click can focus the link and use its reads before this fires.
+      const current = routeRef.current;
+      return name &&
+        id &&
+        !(current.name === name && "id" in current && current.id === id)
+        ? ([name, id] as const)
+        : undefined;
+    };
     const rest = (event: Event) => {
       window.clearTimeout(timer);
-      const id =
-        event.target instanceof Element
-          ? event.target
-              .closest('a[href^="#run/"]')
-              ?.getAttribute("href")
-              ?.slice("#run/".length)
-          : undefined;
-      if (!id || !/^[\w-]+$/.test(id)) return;
+      const link = target(event);
+      if (!link) return;
       timer = window.setTimeout(() => {
-        // A click can focus the link and consume its preload before this fires.
         const current = routeRef.current;
-        if (current.name === "run" && current.id === id) return;
-        const saved = runPreloads.current;
-        const existing = saved.get(id);
-        if (existing && Date.now() - existing.at < RUN_PRELOAD_MS) return;
-        saved.delete(id);
-        saved.set(id, {
-          at: Date.now(),
-          read: request<Detail>(`/api/runs/${id}`).catch(() => undefined),
-        });
-        if (saved.size > 10) saved.delete(saved.keys().next().value!);
+        if (
+          current.name === link[0] &&
+          "id" in current &&
+          current.id === link[1]
+        )
+          return;
+        readEarly(...link);
       }, 100);
+    };
+    // A mouse button goes down some time before the click it becomes. A
+    // finger goes down to scroll as well, so it waits for the click.
+    const press = (event: PointerEvent) => {
+      if (event.pointerType !== "mouse" || event.button !== 0) return;
+      const link = target(event);
+      if (link) readEarly(...link);
     };
     document.addEventListener("pointerover", rest);
     document.addEventListener("focusin", rest);
+    document.addEventListener("pointerdown", press);
     return () => {
       window.clearTimeout(timer);
       document.removeEventListener("pointerover", rest);
       document.removeEventListener("focusin", rest);
+      document.removeEventListener("pointerdown", press);
     };
-  }, [request]);
+  }, [readEarly]);
 
   const refresh = useCallback(
     (
@@ -1058,19 +1117,10 @@ export function Dashboard({
         // their results below. The agent's project comes from the loaded workspace;
         // an agent the workspace does not list yet reads its project after.
         const readsRoute = !stateOnly && routeRef.current === route;
-        const preloaded =
-          readsRoute && route.name === "run"
-            ? runPreloads.current.get(route.id)
-            : undefined;
-        if (route.name === "run") runPreloads.current.delete(route.id);
+        // A read started from the run's or finding's link is used here.
         const runRead =
           readsRoute && route.name === "run"
-            ? preloaded && Date.now() - preloaded.at < RUN_PRELOAD_MS
-              ? preloaded.read.then(
-                  (detail) =>
-                    detail ?? request<Detail>(`/api/runs/${route.id}`),
-                )
-              : request<Detail>(`/api/runs/${route.id}`)
+            ? request<Detail>(runPath(route.id))
             : undefined;
         const agentRead =
           readsRoute && route.name === "agent"
@@ -1094,7 +1144,7 @@ export function Dashboard({
             !queueFindingRef.current ||
             queueFindingRef.current.finding.id !== route.id ||
             Date.now() - queueFindingUpdatedAt.current >= 30000)
-            ? request<FindingQueueDetail>(`/api/findings/${route.id}/queue`)
+            ? request<FindingQueueDetail>(findingPath(route.id))
             : undefined;
         // A failed workspace read reports first; these reads are not lost.
         for (const read of [runRead, agentRead, projectRead, findingRead])
@@ -1387,6 +1437,14 @@ export function Dashboard({
       }
       syncedPage = currentPage();
       const next = routeFromLocation(window.location);
+      // The page's reads start with the address, not after the reads of the
+      // page before it.
+      const last = routeRef.current;
+      if (
+        "id" in next &&
+        !(last.name === next.name && "id" in last && last.id === next.id)
+      )
+        readEarlyRef.current(next.name, next.id);
       const saved = rememberRoute(next);
       if (!["findings", "finding", "logs"].includes(next.name))
         forgetFindingView();
@@ -7016,7 +7074,7 @@ function FindingView({
   useEffect(() => {
     let current = true;
     setEvidenceState({ state: "loading" });
-    void request<RunResults>(`/api/runs/${finding.runId}?view=results`)
+    void request<RunResults>(runResultsPath(finding.runId))
       .then((detail) => {
         if (current) setEvidenceState({ state: "ready", detail });
       })

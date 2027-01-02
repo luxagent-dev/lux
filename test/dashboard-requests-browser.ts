@@ -327,6 +327,69 @@ try {
       await overlapPage.close();
     }
   }
+  // A finding opened from its list reads its evidence with the finding, not
+  // after it, and each address is read once.
+  const togetherPage = await browser.newPage({
+    viewport: { width: 1440, height: 960 },
+    reducedMotion: "reduce",
+  });
+  try {
+    await togetherPage.goto(`${app.origin}/#findings`);
+    const row = togetherPage
+      .locator(`main a[href="#finding/${finding.id}"]`)
+      .first();
+    await row.waitFor();
+    await togetherPage.waitForLoadState("networkidle");
+    const parts = [
+      `/api/findings/${finding.id}/queue`,
+      `/api/runs/${run.id}?view=results`,
+      `/api/runs/${run.id}/logs?findingId=${finding.id}&limit=8`,
+    ];
+    const asked: string[] = [];
+    togetherPage.on("request", (request) => {
+      const url = new URL(request.url());
+      if (parts.includes(url.pathname + url.search))
+        asked.push(url.pathname + url.search);
+    });
+    let releaseFinding!: () => void;
+    const release = new Promise<void>((resolve) => (releaseFinding = resolve));
+    await togetherPage.route(`**${parts[0]}`, async (route) => {
+      await release;
+      await route.continue();
+    });
+    const evidence = Promise.all(
+      parts
+        .slice(1)
+        .map((part) =>
+          togetherPage.waitForRequest(
+            (request) => request.url().endsWith(part),
+            { timeout: 5000 },
+          ),
+        ),
+    ).then(
+      () => true,
+      () => false,
+    );
+    await row.click();
+    const startedWithFinding = await evidence;
+    releaseFinding();
+    await togetherPage.locator("h1[data-finding-title]").waitFor();
+    await togetherPage.getByText("Steps to reproduce").first().waitFor();
+    await togetherPage.waitForLoadState("networkidle");
+    receipts.push({
+      case: "finding reads together",
+      startedWithFinding,
+      asked,
+    });
+    await writeFile(
+      `${output}/receipt.json`,
+      JSON.stringify(receipts, null, 2),
+    );
+    assert.equal(startedWithFinding, true);
+    assert.deepEqual([...asked].sort(), [...parts].sort());
+  } finally {
+    await togetherPage.close();
+  }
   // Resting the pointer on a run link reads the run once, and opening it
   // soon after uses that read. Passing over a link quickly reads nothing.
   const preloadPage = await browser.newPage({

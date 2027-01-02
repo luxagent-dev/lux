@@ -1,3 +1,4 @@
+import { repairsPath } from "./early-reads.ts";
 import { RepairApproval } from "./repair-approval.tsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { readFailure, transientRead } from "./read-error.tsx";
@@ -111,7 +112,7 @@ export function Repairs({
     const version = ++loadVersion.current;
     loads.current++;
     try {
-      const value = await request<Status>(`/api/projects/${projectId}/repairs`);
+      const value = await request<Status>(repairsPath(projectId));
       if (scope !== generation.current || version !== loadVersion.current)
         return;
       setStatus(value);

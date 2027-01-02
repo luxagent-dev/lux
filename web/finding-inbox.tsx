@@ -1,3 +1,4 @@
+import { rememberFindings } from "./early-reads.ts";
 import { Readout } from "./uiarc/animated-counter/animated-counter";
 import ArcButton from "./uiarc/button/button";
 import {
@@ -745,6 +746,8 @@ export function FindingInbox({
           const since = [...readTimes.current]
             .filter(([, time]) => time > started)
             .map(([id]) => id);
+          // A finding opened from here can start its reads with the click.
+          rememberFindings(request, value.items, workspaceOwner);
           setQueue(markRead(value, new Set(since)));
         })
         .catch((cause) => {

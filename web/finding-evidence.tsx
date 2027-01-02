@@ -1,3 +1,4 @@
+import { findingLogPath } from "./early-reads.ts";
 import { workspaceApi } from "./workspace-api.ts";
 import { useEffect, useState } from "react";
 import { Link } from "@cloudflare/kumo/components/link";
@@ -183,8 +184,6 @@ export function EvidenceGallery({
   );
 }
 
-const LOG_ROWS = 8;
-
 /** The records a finding cites, one quiet line each. A row opens its record. */
 export function FindingLog({
   finding,
@@ -202,9 +201,7 @@ export function FindingLog({
     const load = async () => {
       setError("");
       try {
-        const next = await request<RunLogPage>(
-          `/api/runs/${runId}/logs?findingId=${id}&limit=${LOG_ROWS}`,
-        );
+        const next = await request<RunLogPage>(findingLogPath(runId, id));
         if (live) setPage(next);
       } catch (cause) {
         if (live)
