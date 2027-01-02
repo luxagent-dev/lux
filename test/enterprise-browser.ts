@@ -1,7 +1,7 @@
 import { openSetting } from "./settings-page.ts";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium } from "playwright";
-import type { Locator, Page } from "playwright";
+import type { Locator, Page, Route } from "playwright";
 import { createLux } from "./local-server.ts";
 import { checkPage } from "./ui-audit.ts";
 import { reviewUnmeasuredContrast } from "./ui-contrast.ts";
@@ -55,7 +55,19 @@ export async function enterpriseBrowser(
       ]);
       const page = await context.newPage();
       // Every tab of this browser is signed in, as a real one would be.
+      // A read still on its way when a test closes its tab has nobody left
+      // to answer.
+      let closed = false;
+      context.on("close", () => (closed = true));
+      page.on("close", () => (closed = true));
       await context.route("**/api/**", async (route) => {
+        try {
+          await answer(route);
+        } catch (error) {
+          if (!closed) throw error;
+        }
+      });
+      async function answer(route: Route) {
         const incoming = route.request();
         const url = new URL(incoming.url());
         const result = await fixture.call(
@@ -76,7 +88,7 @@ export async function enterpriseBrowser(
               ? result.data
               : JSON.stringify(result.data),
         });
-      });
+      }
       await page.goto(app.origin);
       return { context, page };
     },
