@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  rmSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dependencyPlan, testInventory } from "./ci-plan.mjs";
 
@@ -13,6 +20,9 @@ const limitSeconds =
   process.env.RUNNER_ENVIRONMENT === "self-hosted"
     ? dev.selfHostedMaximumSeconds
     : dev.maximumSeconds;
+const coverage = "test-results/coverage/lcov.info";
+const summary = process.env.GITHUB_STEP_SUMMARY;
+rmSync(coverage, { force: true });
 const started = performance.now();
 const receipt = { state: "planning", sourceSha: null, base: null, files: [] };
 const git = (...args) =>
@@ -70,7 +80,15 @@ try {
           : "--concurrency=3",
         ...files,
       ],
-      { stdio: "inherit", timeout: limitSeconds * 1000 },
+      {
+        env: {
+          ...process.env,
+          GITHUB_STEP_SUMMARY: undefined,
+          LUX_FEEDBACK_COVERAGE: "1",
+        },
+        stdio: "inherit",
+        timeout: limitSeconds * 1000,
+      },
     );
     assert.notEqual(
       result.error?.code,
@@ -86,6 +104,27 @@ try {
   console.error(error.message);
   process.exitCode = 1;
 } finally {
+  if (summary) {
+    try {
+      const report = existsSync(coverage) ? readFileSync(coverage, "utf8") : "";
+      const total = (field) =>
+        [...report.matchAll(new RegExp("^" + field + ":(\\d+)", "gm"))].reduce(
+          (sum, match) => sum + Number(match[1]),
+          0,
+        );
+      const lines = total("LF");
+      const hits = total("LH");
+      const result = lines
+        ? `${hits} of ${lines} lines covered (${((100 * hits) / lines).toFixed(1)}%). Download lcov.info from the ci-feedback artifact.`
+        : "No line coverage data.";
+      appendFileSync(
+        summary,
+        `### Affected Bun tests (${receipt.state})\n\n${result} Only files loaded by these tests count. Node and browser tests are excluded.\n`,
+      );
+    } catch (error) {
+      console.warn("Could not summarize coverage", error);
+    }
+  }
   mkdirSync("test-results", { recursive: true });
   writeFileSync(
     "test-results/ci-feedback.json",
