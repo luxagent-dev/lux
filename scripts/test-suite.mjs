@@ -369,10 +369,12 @@ const bothRunners = bunFiles.length > 0 && nodeFiles.length > 0;
 // Bun picks its own file order, so a long file can start last and leave the
 // machine waiting for it alone. The long files are less than half of the work and
 // get half of the workers, so they end first. The few Node files end long before.
+// Each Bun run replaces the coverage report, so a run with coverage stays whole.
 const longFiles = bunFiles.filter((file) => executionDurations[file] >= 15_000);
 const longWorkers = Math.floor(concurrency / 2);
 const bunGroups =
   isolated &&
+  environment.LUX_FEEDBACK_COVERAGE !== "1" &&
   longWorkers > 0 &&
   longFiles.length > 0 &&
   longFiles.length < bunFiles.length
