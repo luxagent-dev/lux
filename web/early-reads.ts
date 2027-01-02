@@ -42,6 +42,29 @@ export class EarlyReads {
   }
 }
 
+const PAGES_KEPT = 40;
+
+/**
+ * The runs and findings a person has opened, as last read. Going back to one
+ * shows it at once while it is read again. A change forgets them all, since it
+ * can alter any of them.
+ */
+export class KeptPages {
+  private pages = new Map<string, unknown>();
+  get<T>(path: string) {
+    return this.pages.get(path) as T | undefined;
+  }
+  set(path: string, value: unknown) {
+    this.pages.delete(path);
+    this.pages.set(path, value);
+    if (this.pages.size > PAGES_KEPT)
+      this.pages.delete(this.pages.keys().next().value!);
+  }
+  clear() {
+    this.pages.clear();
+  }
+}
+
 /**
  * Whether a request only reads. Searches are sent as POST, and saving that a
  * finding was read changes nothing these pages show.

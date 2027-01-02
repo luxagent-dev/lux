@@ -38,6 +38,7 @@ import {
 import { findingHref } from "./finding-address.ts";
 import {
   EarlyReads,
+  KeptPages,
   findingPath,
   findingReads,
   readsOnly,
@@ -989,6 +990,7 @@ export function Dashboard({
   );
   // Reads started ahead of their page belong to one sign-in and workspace.
   const earlyReads = useMemo(() => new EarlyReads(), [requestNow]);
+  const keptPages = useMemo(() => new KeptPages(), [requestNow]);
   const request = useCallback<RequestFn>(
     <T,>(
       path: string,
@@ -1003,10 +1005,13 @@ export function Dashboard({
           return read.then((value) =>
             value === undefined ? requestNow<T>(path) : value,
           );
-      } else if (!readsOnly(method, path)) earlyReads.clear();
+      } else if (!readsOnly(method, path)) {
+        earlyReads.clear();
+        keptPages.clear();
+      }
       return requestNow<T>(path, method, data, headers, signal);
     },
-    [requestNow, earlyReads],
+    [requestNow, earlyReads, keptPages],
   );
   const {
     list: workspaces,
@@ -1218,6 +1223,7 @@ export function Dashboard({
               }
               if (routeRef.current !== route) return;
               setDetailError(undefined);
+              keptPages.set(findingPath(route.id), value);
               queueFindingRef.current = value;
               setQueueFinding(value);
               queueFindingUpdatedAt.current = Date.now();
@@ -1237,6 +1243,7 @@ export function Dashboard({
                   value: nextDetail.revision || "",
                 };
                 setDetailError(undefined);
+                keptPages.set(runPath(route.id), nextDetail);
                 setDetail(nextDetail);
               } catch (cause) {
                 // A loaded run stays on screen with a notice. A first load that
@@ -1265,8 +1272,55 @@ export function Dashboard({
         if (loading.current === next) loading.current = undefined;
       });
     },
-    [request, route],
+    [request, route, keptPages],
   );
+  // A run or finding shows as soon as it is known: at once when it was open
+  // before, and otherwise when its own read answers. The read of the
+  // workspace, and of the page before, can take longer. refresh() still reads
+  // it, which replaces a kept copy with the current one.
+  const showEarly = useCallback(() => {
+    if (route.name === "finding") {
+      const path = findingPath(route.id);
+      const show = (value: FindingQueueDetail | undefined, readAt: number) => {
+        if (
+          !value ||
+          routeRef.current !== route ||
+          // refresh() has already shown what it read.
+          (queueFindingRef.current?.finding.id === route.id &&
+            queueFindingUpdatedAt.current)
+        )
+          return;
+        if (readAt) keptPages.set(path, value);
+        setDetailError(undefined);
+        queueFindingRef.current = value;
+        setQueueFinding(value);
+        queueFindingUpdatedAt.current = readAt;
+      };
+      if (queueFindingRef.current?.finding.id !== route.id)
+        show(keptPages.get(path), 0);
+      void earlyReads
+        .peek<FindingQueueDetail>(path)
+        ?.then((value) => show(value, Date.now()));
+    }
+    if (route.name === "run") {
+      const path = runPath(route.id);
+      const show = (value: Detail | undefined) => {
+        if (
+          !value ||
+          routeRef.current !== route ||
+          runRevision.current?.id === route.id
+        )
+          return;
+        setDetailError(undefined);
+        setDetail(value);
+      };
+      if (detailRef.current?.run.id !== route.id) show(keptPages.get(path));
+      void earlyReads.peek<Detail>(path)?.then((value) => {
+        if (value) keptPages.set(path, value);
+        show(value);
+      });
+    }
+  }, [route, earlyReads, keptPages]);
 
   const [queueJoin, setQueueJoin] = useState<"pending" | "retry">();
   // Search and Reviews replace the address while a join is in progress.
@@ -1479,6 +1533,7 @@ export function Dashboard({
   useEffect(() => {
     // The page in the address is not known yet.
     if (starting) return;
+    showEarly();
     if (initialRead.current) {
       initialRead.current = false;
       const { name } = routeRef.current;
@@ -1492,7 +1547,7 @@ export function Dashboard({
     }
     // Navigation only needs the workspace when it changed.
     void refresh(false, false, true);
-  }, [refresh, starting]);
+  }, [refresh, starting, showEarly]);
 
   useEffect(() => {
     const poll = () => {
