@@ -1,3 +1,4 @@
+import { keptPagesOf, rememberFindings } from "./early-reads.ts";
 import { Readout } from "./uiarc/animated-counter/animated-counter";
 import ArcButton from "./uiarc/button/button";
 import {
@@ -270,6 +271,12 @@ export function FindingInbox({
     { userId: string; email: string; role: string }[]
   >([]);
   const [queue, setQueue] = useState<FindingQueue>();
+  // The request that the list on screen answers, to keep it under.
+  const shownList = useRef("");
+  useEffect(() => {
+    if (queue && shownList.current)
+      keptPagesOf(request).set(shownList.current, queue);
+  }, [queue, request]);
   const [filters, setFilters] = useState<Filters>(() => ({
     ...noFilters,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -715,6 +722,20 @@ export function FindingInbox({
   useEffect(() => {
     if (!workspaceOwner || !locationReady || locationError) return;
     const attempt = ++sequence.current;
+    // Coming back to a list shows it as it was left, while it is read again.
+    const listKey =
+      "findings " +
+      JSON.stringify([
+        listQuery(search, projectId, filters, sort, status, workspaceOwner),
+        page,
+      ]);
+    if (!shownList.current) {
+      const kept = keptPagesOf(request).get<FindingQueue>(listKey);
+      if (kept) {
+        shownList.current = listKey;
+        setQueue(kept);
+      }
+    }
     const timer = window.setTimeout(() => {
       setLoading(true);
       setError("");
@@ -745,6 +766,9 @@ export function FindingInbox({
           const since = [...readTimes.current]
             .filter(([, time]) => time > started)
             .map(([id]) => id);
+          // A finding opened from here can start its reads with the click.
+          rememberFindings(request, value.items, workspaceOwner);
+          shownList.current = listKey;
           setQueue(markRead(value, new Set(since)));
         })
         .catch((cause) => {
@@ -868,6 +892,7 @@ export function FindingInbox({
   const unread = notifications.filter((n) => !n.readAt).length;
   const changeWorkspace = (owner: string) => {
     if (!owner || owner === workspaceOwner) return;
+    shownList.current = "";
     setQueue(undefined);
     setSelected([]);
     setSelecting(false);

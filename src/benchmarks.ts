@@ -33,6 +33,10 @@ import {
 
 const CATALOG = "__public_catalog__";
 
+// One change at a time, by a person or by Lux.
+export const benchmarkStore = (pool: Pool) =>
+  new PostgresStore("__benchmarks__", pool);
+
 // The workspaces a person belongs to. Opening a run still checks their role.
 const MEMBER_OF = `(r.owner=$1 OR EXISTS(SELECT FROM lux_workspace_members m
   JOIN lux_workspaces w ON w.owner=m.owner AND w.deleted_at IS NULL
@@ -176,7 +180,7 @@ export async function benchmarkAdmin(store: PostgresStore) {
   return role && role !== "viewer" ? person : null;
 }
 
-function eligibleInvestigation(run: Run) {
+export function eligibleInvestigation(run: Run) {
   return (
     run.investigation &&
     !run.investigation.private &&
@@ -227,7 +231,7 @@ async function openRun(store: PostgresStore, id: string) {
   return { workspace, run, repository: run.investigation.repository };
 }
 
-async function findingIds(workspace: PostgresStore, runId: string) {
+export async function findingIds(workspace: PostgresStore, runId: string) {
   const { rows } = await workspace.query(
     "SELECT id FROM lux_records WHERE owner=$1 AND kind='finding' AND data->>'runId'=$2",
     [workspace.owner, runId],
@@ -241,7 +245,11 @@ const estimate = async (workspace: PostgresStore, run: Run) => {
 };
 
 // The run, and the checks of its findings, which are runs of their own.
-async function costs(workspace: PostgresStore, run: Run, findings: string[]) {
+export async function costs(
+  workspace: PostgresStore,
+  run: Run,
+  findings: string[],
+) {
   const { rows } = await workspace.query(
     `SELECT data FROM lux_records WHERE owner=$1 AND kind='run'
       AND data->'nativeCheck'->>'findingId'=ANY($2)`,
@@ -261,6 +269,18 @@ async function costs(workspace: PostgresStore, run: Run, findings: string[]) {
     ),
   };
 }
+
+// The run's cost to save over row m, from a query parameter. An unknown cost
+// replaces a saved one only when the run did more work after that save, such
+// as a continuation nobody can price. Usage that is gone says nothing new, so
+// the saved cost stays.
+export const runCostSql = (cost: string) =>
+  `CASE WHEN ${cost}::bigint IS NOT NULL THEN ${cost}::bigint
+     WHEN EXISTS(SELECT FROM lux_model_usage u
+         WHERE u.owner=m.owner AND u.run_id=m.run_id AND u.updated_at>m.synced_at)
+       OR EXISTS(SELECT FROM lux_reservations v
+         WHERE v.owner=m.owner AND v.run_id=m.run_id AND v.settled_at>m.synced_at)
+     THEN NULL ELSE m.usd_micros END`;
 
 const described = publicPull.extend({
   base: publicPull.shape.base.extend({
@@ -403,8 +423,44 @@ async function readMark(store: PostgresStore, id: string) {
 }
 export type BenchmarkMark = Awaited<ReturnType<typeof readMark>>;
 
+// An in-flight claim predates this mark. Invalidate it so the old
+// response cannot put the pull back to sleep without checking its body.
+export async function wakeBenchmarkLinks(
+  benchmarks: PostgresStore,
+  owner: string,
+  id: string,
+  repository: string,
+) {
+  await benchmarks.query(
+    `UPDATE lux_outcome_pulls p SET lease=NULL,urgent=true,history_due=false,pull_etag=NULL,
+       due_at=CASE WHEN p.attempts>0 THEN p.due_at ELSE least(p.due_at,now()) END
+     FROM lux_outcome_publications l JOIN lux_benchmark_results b
+       ON b.run_id=l.discovery_run_id AND b.finding_id=l.finding_id
+     WHERE l.owner=$1 AND l.discovery_run_id=$2 AND p.owner=l.owner AND p.id=l.pull_id
+       AND p.github_id IS NOT NULL AND p.fix='lux' AND coalesce(p.current_repository,p.repository)=$3
+       AND b.pull_id IS NULL AND b.result<>'false_positive'`,
+    [owner, id, repository],
+  );
+}
+
+// Lux never adds back a run that a person removed.
+async function removeMark(store: PostgresStore, id: string) {
+  const { workspace } = await openRun(store, id);
+  const benchmarks = benchmarkStore(store.pool);
+  await benchmarks.transaction(async () => {
+    await benchmarks.query("DELETE FROM lux_benchmark_runs WHERE run_id=$1", [
+      id,
+    ]);
+    await benchmarks.query(
+      `INSERT INTO lux_benchmark_skips(run_id,owner,retry_at) VALUES($1,$2,'infinity')
+       ON CONFLICT(run_id) DO UPDATE SET retry_at='infinity'`,
+      [id, workspace.owner],
+    );
+  });
+}
+
 async function saveMark(store: PostgresStore, id: string, raw: unknown) {
-  const { results } = benchmarkMarkSchema.parse(raw);
+  const { results, shown } = benchmarkMarkSchema.parse(raw);
   const { workspace, run, repository } = await openRun(store, id);
   const findings = await findingIds(workspace, id);
   const chosen = results.map((item) => item.findingId);
@@ -426,6 +482,10 @@ async function saveMark(store: PostgresStore, id: string, raw: unknown) {
     `Every pull request has to be in ${repository}.`,
     400,
   );
+  // Read before the costs. A check that settles while GitHub answers is newer
+  // than this, so the next tick still counts it.
+  const at = (await store.pool.query("SELECT now()::text AS at")).rows[0]
+    .at as string;
   const [cost, pulls] = await Promise.all([
     costs(workspace, run, findings),
     Promise.all(
@@ -433,16 +493,37 @@ async function saveMark(store: PostgresStore, id: string, raw: unknown) {
     ),
   ]);
   // One save at a time, so two people can't add the same pull request.
-  const benchmarks = new PostgresStore("__benchmarks__", store.pool);
+  const benchmarks = benchmarkStore(store.pool);
   await benchmarks.transaction(async () => {
     // Access can change while GitHub is answering.
     await requireOperator(store, "edit");
     await openRun(store, id);
+    // Nobody chose to leave out a finding the editor never showed. One that
+    // is newer than the last sync joins now, because this save moves that time.
+    // Read again: one can join while GitHub answers.
+    const unseen = shown
+      ? (await findingIds(workspace, id)).filter((f) => !shown.includes(f))
+      : [];
+    const first = !(
+      await benchmarks.query("SELECT FROM lux_benchmark_runs WHERE run_id=$1", [
+        id,
+      ])
+    ).rowCount;
     await benchmarks.query(
-      `INSERT INTO lux_benchmark_runs(run_id,owner,repository,usd_micros,check_usd_micros,language)
-       VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(run_id) DO UPDATE SET owner=$2,repository=$3,
-         language=coalesce($6,lux_benchmark_runs.language),usd_micros=coalesce($4,lux_benchmark_runs.usd_micros),
-         check_usd_micros=$5`,
+      `INSERT INTO lux_benchmark_results(run_id,finding_id,result)
+       SELECT m.run_id,f.id,'unchecked' FROM lux_benchmark_runs m JOIN lux_records f
+         ON f.owner=m.owner AND f.kind='finding' AND f.id=ANY($2::uuid[])
+       WHERE m.run_id=$1 AND (f.data->>'createdAt')::timestamptz>m.synced_at
+       ON CONFLICT DO NOTHING`,
+      [id, unseen],
+    );
+    await benchmarks.query(
+      // Costs Lux saved after these were read are newer, so they stay.
+      `INSERT INTO lux_benchmark_runs AS m(run_id,owner,repository,usd_micros,check_usd_micros,language,synced_at)
+       VALUES($1,$2,$3,$4,$5,$6,$7::timestamptz) ON CONFLICT(run_id) DO UPDATE SET owner=$2,repository=$3,
+         language=coalesce($6,m.language),synced_at=greatest(m.synced_at,$7::timestamptz),
+         usd_micros=CASE WHEN m.synced_at>$7::timestamptz THEN m.usd_micros ELSE ${runCostSql("$4")} END,
+         check_usd_micros=CASE WHEN m.synced_at>$7::timestamptz THEN m.check_usd_micros ELSE $5::bigint END`,
       [
         id,
         workspace.owner,
@@ -450,8 +531,17 @@ async function saveMark(store: PostgresStore, id: string, raw: unknown) {
         cost.run,
         cost.checks,
         pulls.find((p) => p?.language)?.language ?? null,
+        at,
       ],
     );
+    // A first save has no earlier sync to compare with, so every unseen
+    // finding joins.
+    if (first)
+      await benchmarks.query(
+        `INSERT INTO lux_benchmark_results(run_id,finding_id,result)
+         SELECT $1,unnest($2::uuid[]),'unchecked' ON CONFLICT DO NOTHING`,
+        [id, unseen],
+      );
     // Keep the verified catalog association separate from the editable mark.
     // A false positive cannot itself carry a pull. Leave out releases the import.
     await benchmarks.query(
@@ -465,8 +555,9 @@ async function saveMark(store: PostgresStore, id: string, raw: unknown) {
       [id, chosen, repository.toLowerCase()],
     );
     await benchmarks.query(
-      "DELETE FROM lux_benchmark_results WHERE run_id=$1 AND finding_id IS NOT NULL",
-      [id],
+      `DELETE FROM lux_benchmark_results WHERE run_id=$1 AND finding_id IS NOT NULL
+         AND NOT (finding_id=ANY($2::uuid[]))`,
+      [id, unseen],
     );
     for (const [index, item] of results.entries()) {
       const pull = pulls[index];
@@ -494,17 +585,14 @@ async function saveMark(store: PostgresStore, id: string, raw: unknown) {
         409,
       );
     }
-    // An in-flight claim predates this mark. Invalidate it so the old
-    // response cannot put the pull back to sleep without checking its body.
-    await benchmarks.query(
-      `UPDATE lux_outcome_pulls p SET lease=NULL,urgent=true,history_due=false,pull_etag=NULL,
-       due_at=CASE WHEN p.attempts>0 THEN p.due_at ELSE least(p.due_at,now()) END
-       FROM lux_outcome_publications l JOIN lux_benchmark_results b
-         ON b.run_id=l.discovery_run_id AND b.finding_id=l.finding_id
-       WHERE l.owner=$1 AND l.discovery_run_id=$2 AND p.owner=l.owner AND p.id=l.pull_id
-         AND p.github_id IS NOT NULL AND p.fix='lux' AND coalesce(p.current_repository,p.repository)=$3
-         AND b.pull_id IS NULL AND b.result<>'false_positive'`,
-      [workspace.owner, id, repository.toLowerCase()],
+    await benchmarks.query("DELETE FROM lux_benchmark_skips WHERE run_id=$1", [
+      id,
+    ]);
+    await wakeBenchmarkLinks(
+      benchmarks,
+      workspace.owner,
+      id,
+      repository.toLowerCase(),
     );
   });
 }
@@ -604,10 +692,7 @@ export async function benchmarksAPI(
   ensure(!access, "Mark a benchmark from its run page.", 403);
   await requireOperator(store, "edit");
   if (method === "PUT") await saveMark(store, id, await jsonBody(request));
-  else if (method === "DELETE") {
-    await openRun(store, id);
-    await store.query("DELETE FROM lux_benchmark_runs WHERE run_id=$1", [id]);
-  }
+  else if (method === "DELETE") await removeMark(store, id);
   if (method !== "GET")
     log.info("Benchmark changed", {
       actor: store.owner,
@@ -636,7 +721,7 @@ export async function linkBenchmark(
   const repository = pull.base.repo.full_name.toLowerCase();
   const title = pull.title.slice(0, 300),
     author = pull.user.login;
-  const store = new PostgresStore("__benchmarks__", pool);
+  const store = benchmarkStore(pool);
   await store.transaction(async () => {
     const { rows } = await store.query(
       `SELECT p.owner,l.run_id,l.discovery_run_id,l.finding_id,r.data,b.id

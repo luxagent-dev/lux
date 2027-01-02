@@ -77,7 +77,9 @@ try {
   const reads: { update: boolean; bytes: number }[] = [];
   page.on("response", async (response) => {
     const url = new URL(response.url());
-    if (url.pathname === `/api/runs/${run.id}`)
+    // An agent's latest result, read once ahead of a visit to the agent, is
+    // not the run page reading its run.
+    if (url.pathname === `/api/runs/${run.id}` && !url.searchParams.has("view"))
       reads.push({
         update: url.searchParams.has("after"),
         bytes: (await response.body()).length,

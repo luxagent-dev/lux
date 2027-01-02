@@ -47,6 +47,9 @@ export function MarkBenchmark({
       `/api/operator/benchmarks/${detail.run.id}`,
       "PUT",
       {
+        // A finding that joined the run since isn't in this list, so the
+        // save doesn't leave it out.
+        shown: rows.map((row) => row.findingId),
         results: rows.flatMap(({ findingId, result, pull }) =>
           result === "out"
             ? []

@@ -1,3 +1,8 @@
+import {
+  addFinishedRuns,
+  benchmarkDueSql,
+  benchmarkWorkspace,
+} from "./benchmark-automation.ts";
 import { feedbackDueSql, refreshFeedback } from "./benchmark-feedback.ts";
 import { refreshOutcomes, outcomeDueSql } from "./outcome-refresh.ts";
 import { RUN_PROBLEM_ALERT, recentRunProblemSql } from "./run-problems.ts";
@@ -464,11 +469,12 @@ export async function nextDispatchDue(changedSince: Date | null) {
           AND coalesce(f.data->>'duplicateOf','')='' AND coalesce(f.data->>'repairAutoAttemptedAt','')=''
           AND NOT f.data ? 'pullRequest')
       UNION ALL ${outcomeDueSql()}
+      UNION ALL ${benchmarkDueSql("$2")}
       UNION ALL ${feedbackDueSql()}
       UNION ALL ${productionCheckDueSql}
       UNION ALL ${previewCheckDueSql}
     ) SELECT min(at) AS at FROM due`,
-    [changedSince],
+    [changedSince, benchmarkWorkspace()],
   );
   const at = result.rows[0]?.at as Date | null;
   return at ? at.getTime() : null;
@@ -1255,6 +1261,14 @@ async function dispatchCurrent(
     } catch (error) {
       log.error("Run data deletion needs another attempt.", error);
     }
+  // Add runs first, so the refresh below can link their pull requests.
+  if (startWork && Date.now() - started < 45000)
+    await addFinishedRuns(
+      pool,
+      Math.min(started + 49000, Date.now() + 5000),
+    ).catch((error) =>
+      log.error("Finished benchmark runs need another attempt.", error),
+    );
   if (startWork && Date.now() - started < 49000) {
     const until = Math.min(started + 54000, Date.now() + 5000);
     await Promise.all([

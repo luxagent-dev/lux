@@ -1,4 +1,6 @@
-// Failures: a repository on a late page is looked for one page at a time; too
+// Failures: the queue waits for the repository check before it asks GitHub for
+// anything; a repository outside the installation is answered because its
+// queue was read meanwhile; a repository on a late page is looked for one page at a time; too
 // many pages are asked for at once, or pages past the end; a repository outside
 // the installation is let in; a page that fails lets a repository in, or keeps
 // out one that an earlier page already showed.
@@ -7,7 +9,7 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { performanceDatabase } from "./performance-database.ts";
 import { database, PostgresStore } from "../src/postgres.ts";
-import { reviewGithub } from "../src/reviews.ts";
+import { reviewGithub, searchReviews } from "../src/reviews.ts";
 import { seal } from "../src/secrets.ts";
 
 const INSTALLATION = 12;
@@ -93,6 +95,76 @@ test(
     } finally {
       globalThis.fetch = transport;
       await pool.end();
+      await db.close();
+    }
+  },
+);
+
+test(
+  "a review queue is read while GitHub confirms its repository",
+  { timeout: 120000 },
+  async () => {
+    const db = await performanceDatabase();
+    process.env.LUX_ENCRYPTION_KEY = randomBytes(32).toString("base64");
+    const owner = `clerk:user_${randomUUID()}`;
+    const store = new PostgresStore(owner, db.pool);
+    const transport = globalThis.fetch;
+    const asked: string[] = [];
+    const answered: string[] = [];
+    let queueBesideCheck = false;
+    globalThis.fetch = async (input) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      assert.equal(url.hostname, "api.github.com");
+      const check = url.pathname.endsWith("/repositories");
+      const name = check ? "check" : url.pathname;
+      asked.push(name);
+      if (!check && !answered.includes("check")) queueBesideCheck = true;
+      // The check answers last, as it does for an account with many pages.
+      await new Promise((resolve) => setTimeout(resolve, check ? 60 : 10));
+      answered.push(name);
+      if (check)
+        return Response.json({
+          total_count: 1,
+          repositories: [{ id: 1, full_name: "acme/shop" }],
+        });
+      if (url.pathname.endsWith("/pulls")) return Response.json([]);
+      return Response.json({ default_branch: "main" });
+    };
+    try {
+      await db.pool.query(
+        `INSERT INTO lux_github_installations(owner,installation_id,account_login,github_user_id,access_box,connected_by)
+         VALUES($1,$2,'acme',1,$3,$1)`,
+        [
+          owner,
+          INSTALLATION,
+          seal("user-token", `${owner}:${INSTALLATION}:github:access`),
+        ],
+      );
+      const feed = await searchReviews(store, {
+        installationId: INSTALLATION,
+        repository: "acme/shop",
+        page: 1,
+      });
+      assert.deepEqual(feed.bugs, []);
+      assert.equal(queueBesideCheck, true);
+      assert.equal(answered.at(-1), "check");
+
+      // Another installation's repository is refused, whatever was read.
+      asked.length = answered.length = 0;
+      await assert.rejects(
+        searchReviews(store, {
+          installationId: INSTALLATION,
+          repository: "other/private",
+          page: 1,
+        }),
+        {
+          status: 403,
+          message: "Choose a repository from this GitHub installation.",
+        },
+      );
+      assert(asked.includes("check"));
+    } finally {
+      globalThis.fetch = transport;
       await db.close();
     }
   },

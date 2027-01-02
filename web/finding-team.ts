@@ -1,3 +1,4 @@
+import { findingTeamPath } from "./early-reads.ts";
 import type { RequestFn } from "./model.ts";
 
 export type FindingTeam = {
@@ -12,7 +13,7 @@ const reading = new Map<string, Promise<FindingTeam>>();
  * answers: the next reader asks again.
  */
 export function readFindingTeam(request: RequestFn, workspaceOwner: string) {
-  const url = `/api/findings/team?workspaceOwner=${encodeURIComponent(workspaceOwner)}`;
+  const url = findingTeamPath(workspaceOwner);
   const current = reading.get(url);
   if (current) return current;
   const read = request<FindingTeam>(url).finally(() => reading.delete(url));

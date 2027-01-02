@@ -282,16 +282,16 @@ with urlopen(request) as response:
 
 The run is over when `run.state` is one of the last three here, or when it is `blocked` and `run.completedAt` is set:
 
-| State                    | Meaning                                                             |
-| ------------------------ | ------------------------------------------------------------------- |
-| `queued`                 | Saved, and about to start                                           |
-| `running`, `verifying`   | Working                                                             |
-| `pausing`, `paused`      | On hold until you resume it                                         |
-| `stopping`, `cleaning`   | Ending, and removing what it used                                   |
-| `blocked`                | It can't go on by itself. `run.blockers` or `run.error` says why    |
-| `completed`              | Finished                                                            |
-| `stopped`                | Ended early. `run.stopReason` says why, such as a limit             |
-| `failed`                 | Something broke. `run.error` says what                              |
+| State                  | Meaning                                                          |
+| ---------------------- | ---------------------------------------------------------------- |
+| `queued`               | Saved, and about to start                                        |
+| `running`, `verifying` | Working                                                          |
+| `pausing`, `paused`    | On hold until you resume it                                      |
+| `stopping`, `cleaning` | Ending, and removing what it used                                |
+| `blocked`              | It can't go on by itself. `run.blockers` or `run.error` says why |
+| `completed`            | Finished                                                         |
+| `stopped`              | Ended early. `run.stopReason` says why, such as a limit          |
+| `failed`               | Something broke. `run.error` says what                           |
 
 ## Read the cost
 

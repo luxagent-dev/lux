@@ -391,6 +391,16 @@ try {
       let requests = 0;
       let firstRequest: Request | undefined;
       await page.route(item.hold, async (route) => {
+        // Using the page also reads the other list, and the first agents'
+        // runs, ahead of a visit. Only this page's own list is counted.
+        if (history) {
+          const query = route.request().postDataJSON();
+          if (
+            query.kind !== (item.name === "agents" ? "agent" : "run") ||
+            query.agentId
+          )
+            return route.continue();
+        }
         if (history && ++requests > 1) return route.continue();
         if (history) firstRequest = route.request();
         await held;

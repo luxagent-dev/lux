@@ -101,27 +101,44 @@ export async function reviewGithub(
   raw: unknown,
   options: { reuseCheck?: boolean } = {},
 ) {
+  const { api, token, permitted } = await reviewAccess(store, raw, options);
+  await permitted;
+  return { api, token };
+}
+// The person's GitHub access, and the check that the repository belongs to
+// this installation, still under way. A caller may read from GitHub beside the
+// check. It must wait for `permitted` before it returns or changes anything.
+async function reviewAccess(
+  store: PostgresStore,
+  raw: unknown,
+  options: { reuseCheck?: boolean } = {},
+) {
   const input = reviewRepositorySchema.parse(raw);
   const token = await userAccessToken(store, input.installationId);
   const key = `${store.owner}:${input.installationId}:${input.repository.toLowerCase()}`;
   const checked = permittedRepositories.get(key);
-  const permitted =
-    (options.reuseCheck === true &&
-      checked !== undefined &&
-      Date.now() - checked < permittedFor) ||
-    (await installationHasRepository(
-      token,
-      input.installationId,
-      input.repository,
-    ));
-  ensure(permitted, "Choose a repository from this GitHub installation.", 403);
-  if (permittedRepositories.size >= 1000) permittedRepositories.clear();
-  permittedRepositories.set(
-    key,
-    checked && options.reuseCheck ? checked : Date.now(),
-  );
-  const api = githubClient(token);
-  return { api, token };
+  const permitted = (async () => {
+    ensure(
+      (options.reuseCheck === true &&
+        checked !== undefined &&
+        Date.now() - checked < permittedFor) ||
+        (await installationHasRepository(
+          token,
+          input.installationId,
+          input.repository,
+        )),
+      "Choose a repository from this GitHub installation.",
+      403,
+    );
+    if (permittedRepositories.size >= 1000) permittedRepositories.clear();
+    permittedRepositories.set(
+      key,
+      checked && options.reuseCheck ? checked : Date.now(),
+    );
+  })();
+  // Its caller reports a refusal when it waits for the check.
+  permitted.catch(() => {});
+  return { api: githubClient(token), token, permitted };
 }
 async function readChecks(
   api: GithubRequest,
@@ -206,11 +223,17 @@ export async function searchReviews(
   input: z.infer<typeof reviewSearchSchema>,
 ) {
   try {
-    const { api } = await reviewGithub(store, {
+    const { api, permitted } = await reviewAccess(store, {
       installationId: input.installationId,
       repository: input.repository,
     });
-    return await listReviews(api, input, store);
+    // The queue only reads, so it is read while GitHub confirms that the
+    // repository belongs to this installation. A refusal comes first, and
+    // nothing is returned without the confirmation.
+    const listed = listReviews(api, input, store);
+    listed.catch(() => {});
+    await permitted;
+    return await listed;
   } catch (error) {
     if (
       input.number &&
@@ -240,7 +263,20 @@ export async function listReviews(
     ? api(`${root}/pulls/${input.number}`).then((value) => gh.pull.parse(value))
     : undefined;
   direct?.catch(() => {});
+  // Its checks depend only on its commit, so they are read beside the list
+  // instead of after it. They count only for a fix that is in the queue.
+  const directChecks = direct
+    ?.then((pr) => readChecks(api, root, pr.head))
+    .catch(() => undefined);
   const repo = gh.repository.parse(await api(root));
+  const canWrite = !!repo.permissions?.push && !repo.archived && !repo.disabled;
+  const reviewer = direct
+    ?.then((pr) =>
+      canWrite && !pr.draft
+        ? api("/user").then((value) => gh.user.parse(value).login)
+        : undefined,
+    )
+    .catch(() => undefined);
   const pulls = gh.pulls.parse(
     await api(
       `${root}/pulls?state=open&base=${encodeURIComponent(repo.default_branch)}&sort=created&direction=asc&per_page=100&page=${input.page}`,
@@ -363,15 +399,9 @@ export async function listReviews(
       409,
     );
     Object.assign(requested, pr);
-    const canWrite =
-      !!repo.permissions?.push && !repo.archived && !repo.disabled;
     const [checks, login, changes] = await Promise.all([
-      readChecks(api, root, pr.head).catch(() => undefined),
-      canWrite && !pr.draft
-        ? api("/user")
-            .then((value) => gh.user.parse(value).login)
-            .catch(() => undefined)
-        : undefined,
+      directChecks,
+      reviewer,
       input.changes
         ? readChanges(api, root, pr, input.changes.page)
         : undefined,

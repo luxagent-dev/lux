@@ -171,6 +171,16 @@ node scripts/benchmark-feedback.ts --list example/project#42
 
 A local PostgreSQL 17 sample with 10,000 synthetic pulls and 100,000 commit events used about 34 MiB including indexes. This excludes publication links, existing run data, database churn, backups and compute. Tracking requires no model calls or extra services.
 
+## Automatic benchmarks
+
+Set `LUX_BENCHMARK_WORKSPACE` on the dispatcher to one workspace's exact owner key: `clerk:user_example` for a personal workspace or `workspace:UUID` for a company. Apply migration 122 first. Leave it empty to turn this off. Lux never picks a workspace from a name, email or GitHub login. Self-hosted servers ignore it.
+
+- **What joins.** The minute cron adds each finished investigation once: completed, stopped, failed, or blocked after cleanup. Runs without findings count too. Findings start unreviewed. Checks, fixes, pull request reviews and private repositories never join. Another workspace's runs still need **Mark as benchmark**.
+- **Existing runs.** Choosing a workspace also adds the finished runs it already has, up to 20 per minute. Runs marked by hand keep their reviews. Removals made before migration 122 were not recorded, so those runs can join again.
+- **Public check.** Before adding runs, Lux asks GitHub about the repository without credentials. If GitHub doesn't confirm that it is public, the runs wait. Retries start after five minutes and slow to once a day. These checks share the 48 anonymous requests per hour described under [refresh budget](#choose-a-refresh-budget), also when batched GraphQL is on.
+- **Later changes.** Costs follow later checks of the run's findings. If someone continues the run, its new findings join unreviewed, and its cost becomes unknown when Lux can't price the new work. If the repository turns private, saved runs stay in **Benchmarks** and new ones wait. Remove a saved run to take it out.
+- **Removal.** A removed run stays out until someone marks it again. Turning this off or choosing another workspace keeps the runs already added.
+
 ## Private connectors
 
 Use a machine in your private network with Git, Node.js 24, Bun 1.5 or later and Podman. Start the Podman machine on macOS. On Linux, install `passt`. Build the worker and print its full image ID.

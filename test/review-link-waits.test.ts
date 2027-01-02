@@ -1,5 +1,5 @@
 // Failures: a link to one fix asks GitHub for the pull request twice, or only
-// after the repository answered; a fix outside the first page is missing; a
+// after the repository answered; its checks wait for the list of pull requests; a fix outside the first page is missing; a
 // changed, closed or merged pull request opens as if it were waiting; a pull
 // request Lux didn't publish opens, or a failed read hides that it isn't in the
 // queue; the queue page asks for a single pull request.
@@ -23,7 +23,9 @@ test("a link to a fix reads its pull request once", async () => {
   const f = await pageFixture();
   const answers = workTogether();
   let asked: string[] = [],
-    first = 0;
+    first = 0,
+    checksBesideList = false;
+  const list = { done: false };
   const listed = {
     number: 7,
     id: 700,
@@ -49,8 +51,12 @@ test("a link to a fix reads its pull request once", async () => {
     const name = path.replace("/repos/owner/repo", "") || "/";
     // How many were open together before anything else was asked.
     if (asked.length === 2) first = answers.most;
-    asked.push(name.replace(/\?.*/, "").replace(sha, "SHA"));
+    const short = name.replace(/\?.*/, "").replace(sha, "SHA");
+    asked.push(short);
+    // The checks of a linked fix are read beside the list, not after it.
+    if (short.endsWith("/check-runs")) checksBesideList = !list.done;
     await answers.work();
+    if (short === "/pulls") list.done = true;
     if (name === "/") return repository();
     if (name.startsWith("/pulls?"))
       return structuredClone([
@@ -80,6 +86,7 @@ test("a link to a fix reads its pull request once", async () => {
   };
   const look = async (more = {}) => {
     asked = [];
+    list.done = false;
     const feed = await listReviews(
       api,
       { installationId: 42, repository: "owner/repo", ...more },
@@ -110,6 +117,7 @@ test("a link to a fix reads its pull request once", async () => {
       assert.equal(first, 2);
       assert.equal(asked[2], "/pulls");
       assert.deepEqual(reads(), ["/pulls/7"]);
+      assert.equal(checksBesideList, true);
       assert.deepEqual(
         bugs.map(({ id, additions }) => [id, additions]),
         [["7", 4]],

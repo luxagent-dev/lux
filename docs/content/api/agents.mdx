@@ -205,14 +205,17 @@ curl -X PATCH https://luxagent.dev/api/v1/account/launch-defaults \
 ```
 
 ```ts
-const response = await fetch("https://luxagent.dev/api/v1/account/launch-defaults", {
-  method: "PATCH",
-  headers: {
-    Authorization: `Bearer ${process.env.LUX_TOKEN}`,
-    "Content-Type": "application/json",
+const response = await fetch(
+  "https://luxagent.dev/api/v1/account/launch-defaults",
+  {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${process.env.LUX_TOKEN}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ model: "gpt-6-luna", applyToExistingAgents: true }),
   },
-  body: JSON.stringify({ model: "gpt-6-luna", applyToExistingAgents: true }),
-});
+);
 console.log(await response.json());
 ```
 
