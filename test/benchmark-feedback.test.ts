@@ -471,6 +471,17 @@ test("limits, errors and lost leases retry without storing what GitHub said", as
     ["rate_limit", 0, null],
   );
   assert(row.due_at.getTime() > Date.now() + 100_000);
+  // The end of the limit wakes an idle database, with nothing else due.
+  assert(
+    (await pool.query(feedbackDueSql())).rows[0].greatest.getTime() >
+      Date.now() + 100_000,
+  );
+  assert(
+    (
+      await pool.query("SELECT resume_at FROM lux_outcome_budget")
+    ).rows[0].resume_at.getTime() >
+      Date.now() + 100_000,
+  );
   const ready = () =>
     pool.query(
       "WITH b AS (UPDATE lux_outcome_budget SET resume_at=now()) UPDATE lux_benchmark_feedback_pulls SET due_at=now()",

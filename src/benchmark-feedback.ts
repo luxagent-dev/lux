@@ -134,7 +134,7 @@ export const feedbackDueSql = () =>
       WHERE w.last_error='rate_limit' AND w.lease IS NULL AND w.due_at>now())
      ${process.env.LUX_OUTCOME_GITHUB_CONNECTION ? "" : ",(SELECT resume_at FROM lux_outcome_budget)"})
    FROM lux_benchmark_feedback_pulls
-   WHERE due_at<=now() OR attempts>0 OR lease IS NOT NULL
+   WHERE due_at<=now() OR attempts>0 OR lease IS NOT NULL OR last_error='rate_limit'
    HAVING count(*)>0`;
 
 const linked = `EXISTS(SELECT FROM lux_benchmark_results b WHERE b.pull_id=f.pull_id)`;
