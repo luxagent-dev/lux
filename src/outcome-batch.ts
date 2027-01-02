@@ -24,7 +24,7 @@ export function batchQuery(
     );
     return `p${i}:repository(owner:$org${i},name:$repo${i}){
   id visibility nameWithOwner pullRequest(number:$number${i}){
-    ${row.benchmark ? "title body author{login}" : ""} baseRepository{id} fullDatabaseId number state createdAt updatedAt closedAt mergedAt headRefOid mergeCommit{oid}
+    ${row.benchmark ? "title body author{__typename login}" : ""} baseRepository{id} fullDatabaseId number state createdAt updatedAt closedAt mergedAt headRefOid mergeCommit{oid}
     timelineItems(first:50,after:$cursor${i},itemTypes:[PULL_REQUEST_COMMIT PULL_REQUEST_REVIEW CLOSED_EVENT REOPENED_EVENT HEAD_REF_FORCE_PUSHED_EVENT MERGED_EVENT REVIEW_DISMISSED_EVENT]){
       pageInfo{endCursor hasNextPage}
       nodes{__typename ... on Node{id}
@@ -66,7 +66,9 @@ const repository = z.object({
   pullRequest: z.object({
     title: z.string().nullish(),
     body: z.string().nullish(),
-    author: z.object({ login: z.string() }).nullish(),
+    author: z
+      .object({ login: z.string(), __typename: z.string().optional() })
+      .nullish(),
     baseRepository: z.object({ id: z.string().min(1) }),
     fullDatabaseId: z.coerce.number().int().positive(),
     number: z.number(),
@@ -131,7 +133,14 @@ export function batchItem(input: unknown) {
     id: p.fullDatabaseId,
     title: p.title,
     body: p.body,
-    user: p.author,
+    // REST adds this suffix to a bot's name, and the name alone can belong to a
+    // person.
+    user: p.author && {
+      login:
+        p.author.__typename === "Bot" && !p.author.login.endsWith("[bot]")
+          ? `${p.author.login}[bot]`
+          : p.author.login,
+    },
     number: p.number,
     state: p.state === "OPEN" ? "open" : "closed",
     created_at: p.createdAt,
