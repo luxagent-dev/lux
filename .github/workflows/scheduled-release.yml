@@ -25,11 +25,11 @@ jobs:
     timeout-minutes: 3
     environment: Queue control
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: main
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24.19.0
       - name: Record the original release request time
