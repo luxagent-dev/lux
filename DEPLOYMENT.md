@@ -135,7 +135,7 @@ Apply migration 121 first. Lux saves the conversation comments, reviews and inli
 - **Retention.** Text stays while its pull request is linked to a benchmark. Removing the link, the benchmark or the pull request's record deletes its feedback, at the latest on the next dispatch. Deleting a run's data deletes the feedback of pull requests Lux published for it. A pull request imported from the public catalog stays linked, and so does its feedback. Database backups follow their own retention period.
 - **Private or missing repositories.** Lux hides the feedback as soon as GitHub stops showing the pull request publicly, and deletes it after 30 days. A connection can still read a repository that turns private, so Lux checks again after the last page and hides the feedback instead of finishing the pass. It checks hourly for a day and then daily. If the pull request becomes public again, Lux reads it from the start.
 
-Opening a pull request also reads its description, branches and files from GitHub. Lux doesn't save those. It uses the same connection, or the anonymous limit without one, and takes one or two requests.
+Opening a pull request also reads its description, branches and files from GitHub. Lux doesn't save those. It uses the same connection, or the anonymous limit without one. If GitHub turns the connection's token away, it reads without it. The page takes one request, and each page of files takes three, because Lux reads the pull request again to confirm no push landed in between.
 
 Links made before migration 121 wait for a backfill. Set `LUX_OUTCOME_DATABASE_URL` to the migrated database:
 
