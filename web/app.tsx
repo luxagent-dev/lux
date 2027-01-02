@@ -9778,7 +9778,7 @@ function RunEvidenceView({
     <section className="run-evidence" aria-label="Run evidence">
       <div className="evidence-toolbar">
         <FilterTabs
-          variant="pills"
+          variant="segmented"
           label="Evidence type"
           value={filter}
           options={[

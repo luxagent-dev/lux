@@ -2273,7 +2273,7 @@ function ScheduleSettings({
         <span id="schedule-frequency-label">How often</span>
         <FilterTabs
           label="How often"
-          variant="pills"
+          variant="segmented"
           value={choice.frequency}
           onChange={pick}
           options={[

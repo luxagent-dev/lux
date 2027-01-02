@@ -5,46 +5,40 @@ import type { ReactNode } from "react";
 // loading the workspace's Kumo components and icons.
 /**
  * Mutually exclusive filter buttons. "tabs" underlines the active choice;
- * "pills" fills it. Children render after the options, such as a page action.
+ * "pills" fills it; "segmented" slides a highlight inside one box, for a choice
+ * in a form or a toolbar. Each look keeps its own markup, which page styles
+ * rely on. Children render after the options, such as a page action.
  */
-export function FilterTabs<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-  variant = "tabs",
-  className,
-  disabled = false,
-  children,
-}: {
-  label: string;
-  value: T;
-  options: readonly (readonly [T, ReactNode])[];
-  onChange: (value: T) => void;
-  variant?: "tabs" | "pills";
-  className?: string;
-  disabled?: boolean;
-  children?: ReactNode;
-}) {
-  if (
-    !disabled &&
-    options.length &&
-    options.every(([, label]) => typeof label === "string")
-  )
+export function FilterTabs<T extends string>(
+  props: {
+    label: string;
+    value: T;
+    onChange: (value: T) => void;
+    className?: string;
+    children?: ReactNode;
+  } & (
+    | {
+        variant?: "tabs" | "pills";
+        options: readonly (readonly [T, ReactNode])[];
+        disabled?: boolean;
+      }
+    | { variant: "segmented"; options: readonly (readonly [T, string])[] }
+  ),
+) {
+  const { label, value, onChange, className, children } = props;
+  if (props.variant === "segmented")
     return (
-      <div className={"arc-filter " + (className || "")}>
+      <div className={className ? `arc-filter ${className}` : "arc-filter"}>
         <SegmentedControl
           label={label}
           value={value}
-          options={options.map(([value, label]) => ({
-            value,
-            label: label as string,
-          }))}
-          onValueChange={(v) => onChange(v as T)}
+          options={props.options.map(([value, label]) => ({ value, label }))}
+          onValueChange={(next) => onChange(next as T)}
         />
         {children}
       </div>
     );
+  const { variant = "tabs", options, disabled = false } = props;
   return (
     <div
       className={`lux-filter-${variant}${className ? ` ${className}` : ""}`}

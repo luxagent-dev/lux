@@ -303,7 +303,7 @@ export function TraceView({
         <div className="trace-steps">
           <div className="evidence-toolbar">
             <FilterTabs
-              variant="pills"
+              variant="segmented"
               label="Trace filter"
               value={failedOnly ? "failed" : "all"}
               options={[
