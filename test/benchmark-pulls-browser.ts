@@ -619,6 +619,16 @@ try {
     })) > 0,
   );
   assert.equal(await left(), kept);
+  // The older address of the unconfirmed list is the list too.
+  await openReady(page, url("?unconfirmed"));
+  const moved = await page.evaluate(async () => {
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    return Math.round(window.scrollY);
+  });
+  assert(moved > 0);
+  assert.equal(Math.round(Number(await left())), moved);
   await page.setViewportSize({ width: 390, height: 700 });
   check("the list returns to where it was last left, also after Forward");
 

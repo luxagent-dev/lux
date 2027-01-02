@@ -65,7 +65,11 @@ function usePlace(initial: Place) {
     const keep = () => {
       const params = new URLSearchParams(location.search);
       // Runs, projects and the overview scroll too, and aren't the list.
-      if (params.has("prs") && !params.has("pr"))
+      if (
+        (params.has("prs") || params.has("unconfirmed")) &&
+        !params.has("pr") &&
+        !params.has("run")
+      )
         sessionStorage.setItem(LEFT_AT, String(window.scrollY));
     };
     window.addEventListener("popstate", read);
