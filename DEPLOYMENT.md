@@ -41,18 +41,39 @@ Configure credential variable names on each project or MCP connection. Use **Cre
 
 ## Shared publisher for public fixes
 
-**This release disables shared publishing, even with `LUX_QA_PUBLISHING=1`.** Leave all four `LUX_QA_` settings empty. Activation requires a separate reviewed code change to `sharedPublishingReleased` in `src/publisher-environment.ts`. Ordinary fixes still use the regular GitHub App connection and private repository restrictions.
+Shared publishing is off by default. Leave all four `LUX_QA_` settings empty unless the owner has approved activation. Ordinary fixes use the regular GitHub App connection and private repository restrictions.
 
-### Setup after activation approval
+### Set up the publisher
 
-Only the Vercel production server at `https://luxagent.dev` can use this option. Lux requires `VERCEL=1`, `VERCEL_ENV=production` and that exact `APP_ORIGIN`. If Vercel sets `VERCEL_TARGET_ENV`, it must also be `production`. Two people can use their own Clerk sessions to approve individual public fixes from `@lux-qa`.
+Only the Vercel production server at `https://luxagent.dev` can use this option. Lux requires `VERCEL=1`, `VERCEL_ENV=production` and that exact `APP_ORIGIN`. If Vercel sets `VERCEL_TARGET_ENV`, it must also be `production`. If any setting is missing or invalid, the option stays off. Two people can use their own Clerk sessions to approve individual public fixes from `@lux-qa`.
 
 Use a production secret store accessible only to the trusted control server. Check the destination and any sync targets first. Keep these settings out of local files, previews, CI, worker environments, project credentials and provider sandboxes.
 
 1. Verify the two users in the production Clerk directory. Set `LUX_QA_APPROVERS` to their two distinct owner keys, each prefixed with `clerk:` and separated by a comma without spaces. In a company workspace, each person also needs permission to run fixes, spend and export evidence.
 2. Check the public [publisher account](https://api.github.com/users/lux-qa) and set `LUX_QA_GITHUB_ID` to its numeric ID. The account should have no unrelated repository access.
 3. The account owner creates a dedicated, expiring [classic personal access token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) with only [`public_repo`](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps). Fine-grained personal access tokens do not support contributions to unrelated public repositories. Store it directly as the sensitive server secret `LUX_QA_GITHUB_TOKEN`. Lux checks the authenticated account ID, login and exact scope before writing to GitHub.
-4. Leave `LUX_QA_PUBLISHING` unset until activation is approved. Set it to `1` to enable the option. Unset it to disable the option and revoke the token on GitHub if access is no longer needed.
+4. Mark `LUX_QA_APPROVERS` and `LUX_QA_GITHUB_ID` as sensitive too. Leave `LUX_QA_PUBLISHING` unset and complete the checks below.
+
+### Check the setup without reading values
+
+Run this from a checkout linked to the production project. It lists names and targets. Don't run `vercel env pull` or the list command without the filter, because both can expose values.
+
+```sh
+vercel env ls --format json | jq '[.envs[] | select(.key | startswith("LUX_QA_")) | {key, type, target, gitBranch, updatedAt}]'
+```
+
+- Expect `LUX_QA_APPROVERS`, `LUX_QA_GITHUB_ID` and `LUX_QA_GITHUB_TOKEN`, each with type `sensitive` and only the `production` target. `LUX_QA_PUBLISHING` must be absent. Check custom environments and shared variables in the Vercel dashboard.
+- Compare the two user IDs in the production Clerk dashboard with the ones you entered. Vercel can't show a sensitive value again. If you are unsure, replace it.
+- On GitHub, the token's settings page shows its scope and expiry without the token. Expect only `public_repo`.
+- Run `curl -s https://api.github.com/users/lux-qa | jq '{id, login, type}'` without a token. Expect the ID you entered, `lux-qa` and `User`.
+
+### Turn it on or off
+
+After the owner gives final approval, set `LUX_QA_PUBLISHING` to `1` for production only and create a new production deployment. Vercel applies setting changes only to new deployments. On an eligible finding, each approver should see **Prepare fix**, and another workspace administrator should not. Don't select it as a test: it starts a paid run.
+
+To stop publishing immediately, revoke the token on GitHub. Then unset `LUX_QA_PUBLISHING` and deploy again. Earlier deployments keep their old settings, so don't roll back to one that had publishing on.
+
+### Review and recovery
 
 An eligible person selects **Prepare fix** on a finding from a public repository investigation. The usual time and cost limits apply. After the checks pass, **Review fix** shows the destination, commit credit, pull request description, files and evidence. **Publish as @lux-qa** approves that version once. The files, evidence and commit credit become public. Lux keeps the approving Clerk identity and resulting pull request together in the private database until run data expires or is deleted.
 
