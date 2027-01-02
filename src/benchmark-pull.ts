@@ -44,15 +44,23 @@ type Linked = { repository: string; number: number; github_id: string | null };
 // A server error would hide the reason and blame Lux, so GitHub's failures don't
 // use one.
 async function read(path: string, token?: string) {
-  const response = await fetch(`https://api.github.com/${path}`, {
-    signal: AbortSignal.timeout(8000),
-    cache: "no-store",
-    headers: {
-      Accept: "application/vnd.github+json",
-      "X-GitHub-Api-Version": "2022-11-28",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-  }).catch(() => undefined);
+  const ask = (token?: string) =>
+    fetch(`https://api.github.com/${path}`, {
+      signal: AbortSignal.timeout(8000),
+      cache: "no-store",
+      headers: {
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    }).catch(() => undefined);
+  let response = await ask(token);
+  // GitHub can end a token before the time Lux recorded. The pull request is
+  // public, so it can still be read without one.
+  if (token && response?.status === 401) {
+    await response.body?.cancel();
+    response = await ask();
+  }
   ensure(response, "GitHub didn't answer. Try again in a minute.", 424);
   ensure(
     ![404, 410, 451].includes(response.status),
@@ -80,13 +88,24 @@ export async function readBenchmarkPull(
       )
     : undefined;
   const root = `repos/${linked.repository}/pulls/${linked.number}`;
-  const [first, second] = await Promise.all([
-    read(root, token),
-    page ? read(`${root}/files?per_page=${PAGE}&page=${page}`, token) : null,
-  ]);
-  const found = pull.safeParse(first);
-  ensure(found.success, "Lux couldn't read this pull request.", 424);
-  const { data } = found;
+  const head = async () => {
+    const found = pull.safeParse(await read(root, token));
+    ensure(found.success, "Lux couldn't read this pull request.", 424);
+    return found.data;
+  };
+  let data = await head();
+  let second: unknown = null;
+  // GitHub doesn't say which commit a page of files is from. A push during
+  // the read would label one version's lines with the other's commit, so the
+  // commit must be the same before and after. One push gets a second try.
+  for (let tries = 0; page; tries++) {
+    second = await read(`${root}/files?per_page=${PAGE}&page=${page}`, token);
+    const after = await head();
+    const same = after.head.sha === data.head.sha;
+    data = after;
+    if (same) break;
+    ensure(tries < 1, "Lux couldn't read these files.", 424);
+  }
   ensure(
     !data.base.repo.private &&
       data.number === linked.number &&
