@@ -128,10 +128,12 @@ export function Repairs({
         return;
       setStatus(value);
       setObservedAt(Date.now());
-      setSettings((current) =>
-        current && current !== keptSettings.current ? current : value.settings,
-      );
+      // Read now: the update below runs later, after the reference is cleared.
+      const kept = keptSettings.current;
       keptSettings.current = undefined;
+      setSettings((current) =>
+        current && current !== kept ? current : value.settings,
+      );
       setPollError("");
     } catch (cause) {
       if (scope === generation.current && version === loadVersion.current)

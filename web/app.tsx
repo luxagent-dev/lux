@@ -880,6 +880,8 @@ export function Dashboard({
   const runRevision = useRef<{ id: string; value: string } | undefined>(
     undefined,
   );
+  // The visit whose run on screen was read for it, not kept from before.
+  const freshRun = useRef<Route | undefined>(undefined);
   const queueFindingRef = useRef<FindingQueueDetail | undefined>(undefined);
   const acceptedInvite = useRef("");
   useEffect(() => {
@@ -1268,6 +1270,7 @@ export function Dashboard({
                 };
                 setDetailError(undefined);
                 keptPages.set(runPath(route.id), nextDetail);
+                freshRun.current = route;
                 setDetail(nextDetail);
               } catch (cause) {
                 // A loaded run stays on screen with a notice. A first load that
@@ -1328,24 +1331,26 @@ export function Dashboard({
     }
     if (route.name === "run") {
       const path = runPath(route.id);
-      const show = (value: Detail | undefined) => {
-        if (
-          !value ||
-          routeRef.current !== route ||
-          // refresh() has already shown what it read. A finding opened from
-          // the run leaves the revision of a run that is no longer shown.
-          (runRevision.current?.id === route.id &&
-            detailRef.current?.run.id === route.id)
-        )
+      const show = (value: Detail | undefined, fresh: boolean) => {
+        // Once this visit has shown a run it read, nothing older replaces it.
+        if (!value || routeRef.current !== route || freshRun.current === route)
           return;
+        if (fresh) {
+          keptPages.set(path, value);
+          freshRun.current = route;
+        }
+        // A kept copy has no revision to trust, so the next poll reads the
+        // run again even when refresh() could not.
+        runRevision.current = {
+          id: route.id,
+          value: fresh ? value.revision || "" : "",
+        };
         setDetailError(undefined);
         setDetail(value);
       };
-      if (detailRef.current?.run.id !== route.id) show(keptPages.get(path));
-      void earlyReads.peek<Detail>(path)?.then((value) => {
-        if (value) keptPages.set(path, value);
-        show(value);
-      });
+      if (detailRef.current?.run.id !== route.id)
+        show(keptPages.get(path), false);
+      void earlyReads.peek<Detail>(path)?.then((value) => show(value, true));
     }
   }, [route, earlyReads, keptPages]);
 
@@ -1589,9 +1594,13 @@ export function Dashboard({
       )
         void refresh(
           false,
-          // Keep retrying a run that has not loaded.
+          // Keep retrying a run that has not loaded, or shows a kept copy.
           route.name !== "finding" &&
-            !(route.name === "run" && detailRef.current?.run.id !== route.id),
+            !(
+              route.name === "run" &&
+              (detailRef.current?.run.id !== route.id ||
+                freshRun.current !== routeRef.current)
+            ),
           true,
         );
     };
@@ -1650,6 +1659,8 @@ export function Dashboard({
             id: route.id,
             value: updated.revision || version.revision,
           };
+          keptPages.set(runPath(route.id), updated);
+          freshRun.current = routeRef.current;
           setDetail(updated);
         }
       } catch (cause) {
@@ -9322,10 +9333,11 @@ function FindingAttachments({
   );
   // A finding shown as last read is read again. Until someone changes the
   // selection it follows the finding, so saving never restores an old one.
-  const edited = useRef(false);
+  // Counts changes, so one made while a save is under way is not lost.
+  const edits = useRef(0);
   const saved = JSON.stringify(finding.reportAttachments ?? []);
   useEffect(() => {
-    if (!edited.current) setAttachments(JSON.parse(saved));
+    if (!edits.current) setAttachments(JSON.parse(saved));
   }, [saved]);
   const [status, setStatus] = useState("");
   const options = evidence.flatMap((item) => [
@@ -9341,7 +9353,7 @@ function FindingAttachments({
     kind: "screenshot" | "network",
     checked: boolean,
   ) => {
-    edited.current = true;
+    edits.current++;
     setAttachments((current) =>
       checked
         ? [
@@ -9358,10 +9370,11 @@ function FindingAttachments({
   const save = async () => {
     setStatus("");
     try {
+      const sent = edits.current;
       await request(`/api/findings/${finding.id}/attachments`, "PUT", {
         attachments,
       });
-      edited.current = false;
+      if (edits.current === sent) edits.current = 0;
       setStatus("Attachments saved.");
       await refresh();
     } catch (cause) {
