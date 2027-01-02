@@ -1,6 +1,6 @@
 import { pathToFileURL } from "node:url";
 import { Pool } from "pg";
-import { queueFeedback } from "../src/benchmark-feedback.ts";
+import { feedbackRows, queueFeedback } from "../src/benchmark-feedback.ts";
 import { pullReference } from "../src/benchmark-inputs.ts";
 
 // Queues and checks the feedback backfill. It prints counts, pull request
@@ -31,18 +31,19 @@ async function githubCounts(
       );
     return response;
   };
-  const [pull, reviews] = await Promise.all([
-    get(""),
-    get("/reviews?per_page=1"),
-  ]);
-  if (!pull || !reviews) return null;
+  const pull = await get("");
+  if (!pull) return null;
   const { comments, review_comments: inline, base } = await pull.json();
   if (base?.repo?.private !== false) return null;
-  // With one review per page, the last page's number is the total.
-  const last = /[?&]page=(\d+)[^>]*>; rel="last"/.exec(
-    reviews.headers.get("link") ?? "",
-  );
-  const review = last ? Number(last[1]) : (await reviews.json()).length;
+  // GitHub gives no total for reviews, and a token's owner also gets their own
+  // unsent review. Count each page the way the import does.
+  let review = 0;
+  for (let page = 1; ; page++) {
+    const reviews = await get(`/reviews?per_page=100&page=${page}`);
+    if (!reviews) return null;
+    review += feedbackRows("review", await reviews.json()).length;
+    if (!/rel="next"/.test(reviews.headers.get("link") ?? "")) break;
+  }
   return { comment: comments, review, inline };
 }
 

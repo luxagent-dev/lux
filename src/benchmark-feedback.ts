@@ -199,11 +199,13 @@ async function wait(pool: Pool, work: Work, seconds: number, shared: boolean) {
     );
 }
 
-function limitSeconds(response: Response, floor: number) {
+// GitHub names some limits only in the text of a 403. Any other 403 is about
+// one repository, so it must not make the rest wait.
+function limitSeconds(response: Response, floor: number, body = "") {
   const { headers } = response;
   const remaining = headers.get("x-ratelimit-remaining");
   const low = remaining !== null && Number(remaining) <= floor;
-  if (!githubLimit(response) && response.status !== 403 && !low) return;
+  if (!githubLimit(response, body) && !low) return;
   const after = headers.get("retry-after");
   const reset = low
     ? Number(headers.get("x-ratelimit-reset")) - Date.now() / 1000
@@ -213,6 +215,39 @@ function limitSeconds(response: Response, floor: number) {
     : 0;
   return Math.min(86400, Math.ceil(Math.max(60, delay || 0, reset || 0)));
 }
+
+// The start of a refusal, read only to tell a limit from another 403.
+async function refusal(response: Response) {
+  const reader = response.body?.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  while (reader && response.status === 403 && text.length < 4000) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    text += decoder.decode(chunk.value, { stream: true });
+  }
+  await reader?.cancel();
+  return text;
+}
+
+/** Settles a request GitHub refused. A refusal it can't place is thrown. */
+async function refused(
+  pool: Pool,
+  work: Work,
+  response: Response,
+  token: boolean,
+) {
+  // Reading the refusal also lets go of the response.
+  const seconds = limitSeconds(response, 0, await refusal(response));
+  if (seconds) return wait(pool, work, seconds, !token);
+  if ([404, 410, 451].includes(response.status)) return unavailable(pool, work);
+  throw new Error("GitHub feedback request failed.");
+}
+
+const hidden = (page: unknown) =>
+  z
+    .object({ base: z.object({ repo: z.object({ private: z.boolean() }) }) })
+    .parse(page).base.repo.private;
 
 // Gone, private and blocked repositories look alike. Hide the text at once and
 // keep looking, in case it was a short outage on GitHub's side.
@@ -277,12 +312,14 @@ async function savePage(
       next ?? "pull",
     ],
   );
-  if (!saved.length) return false;
+  if (!saved.length) return;
   work.page = saved[0]!.page;
-  if (more) return true;
-  work.stage = next ?? "pull";
-  if (next) return true;
-  await pool.query(
+  if (!more) work.stage = next ?? "pull";
+  return work.stage;
+}
+
+const complete = (pool: Pool, work: Work) =>
+  pool.query(
     `UPDATE lux_benchmark_feedback_pulls f SET lease=NULL,completed_at=now(),saved_updated_at=reading_updated_at,
        due_at=now()+CASE WHEN EXISTS(SELECT FROM lux_benchmark_feedback i
            WHERE i.pull_id=f.pull_id AND i.missed>0 AND i.deleted_at IS NULL) THEN interval '5 minutes'
@@ -290,8 +327,6 @@ async function savePage(
      WHERE pull_id=$1 AND lease=$2`,
     [work.pull_id, work.lease],
   );
-  return false;
-}
 
 const paths = (work: Work, kind: Kind) =>
   kind === "comment"
@@ -317,24 +352,17 @@ async function step(
       ? `${root}/pulls/${work.number}`
       : `${root}/${paths(work, work.stage)}?per_page=100&page=${work.page}`,
   );
-  const drop = () => response.body?.cancel();
   if (!response.ok) {
-    const seconds = limitSeconds(response, 0);
-    await drop();
-    if (seconds) {
-      await wait(pool, work, seconds, !token);
-      return false;
-    }
-    if ([404, 410, 451].includes(response.status)) {
-      await unavailable(pool, work);
-      return false;
-    }
     const moved =
       checking &&
       !work.repository_id &&
       response.status === 301 &&
       movedTo(response, work.number);
-    if (!moved) throw new Error("GitHub feedback request failed.");
+    if (!moved) {
+      await refused(pool, work, response, token);
+      return false;
+    }
+    await response.body?.cancel();
     // Only the number is used. The next request builds its own address.
     work.repository_id = moved;
     const kept = await pool.query(
@@ -345,10 +373,7 @@ async function step(
   }
   const page = await readPage(response, 32_000_000);
   if (checking) {
-    const seen = z
-      .object({ base: z.object({ repo: z.object({ private: z.boolean() }) }) })
-      .parse(page);
-    if (seen.base.repo.private) {
+    if (hidden(page)) {
       await unavailable(pool, work);
       return false;
     }
@@ -383,16 +408,32 @@ async function step(
     }
   } else if (work.stage !== "pull") {
     const more = /rel="next"/.test(response.headers.get("link") || "");
-    if (
-      !(await savePage(
-        pool,
-        work,
-        work.stage,
-        feedbackRows(work.stage, page),
-        more,
-      ))
-    )
+    const stage = await savePage(
+      pool,
+      work,
+      work.stage,
+      feedbackRows(work.stage, page),
+      more,
+    );
+    if (!stage) return false;
+    if (stage === "pull") {
+      // The repository can turn private while a connection reads the pages,
+      // and the connection would still see it. Look once more before the
+      // pass counts.
+      if (token) {
+        const again = await get(`${root}/pulls/${work.number}`);
+        if (!again.ok) {
+          await refused(pool, work, again, token);
+          return false;
+        }
+        if (hidden(await readPage(again, 32_000_000))) {
+          await unavailable(pool, work);
+          return false;
+        }
+      }
+      await complete(pool, work);
       return false;
+    }
   }
   // Leave the operator part of their hourly quota.
   const seconds = token && limitSeconds(response, 500);

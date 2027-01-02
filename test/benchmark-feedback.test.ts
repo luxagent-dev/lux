@@ -6,6 +6,7 @@ import {
   feedbackDueSql,
   feedbackRows,
   queueFeedback,
+  readFeedback,
   refreshFeedback,
   type BenchmarkFeedback,
 } from "../src/benchmark-feedback.ts";
@@ -79,6 +80,11 @@ function github() {
     ] as object[],
     updated: at(20),
     status: 200,
+    body: SECRET,
+    // A repository GitHub refuses to show, whatever else is asked.
+    blocked: "",
+    // Runs before each answer, so a test can change GitHub between requests.
+    before: (_url: URL) => {},
     private: false,
     moved: false,
     headers: {} as Record<string, string>,
@@ -88,8 +94,11 @@ function github() {
     const request = new Request(input, init);
     state.requests.push(request);
     const url = new URL(request.url);
+    state.before(url);
+    if (state.blocked && url.pathname.startsWith(`/repos/${state.blocked}/`))
+      return new Response(SECRET, { status: 403 });
     if (state.status !== 200)
-      return new Response(SECRET, {
+      return new Response(state.body, {
         status: state.status,
         headers: state.headers,
       });
@@ -480,6 +489,67 @@ test("limits, errors and lost leases retry without storing what GitHub said", as
   assert.equal(state.requests.length, sent + 1);
 });
 
+test("a refusal for one repository doesn't hold back another pull request", async (t) => {
+  const { state, pool, runId, saved, tick } = await linkedPull(t);
+  const blocked = (
+    await pool.query(
+      `INSERT INTO lux_outcome_pulls(owner,repository,number,github_id,context,discovery,fix,state,pull_etag,timeline_etag,due_at)
+       VALUES('__public_catalog__','studio/blocked',7,346,'organic','lux','unknown','open','"same"','"same"',now()+interval '30 days') RETURNING id`,
+    )
+  ).rows[0].id;
+  await pool.query(
+    `INSERT INTO lux_benchmark_results(run_id,finding_id,result,pull_id,title,author)
+     VALUES($1,$2,'unchecked',$3,'Keep leap day','casey-example')`,
+    [runId, randomUUID(), blocked],
+  );
+  // The refused pull request is always first in line.
+  await pool.query(
+    "UPDATE lux_benchmark_feedback_pulls SET due_at=now()-interval '1 hour' WHERE pull_id=$1",
+    [blocked],
+  );
+  state.blocked = "studio/blocked";
+  await tick(5);
+  const rows = (
+    await pool.query(
+      "SELECT pull_id,last_error,attempts,completed_at FROM lux_benchmark_feedback_pulls ORDER BY pull_id=$1",
+      [blocked],
+    )
+  ).rows;
+  assert(rows[0].completed_at);
+  assert.equal((await saved()).length, 6);
+  assert.deepEqual(
+    [rows[1].last_error, rows[1].attempts, rows[1].completed_at],
+    ["request", 1, null],
+  );
+  assert.equal(
+    (await pool.query("SELECT last_error FROM lux_outcome_budget")).rows[0]
+      .last_error,
+    null,
+  );
+  // GitHub names some limits only in the text of a 403. Everyone waits for those.
+  state.blocked = "";
+  state.status = 403;
+  state.body = JSON.stringify({
+    message: "You have exceeded a secondary rate limit.",
+  });
+  await pool.query(
+    "WITH b AS (UPDATE lux_outcome_budget SET resume_at=now()) UPDATE lux_benchmark_feedback_pulls SET due_at=now()",
+  );
+  await tick();
+  const waiting = (
+    await pool.query(
+      "SELECT last_error,attempts,due_at FROM lux_benchmark_feedback_pulls ORDER BY pull_id=$1",
+      [blocked],
+    )
+  ).rows;
+  assert.deepEqual(
+    waiting.map((row) => row.last_error),
+    ["rate_limit", "rate_limit"],
+  );
+  assert.equal(waiting[1].attempts, 1);
+  assert(waiting.every((row) => row.due_at.getTime() > Date.now() + 50_000));
+});
+
 test("a connection reads every page in one tick, follows a rename and never saves an unsent review", async (t) => {
   const { state, pool, sync, saved, tick } = await linkedPull(t);
   await saveConnection(pool);
@@ -518,6 +588,44 @@ test("a connection reads every page in one tick, follows a rename and never save
   assert.equal((await sync()).last_error, "rate_limit");
 });
 
+test("a repository that turns private during a connected pass is hidden, not completed", async (t) => {
+  const { state, pool, result, sync, tick } = await linkedPull(t);
+  await saveConnection(pool);
+  connect(t);
+  // The check at the start of the pass still saw a public repository.
+  state.before = (url) => {
+    if (url.pathname.endsWith("/reviews")) state.private = true;
+  };
+  await tick();
+  let row = await sync();
+  assert(row.unavailable_at);
+  assert.equal(row.completed_at, null);
+  const feedback = await readFeedback(new PostgresStore(admin, pool), result, {
+    limit: 50,
+  });
+  assert.deepEqual([feedback.unavailable, feedback.items], [true, []]);
+  // A last check that fails leaves the pass open and tries again.
+  state.private = false;
+  let pulls = 0;
+  state.before = (url) => {
+    if (url.pathname.endsWith("/pulls/42") && ++pulls === 2) state.status = 502;
+  };
+  await pool.query("UPDATE lux_benchmark_feedback_pulls SET due_at=now()");
+  await tick();
+  row = await sync();
+  assert.deepEqual(
+    [row.last_error, row.attempts, row.completed_at],
+    ["request", 1, null],
+  );
+  state.status = 200;
+  state.before = () => {};
+  await pool.query("UPDATE lux_benchmark_feedback_pulls SET due_at=now()");
+  await tick();
+  row = await sync();
+  assert(row.completed_at);
+  assert.equal(row.unavailable_at, null);
+});
+
 test("the backfill report matches GitHub's totals and prints no text", async (t) => {
   const { state, fetch, pool, tick } = await linkedPull(t);
   await pool.query("DELETE FROM lux_benchmark_feedback_pulls");
@@ -540,6 +648,8 @@ test("the backfill report matches GitHub's totals and prints no text", async (t)
     github: { comment: 2, review: 6, inline: 2 },
     differences: [],
   });
+  // A token's owner also sees their own unsent review. It isn't a difference.
+  assert.deepEqual(await feedbackReport(pool, fetch, "test-token"), report);
   const ids = await feedbackIds(pool, "studio/calendar#42");
   assert(ids.some((row) => row.id === "8288213646" && row.characters > 0));
   assert(!JSON.stringify([report, ids]).match(/SECRET|casey|helper/));
