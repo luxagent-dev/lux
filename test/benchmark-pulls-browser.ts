@@ -217,6 +217,21 @@ const patch = `@@ -16,8 +16,8 @@ export function removeItem(cart: Cart, id: stri
    return { ...cart, discount };
  }`;
 let down = false;
+// One pull request has two pages of files, and a push can land between them.
+const many = pulls[3]!;
+const later = "c7d8e9f".padEnd(40, "0");
+let pushed = false;
+const manyFiles = () =>
+  [
+    ...(pushed ? ["src/added.ts"] : []),
+    ...Array.from({ length: 21 }, (_, i) => `src/tiles/${i + 10}.ts`),
+  ].map((filename) => ({
+    filename,
+    status: "modified",
+    additions: 1,
+    deletions: 0,
+    patch: "@@ -1 +1,2 @@\n a\n+b",
+  }));
 const github = createServer((request, response) => {
   const url = new URL(request.url!, "http://127.0.0.1");
   const send = (status: number, body: unknown) => {
@@ -231,6 +246,8 @@ const github = createServer((request, response) => {
   if (!name || !pull || down) return send(down ? 502 : 404, {});
   const page = Number(url.searchParams.get("page") ?? 1);
   const first = pull === cart && page === 1;
+  if (part === "files" && pull === many)
+    return send(200, manyFiles().slice((page - 1) * 20, page * 20));
   if (part === "files")
     return send(
       200,
@@ -276,8 +293,12 @@ const github = createServer((request, response) => {
     commits: 2,
     additions: 2,
     deletions: 2,
-    changed_files: pull === cart ? 1 : 0,
-    head: { ref: pull.branch, sha: fix, repo: { full_name: pull.repository } },
+    changed_files: pull === cart ? 1 : pull === many ? manyFiles().length : 0,
+    head: {
+      ref: pull.branch,
+      sha: pull === many && pushed ? later : fix,
+      repo: { full_name: pull.repository },
+    },
     base: {
       ref: "main",
       repo: { id: 70, full_name: pull.repository, private: false },
@@ -561,6 +582,27 @@ try {
   }
   check("Back, Forward and Back to PRs keep filters, search, scroll and focus");
 
+  // The list can move again after Back. Forward and Back to PRs return there.
+  await openReady(page, url("?prs"));
+  await page.evaluate(() => window.scrollTo(0, 60));
+  await shown(page).nth(2).click();
+  await page.locator(".fix-title").waitFor();
+  await page.goBack();
+  await page.locator(".fix-title").waitFor({ state: "detached" });
+  const lower = await page.evaluate(async () => {
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    return Math.round(window.scrollY);
+  });
+  assert(lower > 200);
+  await page.goForward();
+  await page.locator(".fix-title").waitFor();
+  await page.getByRole("link", { name: "Back to PRs" }).click();
+  await page.locator(".fix-title").waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => Math.round(window.scrollY)), lower);
+  check("the list returns to where it was last left, also after Forward");
+
   await page.setViewportSize({ width: 1440, height: 900 });
   const requests: string[] = [];
   page.on("request", (request) => requests.push(request.url()));
@@ -645,6 +687,11 @@ try {
     `?prs&pr=${ids[0]}&tab=files`,
   ]) {
     await openReady(page, url(query));
+    // The page is ready before its comments and files arrive.
+    if (query.includes("tab=files"))
+      await page.locator(".fix-line").first().waitFor();
+    else if (query.includes("pr="))
+      await page.getByText("Moved it after the removal").waitFor();
     assert.equal(
       await page.evaluate(
         () => document.documentElement.scrollWidth - innerWidth,
@@ -654,6 +701,28 @@ try {
     );
   }
   check("files, run facts and every page fit from 320px in both themes");
+
+  // A push between two pages would mix two versions, so the list starts again.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openReady(page, url(`?prs&pr=${ids[3]}&tab=files`));
+  const fileCount = (count: number) =>
+    page.waitForFunction(
+      (count) => document.querySelectorAll(".fix-file").length === count,
+      count,
+    );
+  await fileCount(20);
+  pushed = true;
+  await page.getByRole("button", { name: "Load more files" }).click();
+  await page.getByText("22 files changed").waitFor();
+  await fileCount(20);
+  const sources = await page
+    .locator(".fix-file .benchmark-source")
+    .evaluateAll((links) => links.map((link) => link.getAttribute("href")));
+  assert.match(sources[0]!, /src\/added\.ts$/);
+  assert(sources.every((to) => to!.includes(later)));
+  await page.getByRole("button", { name: "Load more files" }).click();
+  await fileCount(22);
+  check("a push between pages of files starts the list again");
 
   // A merged branch may be gone, so its name opens the commit it ended on.
   await page.setViewportSize({ width: 1440, height: 900 });

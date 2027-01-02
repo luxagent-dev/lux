@@ -174,6 +174,10 @@ function FeedbackNote({ item, pull }: { item: Item; pull: BenchmarkPull }) {
   );
 }
 
+// A push between two pages of files would mix two versions in one list.
+const sameCommit = (first: BenchmarkPullDetail, page: BenchmarkPullDetail) =>
+  first.sha === page.sha;
+
 /** Reads again after a failure, and ignores an answer for an earlier request. */
 function useRead<T>(read: (() => Promise<T>) | undefined) {
   const [state, setState] = useState<{ data?: T; error?: string }>({});
@@ -194,15 +198,18 @@ function useRead<T>(read: (() => Promise<T>) | undefined) {
   return { ...state, again: () => setAttempt((n) => n + 1) };
 }
 
-/** Loads the first page, then adds one page at a time. */
+/** Loads the first page, then adds one page at a time. A page that doesn't
+ * belong with the first one starts the list again. */
 function usePages<T extends { next: string | null }>(
   enabled: boolean,
   load: (cursor: string | null) => Promise<T>,
+  belongs?: (first: T, page: T) => boolean,
 ) {
   const [pages, setPages] = useState<T[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const busy = useRef(false);
+  const first = useRef<T>(undefined);
   const more = useCallback(
     async (cursor: string | null) => {
       if (busy.current) return;
@@ -210,7 +217,10 @@ function usePages<T extends { next: string | null }>(
       setLoading(true);
       setError("");
       try {
-        const page = await load(cursor);
+        let page = await load(cursor);
+        if (cursor && first.current && belongs?.(first.current, page) === false)
+          page = await load((cursor = null));
+        if (!cursor) first.current = page;
         setPages((old) => (cursor ? [...old, page] : [page]));
       } catch (failure) {
         setError((failure as Error).message);
@@ -219,7 +229,7 @@ function usePages<T extends { next: string | null }>(
         setLoading(false);
       }
     },
-    [load],
+    [load, belongs],
   );
   const started = pages.length > 0;
   useEffect(() => {
@@ -362,7 +372,7 @@ export function PullView({
     },
     [request, api],
   );
-  const files = usePages(place.tab === "files", loadFiles);
+  const files = usePages(place.tab === "files", loadFiles, sameCommit);
   const saved = feedback.pages[0];
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus({ preventScroll: true }), []);

@@ -50,7 +50,7 @@ const statuses: Record<string, string> = {
   draft: "Draft",
 };
 const views = { all: "All", verified: "Verified", unconfirmed: "Unconfirmed" };
-// Where the list was when a pull request opened. It survives a visit to a run.
+// Where the list was last left. It survives a visit to a run.
 const LEFT_AT = "lux-benchmark-list";
 
 // The address holds the view, filters and open pull request, so Back, Forward
@@ -60,8 +60,18 @@ function usePlace(initial: Place) {
   useEffect(() => {
     const read = () =>
       setPlace(readPlace(new URLSearchParams(location.search)));
+    // Back can show the list again, and it can move before Forward returns to
+    // the pull request. Only opening one from the list passes through go().
+    const keep = () => {
+      if (!readPlace(new URLSearchParams(location.search)).pr)
+        sessionStorage.setItem(LEFT_AT, String(window.scrollY));
+    };
     window.addEventListener("popstate", read);
-    return () => window.removeEventListener("popstate", read);
+    window.addEventListener("scroll", keep, { passive: true });
+    return () => {
+      window.removeEventListener("popstate", read);
+      window.removeEventListener("scroll", keep);
+    };
   }, []);
   const go = useCallback((to: Place, replace = false) => {
     const from = readPlace(new URLSearchParams(location.search));
