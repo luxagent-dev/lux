@@ -680,6 +680,17 @@ test("the backfill report matches GitHub's totals and prints no text", async (t)
   });
   // A token's owner also sees their own unsent review. It isn't a difference.
   assert.deepEqual(await feedbackReport(pool, fetch, "test-token"), report);
+  // One refused repository is a difference. Only a limit ends the report.
+  state.status = 403;
+  const refused = await feedbackReport(pool, fetch, undefined);
+  assert.deepEqual(
+    [refused.differences.map((row) => row.refused), refused.github],
+    [[true], { comment: 0, review: 0, inline: 0 }],
+  );
+  state.headers = { "retry-after": "60" };
+  await assert.rejects(feedbackReport(pool, fetch, undefined), /answered 403/);
+  state.status = 200;
+  state.headers = {};
   const ids = await feedbackIds(pool, "studio/calendar#42");
   assert(ids.some((row) => row.id === "8288213646" && row.characters > 0));
   assert(!JSON.stringify([report, ids]).match(/SECRET|casey|helper/));

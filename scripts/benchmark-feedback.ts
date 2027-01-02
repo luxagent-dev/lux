@@ -2,6 +2,7 @@ import { pathToFileURL } from "node:url";
 import { Pool } from "pg";
 import { feedbackRows, queueFeedback } from "../src/benchmark-feedback.ts";
 import { pullReference } from "../src/benchmark-inputs.ts";
+import { githubLimit } from "../src/github-limit.ts";
 
 // Queues and checks the feedback backfill. It prints counts, pull request
 // addresses, IDs and times, and never an author or any text.
@@ -14,7 +15,7 @@ async function githubCounts(
   path: string,
   request: typeof fetch,
   token?: string,
-): Promise<Counts | null> {
+): Promise<Counts | "refused" | null> {
   const get = async (suffix: string) => {
     const response = await request(`https://api.github.com/${path}${suffix}`, {
       signal: AbortSignal.timeout(10000),
@@ -25,6 +26,13 @@ async function githubCounts(
       },
     });
     if ([404, 410, 451].includes(response.status)) return null;
+    // A 403 that isn't a limit is about this repository. The others can
+    // still be compared.
+    if (
+      response.status === 403 &&
+      !githubLimit(response, await response.text())
+    )
+      return "refused";
     if (!response.ok)
       throw new Refused(
         `GitHub answered ${response.status}. ${token ? "Try again later." : "Set GITHUB_TOKEN for a higher limit."}`,
@@ -32,7 +40,7 @@ async function githubCounts(
     return response;
   };
   const pull = await get("");
-  if (!pull) return null;
+  if (!pull || pull === "refused") return pull;
   const { comments, review_comments: inline, base } = await pull.json();
   if (base?.repo?.private !== false) return null;
   // GitHub gives no total for reviews, and a token's owner also gets their own
@@ -40,7 +48,7 @@ async function githubCounts(
   let review = 0;
   for (let page = 1; ; page++) {
     const reviews = await get(`/reviews?per_page=100&page=${page}`);
-    if (!reviews) return null;
+    if (!reviews || reviews === "refused") return reviews;
     review += feedbackRows("review", await reviews.json()).length;
     if (!/rel="next"/.test(reviews.headers.get("link") ?? "")) break;
   }
@@ -81,17 +89,22 @@ export async function feedbackReport(
   for (let at = 0; at < rows.length; at += 8)
     compared.push(
       ...(await Promise.all(
-        rows.slice(at, at + 8).map(async (row) => ({
-          pull: row.pull as string,
-          status: row.status as string,
-          error: row.last_error as string | null,
-          saved: {
-            comment: row.comment,
-            review: row.review,
-            inline: row.inline,
-          },
-          github: await githubCounts(row.path, request, token),
-        })),
+        rows.slice(at, at + 8).map(async (row) => {
+          const github = await githubCounts(row.path, request, token);
+          return {
+            pull: row.pull as string,
+            status: row.status as string,
+            error: row.last_error as string | null,
+            saved: {
+              comment: row.comment,
+              review: row.review,
+              inline: row.inline,
+            },
+            github: github === "refused" ? null : github,
+            // GitHub wouldn't say, so nothing is known about this one.
+            refused: github === "refused",
+          };
+        }),
       )),
     );
   const status: Record<string, number> = {};
@@ -105,10 +118,12 @@ export async function feedbackReport(
     github: sum(readable.map((row) => row.github!)),
     // A pull request GitHub no longer shows is settled once Lux has hidden it.
     differences: compared.filter((row) =>
-      row.github
-        ? row.status !== "complete" ||
-          JSON.stringify(row.saved) !== JSON.stringify(row.github)
-        : row.status !== "unavailable",
+      row.refused
+        ? true
+        : row.github
+          ? row.status !== "complete" ||
+            JSON.stringify(row.saved) !== JSON.stringify(row.github)
+          : row.status !== "unavailable",
     ),
   };
 }
