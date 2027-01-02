@@ -35,7 +35,7 @@ jobs:
       commit: ${{ steps.commit.outputs.sha }}
       machines: ${{ steps.plan.outputs.machines }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.ref_name == 'main' && 'dev' || github.ref }}
           persist-credentials: false
@@ -58,7 +58,7 @@ jobs:
           import {saveProductionBuild} from './scripts/ci-production-build.mjs';
           await saveProductionBuild({clerkPublishableKey:process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY,browserAssets:true});
           JS
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             next-build.tgz
@@ -76,7 +76,7 @@ jobs:
     runs-on: ${{ vars.LUX_OUTSIDE_RUNNER || 'ubuntu-24.04-arm' }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.build.outputs.commit }}
           persist-credentials: false
@@ -84,7 +84,7 @@ jobs:
       - uses: ./.github/actions/browser-tools
         with:
           mode: ${{ matrix.group == 'hosted' && 'services' || 'pages' }}
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             next-build.tgz
@@ -113,7 +113,7 @@ jobs:
           LUX_CI_PRODUCTION_BUILD: "true"
           LUX_TEST_SHARD: ${{ matrix.shard }}
           LUX_TEST_SHARDS: ${{ matrix.shards }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: browser-result-${{ matrix.group }}-${{ matrix.shard }}-${{ matrix.round }}
@@ -133,11 +133,11 @@ jobs:
       issues: write
     steps:
       # The code that may open issues comes from the branch of this workflow.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: ./.github/actions/dependencies
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: browser-result-*
           path: results
@@ -148,7 +148,7 @@ jobs:
           RESULTS: results
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           GH_TOKEN: ${{ github.token }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: browser-results

@@ -88,7 +88,7 @@ jobs:
           assert(state.entries.some(e=>e.phase==='testing' && e.candidate.sha===process.env.CANDIDATE && (e.attempts||1)===Number(process.env.QUEUE_ATTEMPT)),'The candidate is not admitted to the queue');
           JS
       - &a2
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.candidate }}
           persist-credentials: false
@@ -97,7 +97,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.5.0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24.19.0
       - &cli
@@ -113,7 +113,7 @@ jobs:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
       - run: node scripts/ci-sealed-build.mjs wait queue-ask-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }} prepare
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: settings-key.txt
           key: queue-ask-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -122,7 +122,7 @@ jobs:
         run: node scripts/ci-sealed-build.mjs settings settings-key.txt sealed-settings.bin
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: sealed-settings.bin
           key: queue-sealed-settings-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -146,7 +146,7 @@ jobs:
       - name: Make a one-time key for the production settings
         if: runner.environment == 'github-hosted'
         run: node scripts/ci-sealed-build.mjs ask settings-key.txt
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         if: runner.environment == 'github-hosted'
         with:
           path: settings-key.txt
@@ -169,7 +169,7 @@ jobs:
       - name: Wait for the production settings
         if: runner.environment == 'github-hosted'
         run: node scripts/ci-sealed-build.mjs wait queue-sealed-settings-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }} settings
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         if: runner.environment == 'github-hosted'
         with:
           path: sealed-settings.bin
@@ -227,7 +227,7 @@ jobs:
       # can read it too: scripts/ci-shared-app.mjs keeps private keys and
       # settings out, and a candidate from before that script never shares its
       # app. The app's receipt is checked again after the copy.
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         if: hashFiles('scripts/ci-shared-app.mjs') != ''
         with:
           path: |
@@ -243,7 +243,7 @@ jobs:
         run: |
           kept="$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=$KEY&ref=$GITHUB_REF" --jq .total_count || true)"
           if [ "${kept:-0}" = 0 ]; then echo missing=true >> "$GITHUB_OUTPUT"; fi
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         if: hashFiles('scripts/ci-shared-app.mjs') != '' && steps.app-copy.outputs.missing == 'true'
         with:
           path: |
@@ -280,7 +280,7 @@ jobs:
         env:
           LUX_SEAL_KEY: ${{ steps.settings.outputs.seal-key }}
         id: seal
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         if: runner.environment == 'github-hosted'
         with:
           path: sealed-build.bin
@@ -339,7 +339,7 @@ jobs:
     steps:
       - *a1
       - *a2
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24.19.0
       # This download can stall on the Mac mini's network. Good ones take under 20
@@ -349,7 +349,7 @@ jobs:
         id: download
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with: &sealed-build
           path: sealed-build.bin
           key: queue-sealed-build-${{ inputs.candidate }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -371,7 +371,7 @@ jobs:
       - name: Download the encrypted build again
         if: steps.download.outcome != 'success'
         timeout-minutes: 1
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with: *sealed-build
       - name: Decrypt the deployable build
         run: node scripts/ci-sealed-build.mjs open sealed-build.bin
@@ -496,7 +496,7 @@ jobs:
       # Anyone can download files uploaded to GitHub from a public repository, so
       # this has only the reports that pull request checks upload too. The gate
       # never reads them, so a full storage quota must not fail the tests.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always() && runner.environment == 'github-hosted'
         continue-on-error: true
         with:
@@ -615,7 +615,7 @@ jobs:
           }
           JS
       - &copy-app
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         if: runner.environment == 'github-hosted' || vars.LUX_APP_BUILD_RUNNER == 'ubuntu-24.04-arm'
         with:
           path: |
@@ -673,7 +673,7 @@ jobs:
             .cache/ci-cases/*/artifacts/
           include-hidden-files: true
           retention-days: 3
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always() && runner.environment == 'github-hosted'
         continue-on-error: true
         with:
@@ -778,7 +778,7 @@ jobs:
             .cache/ci-cases/*/artifacts/
           include-hidden-files: true
           retention-days: 3
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always() && runner.environment == 'github-hosted'
         continue-on-error: true
         with:

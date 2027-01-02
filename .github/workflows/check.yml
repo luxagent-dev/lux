@@ -24,7 +24,7 @@ jobs:
       # attempt. The wait is recorded in the report.
       - id: start
         run: echo "at=$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -61,7 +61,7 @@ jobs:
             test-results/failures-unit.json
             test-results/coverage/lcov.info
           retention-days: 14
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always() && github.event.pull_request.base.ref == 'dev' && github.server_url == 'https://github.com'
         continue-on-error: true
         with: *feedback
@@ -73,12 +73,12 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           fetch-depth: 0
           filter: blob:none
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24.19.0
       - name: Confirm the integration receipt for this main commit
@@ -97,7 +97,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           fetch-depth: 2
@@ -119,13 +119,13 @@ jobs:
       - name: Build and check the docs
         if: ${{ !cancelled() && steps.pages.outcome == 'success' }}
         run: node scripts/ci-docs.mjs --base "$(git rev-parse HEAD^1)"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure() && contains(steps.pages.outputs.checks, 'ci:review')
         with:
           name: review-report
           path: artifacts/reviews/lintapple.json
           retention-days: 3
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure() && contains(steps.pages.outputs.checks, 'ci:repository')
         with:
           name: docs-pictures

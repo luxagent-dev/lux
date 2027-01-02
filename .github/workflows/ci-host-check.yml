@@ -23,7 +23,7 @@ jobs:
           test "$RUNNER_ARCH" = ARM64
           test "$RUNNER_ENVIRONMENT" = self-hosted
           uname -a
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           fetch-depth: 0

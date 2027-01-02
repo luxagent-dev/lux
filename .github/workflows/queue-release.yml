@@ -23,11 +23,11 @@ jobs:
       integrationRunId: ${{ steps.select.outputs.integrationRunId }}
       liveAcceptance: ${{ steps.select.outputs.liveAcceptance }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: main
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24.19.0
       - id: select
@@ -64,17 +64,17 @@ jobs:
       LUX_RELEASE_LIVE_ACCEPTANCE: ${{ needs.select.outputs.liveAcceptance }}
       LUX_RELEASE_ACCEPTANCE_ALLOWANCE_CENTS: ${{ vars.QUEUE_ACCEPTANCE_ALLOWANCE_CENTS }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: main
           path: control
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.select.outputs.sha }}
           path: source
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24.19.0
       - name: Read the selected release identity
@@ -185,11 +185,11 @@ jobs:
       group: lux-queue-control
       queue: max
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: main
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24.19.0
       - run: node scripts/queue.mjs finish-release

@@ -50,7 +50,7 @@ jobs:
           assert(pulls.some(p=>p.head.sha === ref && p.head.repo.full_name === repository &&
             p.user.login==='gholtzap' && ['dev','main'].includes(p.base.ref)), 'Use the exact head of an owner-authored repository PR to dev or main.');
           JS
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
