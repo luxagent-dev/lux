@@ -189,6 +189,21 @@ async function linkedPull(t: { after(work: () => Promise<void>): void }) {
       )
     ).rows[0].id as string;
   const result = await link();
+  /** A second linked pull request, in a repository the fake GitHub doesn't know. */
+  const another = async () => {
+    const id = (
+      await pool.query(
+        `INSERT INTO lux_outcome_pulls(owner,repository,number,github_id,context,discovery,fix,state,pull_etag,timeline_etag,due_at)
+         VALUES('__public_catalog__','studio/blocked',7,346,'organic','lux','unknown','open','"same"','"same"',now()+interval '30 days') RETURNING id`,
+      )
+    ).rows[0].id;
+    await pool.query(
+      `INSERT INTO lux_benchmark_results(run_id,finding_id,result,pull_id,title,author)
+       VALUES($1,$2,'unchecked',$3,'Keep leap day','casey-example')`,
+      [runId, randomUUID(), id],
+    );
+    return id;
+  };
   const sync = async () =>
     (await pool.query("SELECT * FROM lux_benchmark_feedback_pulls")).rows[0];
   const saved = async () =>
@@ -219,6 +234,7 @@ async function linkedPull(t: { after(work: () => Promise<void>): void }) {
     findingId,
     result,
     link,
+    another,
     sync,
     saved,
     tick,
@@ -490,18 +506,8 @@ test("limits, errors and lost leases retry without storing what GitHub said", as
 });
 
 test("a refusal for one repository doesn't hold back another pull request", async (t) => {
-  const { state, pool, runId, saved, tick } = await linkedPull(t);
-  const blocked = (
-    await pool.query(
-      `INSERT INTO lux_outcome_pulls(owner,repository,number,github_id,context,discovery,fix,state,pull_etag,timeline_etag,due_at)
-       VALUES('__public_catalog__','studio/blocked',7,346,'organic','lux','unknown','open','"same"','"same"',now()+interval '30 days') RETURNING id`,
-    )
-  ).rows[0].id;
-  await pool.query(
-    `INSERT INTO lux_benchmark_results(run_id,finding_id,result,pull_id,title,author)
-     VALUES($1,$2,'unchecked',$3,'Keep leap day','casey-example')`,
-    [runId, randomUUID(), blocked],
-  );
+  const { state, pool, another, saved, tick } = await linkedPull(t);
+  const blocked = await another();
   // The refused pull request is always first in line.
   await pool.query(
     "UPDATE lux_benchmark_feedback_pulls SET due_at=now()-interval '1 hour' WHERE pull_id=$1",
@@ -551,7 +557,7 @@ test("a refusal for one repository doesn't hold back another pull request", asyn
 });
 
 test("a connection reads every page in one tick, follows a rename and never saves an unsent review", async (t) => {
-  const { state, pool, sync, saved, tick } = await linkedPull(t);
+  const { state, pool, another, sync, saved, tick } = await linkedPull(t);
   await saveConnection(pool);
   connect(t);
   state.moved = true;
@@ -586,6 +592,29 @@ test("a connection reads every page in one tick, follows a rename and never save
   await pool.query("UPDATE lux_benchmark_feedback_pulls SET due_at=now()");
   await tick();
   assert.equal((await sync()).last_error, "rate_limit");
+  // Nothing asks GitHub during the wait: not the pull request that met the
+  // limit, and not another one with newer activity that wasn't due.
+  const other = await another();
+  await pool.query(
+    `UPDATE lux_benchmark_feedback_pulls SET due_at=now()+interval '6 hours',completed_at=now(),saved_updated_at=$2
+     WHERE pull_id=$1`,
+    [other, at(20)],
+  );
+  await pool.query("UPDATE lux_outcome_pulls SET updated_at=$1", [at(40)]);
+  const waited = state.requests.length;
+  await tick(2);
+  assert.equal(state.requests.length, waited);
+  // The newer activity doesn't wake an idle database before the limit ends.
+  assert(
+    (await pool.query(feedbackDueSql())).rows[0].greatest.getTime() >
+      Date.now() + 300_000,
+  );
+  await pool.query(
+    "UPDATE lux_benchmark_feedback_pulls SET due_at=now() WHERE last_error='rate_limit'",
+  );
+  state.headers = {};
+  await tick();
+  assert(state.requests.length > waited);
 });
 
 test("a repository that turns private during a connected pass is hidden, not completed", async (t) => {
@@ -613,9 +642,10 @@ test("a repository that turns private during a connected pass is hidden, not com
   await pool.query("UPDATE lux_benchmark_feedback_pulls SET due_at=now()");
   await tick();
   row = await sync();
+  // The last page waits with it, so the retry doesn't read every page again.
   assert.deepEqual(
-    [row.last_error, row.attempts, row.completed_at],
-    ["request", 1, null],
+    [row.last_error, row.attempts, row.completed_at, row.stage],
+    ["request", 1, null, "inline"],
   );
   state.status = 200;
   state.before = () => {};
@@ -650,6 +680,17 @@ test("the backfill report matches GitHub's totals and prints no text", async (t)
   });
   // A token's owner also sees their own unsent review. It isn't a difference.
   assert.deepEqual(await feedbackReport(pool, fetch, "test-token"), report);
+  // One refused repository is a difference. Only a limit ends the report.
+  state.status = 403;
+  const refused = await feedbackReport(pool, fetch, undefined);
+  assert.deepEqual(
+    [refused.differences.map((row) => row.refused), refused.github],
+    [[true], { comment: 0, review: 0, inline: 0 }],
+  );
+  state.headers = { "retry-after": "60" };
+  await assert.rejects(feedbackReport(pool, fetch, undefined), /answered 403/);
+  state.status = 200;
+  state.headers = {};
   const ids = await feedbackIds(pool, "studio/calendar#42");
   assert(ids.some((row) => row.id === "8288213646" && row.characters > 0));
   assert(!JSON.stringify([report, ids]).match(/SECRET|casey|helper/));
