@@ -205,9 +205,11 @@ export function FindingLog({
       setError("");
       try {
         const path = findingLogPath(runId, id);
+        const keep = keptPagesOf(request).reading();
         const next = await request<RunLogPage>(path);
-        keptPagesOf(request).set(path, next);
-        if (live) setPage(next);
+        if (!live) return;
+        keep(path, next);
+        setPage(next);
       } catch (cause) {
         if (live)
           setError(

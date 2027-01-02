@@ -235,10 +235,12 @@ export function LinearFindingAction({
   // reports a failure only after the user asks for an issue.
   useEffect(() => {
     let active = true;
+    const keep = keptPagesOf(request).reading();
     void request<Context>(linearContextPath(finding.id))
       .then((value) => {
-        keptPagesOf(request).set(linearContextPath(finding.id), value);
-        if (active) setContext(value);
+        if (!active) return;
+        keep(linearContextPath(finding.id), value);
+        setContext(value);
       })
       .catch(() => {})
       .finally(() => {

@@ -60,8 +60,20 @@ export class KeptPages {
     if (this.pages.size > PAGES_KEPT)
       this.pages.delete(this.pages.keys().next().value!);
   }
+  private cleared = 0;
   clear() {
     this.pages.clear();
+    this.cleared++;
+  }
+  /**
+   * Called before a read starts. The answer is kept through what this
+   * returns, and only while nothing has changed since the read began.
+   */
+  reading() {
+    const began = this.cleared;
+    return (path: string, value: unknown) => {
+      if (began === this.cleared) this.set(path, value);
+    };
   }
 }
 

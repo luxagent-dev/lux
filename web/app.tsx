@@ -1154,6 +1154,7 @@ export function Dashboard({
       // Navigation skips obsolete route reads; workspace updates still publish.
       // Writes need a fresh read after an older poll has completed.
       const next = (loading.current || Promise.resolve()).then(async () => {
+        const keep = keptPages.reading();
         // A run's, agent's or finding's reads do not depend on the workspace,
         // so they start with the workspace read. Navigation still discards
         // their results below. The agent's project comes from the loaded workspace;
@@ -1260,7 +1261,7 @@ export function Dashboard({
               }
               if (routeRef.current !== route) return;
               setDetailError(undefined);
-              keptPages.set(findingPath(route.id), value);
+              keep(findingPath(route.id), value);
               queueFindingRef.current = value;
               setQueueFinding(value);
               queueFindingUpdatedAt.current = Date.now();
@@ -1280,7 +1281,7 @@ export function Dashboard({
                   value: nextDetail.revision || "",
                 };
                 setDetailError(undefined);
-                keptPages.set(runPath(route.id), nextDetail);
+                keep(runPath(route.id), nextDetail);
                 freshRun.current = route;
                 setDetail(nextDetail);
               } catch (cause) {
@@ -1317,6 +1318,7 @@ export function Dashboard({
   // workspace, and of the page before, can take longer. refresh() still reads
   // it, which replaces a kept copy with the current one.
   const showEarly = useCallback(() => {
+    const keep = keptPages.reading();
     if (route.name === "finding") {
       const path = findingPath(route.id);
       const show = (value: FindingQueueDetail | undefined, readAt: number) => {
@@ -1328,7 +1330,7 @@ export function Dashboard({
             queueFindingUpdatedAt.current)
         )
           return;
-        if (readAt) keptPages.set(path, value);
+        if (readAt) keep(path, value);
         setDetailError(undefined);
         queueFindingRef.current = value;
         setQueueFinding(value);
@@ -1347,7 +1349,7 @@ export function Dashboard({
         if (!value || routeRef.current !== route || freshRun.current === route)
           return;
         if (fresh) {
-          keptPages.set(path, value);
+          keep(path, value);
           freshRun.current = route;
         }
         // A kept copy has no revision to trust, so the next poll reads the
@@ -1644,6 +1646,7 @@ export function Dashboard({
       )
         return;
       polling = true;
+      const keep = keptPages.reading();
       try {
         const version = await request<{ revision: string; state: string }>(
           `/api/runs/${route.id}/revision`,
@@ -1670,7 +1673,7 @@ export function Dashboard({
             id: route.id,
             value: updated.revision || version.revision,
           };
-          keptPages.set(runPath(route.id), updated);
+          keep(runPath(route.id), updated);
           freshRun.current = routeRef.current;
           setDetail(updated);
         }
@@ -6578,8 +6581,12 @@ function EarlyPages({
         ])
       : [state.runs, sortAgents(state.agents, "custom", "active")];
     const pages = keptPagesOf(request);
+    const store = pages.reading();
     const keep = async (key: string, path = key) => {
-      if (!pages.get(key)) pages.set(key, await request(path));
+      if (pages.get(key)) return;
+      const value = await request(path);
+      // A page that read it meanwhile has the newer answer.
+      if (!pages.get(key)) store(key, value);
     };
     const first = agents.slice(0, EARLY_AGENTS);
     // One page that cannot be read does not stop the others.
@@ -7331,10 +7338,12 @@ function FindingView({
     // What was read before stays on screen while it is read again.
     if (evidenceAttempt || !keptPagesOf(request).get(path))
       setEvidenceState({ state: "loading" });
+    const keep = keptPagesOf(request).reading();
     void request<RunResults>(path)
       .then((detail) => {
-        keptPagesOf(request).set(path, detail);
-        if (current) setEvidenceState({ state: "ready", detail });
+        if (!current) return;
+        keep(path, detail);
+        setEvidenceState({ state: "ready", detail });
       })
       .catch((cause) => {
         if (current)

@@ -102,6 +102,13 @@ test("kept pages belong to one request function and go after a change", () => {
     keptPagesOf(one).set(`/api/runs/${index}`, index);
   assert.equal(keptPagesOf(one).get("/api/runs/a"), undefined);
   assert.equal(keptPagesOf(one).get("/api/runs/39"), 39);
+  // A read that began before a change does not bring back what the change
+  // made old; one that began after it is kept.
+  const before = keptPagesOf(one).reading();
   keptPagesOf(one).clear();
   assert.equal(keptPagesOf(one).get("/api/runs/39"), undefined);
+  before("/api/runs/39", "old");
+  assert.equal(keptPagesOf(one).get("/api/runs/39"), undefined);
+  keptPagesOf(one).reading()("/api/runs/39", "new");
+  assert.equal(keptPagesOf(one).get("/api/runs/39"), "new");
 });

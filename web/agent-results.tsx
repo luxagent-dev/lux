@@ -85,9 +85,11 @@ export function AgentLatestResult({
         setResult({ phase: "empty" });
         return;
       }
+      const keep = keptPagesOf(request).reading();
       const detail = await request<RunResults>(runResultsPath(id));
-      keptPagesOf(request).set(agentLatestKey(agentId), detail);
-      if (current) setResult({ phase: "ready", detail });
+      if (!current) return;
+      keep(agentLatestKey(agentId), detail);
+      setResult({ phase: "ready", detail });
     };
     void load().catch((cause: unknown) => {
       if (current)

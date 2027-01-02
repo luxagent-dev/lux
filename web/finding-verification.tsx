@@ -202,9 +202,10 @@ export function VerificationSettings({
     async (signal: AbortSignal) => {
       setValue(keptPagesOf(request).get<Settings>(path));
       setCurrent(false);
+      const keep = keptPagesOf(request).reading();
       const status = await request<Settings>(path);
-      keptPagesOf(request).set(path, status);
       if (!signal.aborted) {
+        keep(path, status);
         setValue(status);
         setCurrent(true);
       }

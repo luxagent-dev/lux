@@ -121,10 +121,11 @@ export function Repairs({
     const version = ++loadVersion.current;
     loads.current++;
     try {
+      const keep = keptPagesOf(request).reading();
       const value = await request<Status>(repairsPath(projectId));
-      keptPagesOf(request).set(repairsPath(projectId), value);
       if (scope !== generation.current || version !== loadVersion.current)
         return;
+      keep(repairsPath(projectId), value);
       setStatus(value);
       setObservedAt(Date.now());
       // Read now: the update below runs later, after the reference is cleared.
