@@ -364,8 +364,8 @@ export class GithubQueue {
     );
   }
   // CI artifacts live in the self-hosted CI artifact store; see ci-store.mjs.
-  async artifacts(runId) {
-    return list(runId);
+  async artifacts(runId, options) {
+    return list(runId, options);
   }
   async downloadFiles(runId, name, names) {
     const directory = await mkdtemp(join(tmpdir(), "lux-queue-artifact-"));

@@ -1,3 +1,4 @@
+import { ReleaseStoreError, releaseStoreRoot } from "./ci-store.mjs";
 import { controlsQueue } from "./queue-events.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -398,8 +399,16 @@ if (["controller", "schedule"].includes(mode)) {
     !state.release &&
     process.env.QUEUE_RELEASE_ENABLED === "true" &&
     admission.state === "ready"
-  )
-    await cloud.dispatchRelease();
+  ) {
+    // A failed selection triggers another controller run. Wait for repair
+    // instead of dispatching a release on every completion.
+    const store = await releaseStoreRoot().catch((error) => {
+      if (!(error instanceof ReleaseStoreError)) throw error;
+      console.warn(`::warning::${error.message}`);
+      return null;
+    });
+    if (store) await cloud.dispatchRelease();
+  }
 } else if (mode === "retry-preparation") {
   assert.equal(
     process.env.GITHUB_EVENT_NAME,
@@ -413,6 +422,7 @@ if (["controller", "schedule"].includes(mode)) {
   );
   await queue.retryPreparation(process.env.QUEUE_RETRY_RELEASE_OWNER);
 } else if (mode === "select-release") {
+  if (admission.state === "ready") await releaseStoreRoot();
   const selected = await queue.selectRelease(process.env.GITHUB_RUN_ID, {
     held: admission.state === "held",
     attempt: Number(process.env.GITHUB_RUN_ATTEMPT || "1"),

@@ -4,6 +4,15 @@
 Use a new directory for each new registration. For repeat setup, keep the
 registered directory and its matching .runner file in place. Setup uses
 bin/runsvc.sh from that directory to restore the service start script.
+
+Before merging the store change, finish outstanding retries and prepare an empty
+sibling of STORE with the suffix -control. The control and production jobs
+must share its owner account. Use mode 0700 and a parent owned by root or
+that account without group or other write access. Keep old receipts separate.
+
+If the folder is lost, restore it and its contents before retrying a release.
+A confirmed first-attempt skip returns the changes to pending. For an uncertain
+deployment, reconcile the original run after restoring its receipts.
 """
 import json
 import plistlib

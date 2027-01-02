@@ -26,6 +26,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  rename,
   rm,
   stat,
   symlink,
@@ -35,6 +36,9 @@ import {
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
+import { GithubQueue } from "../scripts/queue-github.mjs";
+import { releaseBundles } from "../scripts/queue-reconcile.mjs";
+import { ciStore } from "./ci-store-fixture.ts";
 
 const run = promisify(execFile);
 const script = join(process.cwd(), "scripts/ci-store.mjs");
@@ -767,6 +771,337 @@ test("a reader never sees a partial artifact", async () => {
     }
     await writer;
     for (const size of sizes) assert.equal(size, 8 << 20);
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+test("the queue reads release receipts and integration results from separate stores", async () => {
+  const base = await mkdtemp(join(tmpdir(), "lux-receipts-"));
+  const previous = process.env.LUX_CI_STORE;
+  try {
+    const receipt = { queueOwner: "123", sha: "a".repeat(40) };
+    const acceptance = { runId: "existing-run" };
+    const name = "queue-production-123-1";
+    const store = await ciStore(base, {
+      ["123/" + name]: {
+        "release-receipt.json": receipt,
+        "release-acceptance.json": acceptance,
+      },
+      "123/queue-receipt-abc": { "receipt.json": { ok: true } },
+    });
+    process.env.LUX_CI_STORE = store;
+    const queue = new GithubQueue();
+    const release = { owner: "123" };
+    const current = join(store + "-control", "runs/123", name);
+    const legacy = join(store, "runs/123", name);
+    await rename(current, legacy);
+    assert.deepEqual(await releaseBundles(queue, release), []);
+    assert.deepEqual(
+      (await queue.artifacts(123)).map((a) => a.name),
+      ["queue-receipt-abc"],
+    );
+    assert.deepEqual(await queue.download(123, "queue-receipt-abc"), {
+      ok: true,
+    });
+    await rename(legacy, current);
+    assert.deepEqual(await releaseBundles(queue, release), [
+      { receipt, acceptance, outcome: undefined },
+    ]);
+  } finally {
+    if (previous === undefined) delete process.env.LUX_CI_STORE;
+    else process.env.LUX_CI_STORE = previous;
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test("release selections and cleanup audits stay private through pruning and removal", async () => {
+  const f = await fixture();
+  const control = f.store + "-control";
+  try {
+    await mkdir(control, { mode: 0o700 });
+    const selection = "queue-selection-100-1";
+    const audit = "release-cleanup-audit-100";
+    const put = (name: string) =>
+      cli(f, ["put"], {
+        INPUT_NAME: name,
+        INPUT_PATH: "receipt.json",
+        LUX_CI_STORE_MAX_BYTES: "1",
+      });
+    await put("queue-gate-abc");
+    await put(selection);
+    const listed = JSON.parse(
+      (await cli(f, ["list", "--release", "100"])).stdout,
+    );
+    assert.deepEqual(
+      listed.map((item: { name: string }) => item.name),
+      [selection],
+    );
+    await cli(f, ["get", selection, "--dir", "selected"]);
+    await put(audit);
+    await cli(f, ["get", audit, "--dir", "audited"]);
+    for (const folder of ["selected", "audited"])
+      assert.equal(
+        await readFile(join(f.workspace, folder, "receipt.json"), "utf8"),
+        '{"ok":true}\n',
+      );
+    assert.deepEqual(await readdir(join(control, "runs/100")), [audit]);
+    await cli(f, ["remove", audit]);
+    assert.deepEqual(await readdir(join(control, "runs/100")), []);
+    assert.deepEqual(await readdir(join(f.store, "runs/100")), [
+      "queue-gate-abc",
+    ]);
+    await put(selection);
+    await cli(f, ["prune", "--release"], { LUX_CI_STORE_MAX_BYTES: "0" });
+    assert.deepEqual(await readdir(join(control, "runs/100")), []);
+    assert.equal((await stat(control)).mode & 0o777, 0o700);
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+test("release jobs require an owner-only store under a protected parent", async () => {
+  const f = await fixture();
+  const control = f.store + "-control";
+  try {
+    const name = "queue-production-100-1";
+    const save = () =>
+      cli(f, ["put"], { INPUT_NAME: name, INPUT_PATH: "receipt.json" });
+    await assert.rejects(save(), /owner-only/);
+    await mkdir(control, { mode: 0o700 });
+    await chmod(control, 0o770);
+    await assert.rejects(save(), /owner-only/);
+    await chmod(control, 0o700);
+    await save();
+    await chmod(f.base, 0o770);
+    await assert.rejects(cli(f, ["get", name]), /protected parent/);
+    assert.deepEqual(await readdir(f.store), []);
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+test("a private release folder must belong to the runner even with mode 0700", async () => {
+  const f = await fixture();
+  try {
+    await mkdir(f.store + "-control", { mode: 0o700 });
+    const hook = join(f.base, "owner.mjs");
+    await writeFile(
+      hook,
+      `import fs from "node:fs/promises";
+       import { syncBuiltinESMExports } from "node:module";
+       const lstat = fs.lstat;
+       fs.lstat = async (path, ...args) => {
+         const info = await lstat(path, ...args);
+         if (path === process.env.LUX_CI_STORE + "-control") info.uid++;
+         return info;
+       };
+       syncBuiltinESMExports();`,
+    );
+    await assert.rejects(cli(f, ["list", "--release"], {}, hook), /owner-only/);
+  } finally {
+    await rm(f.base, { recursive: true, force: true });
+  }
+});
+
+// Run the controller and the selection upload against real directories. Only
+// GitHub is replaced. Each invocation reloads the previous one's saved state.
+async function releaseController(f: Awaited<ReturnType<typeof fixture>>) {
+  const file = join(f.workspace, "state.json");
+  const load = async () => JSON.parse(await readFile(file, "utf8"));
+  const hook = join(f.base, "transport.mjs");
+  await mkdir(f.store + "-control", { mode: 0o700 });
+  await writeFile(join(f.workspace, "event.json"), "{}");
+  await writeFile(
+    file,
+    JSON.stringify({
+      version: 1,
+      release: null,
+      deployed: null,
+      entries: [
+        {
+          number: 1,
+          head: "first",
+          phase: "merged",
+          mainSha: "main",
+          integrationRunId: 10,
+          candidate: { sha: "candidate", tree: "tree" },
+        },
+        { number: 2, head: "next", phase: "queued" },
+      ],
+    }),
+  );
+  await writeFile(
+    hook,
+    `import { readFile, writeFile, appendFile } from "node:fs/promises";
+     import { GithubQueue } from ${JSON.stringify(new URL("../scripts/queue-github.mjs", import.meta.url).href)};
+     globalThis.fetch = () => { throw Error("Unexpected network request"); };
+     const state = JSON.parse(await readFile("state.json", "utf8"));
+     Object.assign(GithubQueue.prototype, {
+       load: async () => state,
+       save: async () => writeFile("state.json", JSON.stringify(state)),
+       status: async () => {}, releaseAlert: async () => {},
+       pull: async () => ({ state: "open", head: "next" }),
+       main: async () => "main", ready: async () => true,
+       candidate: async () => ({ sha: "next", tree: "next-tree" }),
+       integration: async () => null,
+       dispatch: async entry => appendFile("dispatches", "integration " + entry.number + "\\n"),
+       dispatchRelease: async () => appendFile("dispatches", "release\\n"),
+       api: async path => {
+         if (path === "/pulls?state=open&per_page=100") return [];
+         if (path === "/actions/runs/100") return {
+           id: 100, status: process.argv[2] === "finish-release" ? "in_progress" : "completed",
+           run_attempt: Number(process.env.ATTEMPT), event: "workflow_dispatch",
+           path: ".github/workflows/queue-release.yml", head_branch: "main",
+           head_repository: { full_name: "luxagent-dev/lux" },
+         };
+         if (path === "/actions/runs/100/attempts/1/jobs?per_page=100")
+           return JSON.parse(process.env.JOBS);
+         throw Error("Unexpected request " + path);
+       }
+     });`,
+  );
+  const execute = async (
+    mode: string,
+    jobs = [skipped],
+    attempt = 1,
+    total = jobs.length,
+  ) => {
+    await run(
+      "node",
+      ["--import", hook, join(process.cwd(), "scripts/queue.mjs"), mode],
+      {
+        cwd: f.workspace,
+        env: {
+          PATH: process.env.PATH,
+          NODE_ENV: "test",
+          LUX_CI_STORE: f.store,
+          GITHUB_ACTIONS: "true",
+          GITHUB_REPOSITORY: "luxagent-dev/lux",
+          GITHUB_REF: "refs/heads/main",
+          GITHUB_EVENT_NAME: "workflow_dispatch",
+          GITHUB_EVENT_PATH: "event.json",
+          GITHUB_RUN_ID: "100",
+          GITHUB_RUN_ATTEMPT: "1",
+          QUEUE_RELEASE_ENABLED: "true",
+          QUEUE_LIVE_ACCEPTANCE_ENABLED: "false",
+          JOBS: JSON.stringify({ jobs, total_count: total }),
+          ATTEMPT: String(attempt),
+        },
+      },
+    );
+    return load();
+  };
+  const selected = await execute("select-release");
+  assert.equal(selected.release.owner, "100");
+  assert.equal(selected.entries[0].phase, "releasing");
+  return {
+    execute,
+    selected,
+    file,
+    dispatches: () => readFile(join(f.workspace, "dispatches"), "utf8"),
+  };
+}
+
+const skipped = {
+  name: "deploy",
+  run_id: 100,
+  run_attempt: 1,
+  status: "completed",
+  conclusion: "skipped",
+};
+
+for (const fault of ["missing", "misconfigured"]) {
+  test(`a skipped deployment frees the queue after selection with a ${fault} release folder`, async () => {
+    const f = await fixture();
+    try {
+      const { execute, dispatches, selected } = await releaseController(f);
+      const control = f.store + "-control";
+      if (fault === "missing") await rm(control, { recursive: true });
+      else await chmod(control, 0o770);
+      await assert.rejects(
+        cli(f, ["put"], {
+          INPUT_NAME: "queue-selection-100-1",
+          INPUT_PATH: "release-selection.json",
+        }),
+        /owner-only/,
+      );
+      const previous = process.env.LUX_CI_STORE;
+      process.env.LUX_CI_STORE = f.store;
+      try {
+        await assert.rejects(
+          releaseBundles(new GithubQueue(), selected.release),
+          /owner-only/,
+        );
+      } finally {
+        if (previous === undefined) delete process.env.LUX_CI_STORE;
+        else process.env.LUX_CI_STORE = previous;
+      }
+      assert.deepEqual(await readdir(f.store), []);
+      // The finish job can run before workflow completion, or the next
+      // controller can be the first to observe the failed selection upload.
+      if (fault === "missing") await execute("finish-release");
+      const state = await execute("controller");
+      assert.equal(state.release, null);
+      assert.equal(state.deployed, null);
+      assert.equal(state.entries[0].phase, "merged");
+      assert.equal(state.entries[0].release.phase, "deferred");
+      assert.equal(state.entries[1].phase, "testing");
+      assert.equal(await dispatches(), "integration 2\n");
+      await assert.rejects(execute("select-release"), /owner-only/);
+      if (fault === "missing") await mkdir(control, { mode: 0o700 });
+      else await chmod(control, 0o700);
+      await execute("controller");
+      assert.equal(await dispatches(), "integration 2\nrelease\n");
+    } finally {
+      await rm(f.base, { recursive: true, force: true });
+    }
+  });
+}
+
+test("uncertain deployments retain their owner across controller runs and store repair", async () => {
+  const f = await fixture();
+  try {
+    const { execute, selected, file, dispatches } = await releaseController(f);
+    const control = f.store + "-control";
+    const started = { ...skipped, conclusion: "success" };
+    for (const scenario of [
+      { jobs: [] },
+      { jobs: [started] },
+      { jobs: [{ ...skipped, conclusion: "cancelled" }] },
+      { jobs: [{ ...skipped, conclusion: "failure" }] },
+      { jobs: [{ ...skipped, run_attempt: 2 }] },
+      { jobs: [skipped, started] },
+      { jobs: [{ ...skipped, run_id: 101 }] },
+      { jobs: [{ ...skipped, status: "in_progress" }] },
+      { jobs: [skipped], total: 2 },
+      { jobs: [skipped], attempt: 2 },
+      { jobs: [skipped], receipt: { deploymentId: "existing" } },
+    ]) {
+      await writeFile(
+        file,
+        JSON.stringify({
+          ...selected,
+          release: { ...selected.release, receipt: scenario.receipt },
+        }),
+      );
+      for (const mode of [0o770, 0o700]) {
+        await chmod(control, mode);
+        const state = await execute(
+          "controller",
+          scenario.jobs,
+          scenario.attempt,
+          scenario.total,
+        );
+        assert.equal(state.release?.owner, "100");
+        assert.equal(state.release.phase, "blocked");
+        assert.equal(state.release.cleanupComplete, false);
+        assert.deepEqual(state.release.receipt, scenario.receipt);
+        assert.equal(state.deployed, null);
+        assert.equal(state.entries[0].phase, "releasing");
+      }
+    }
+    assert.doesNotMatch(await dispatches(), /release/);
   } finally {
     await rm(f.base, { recursive: true, force: true });
   }

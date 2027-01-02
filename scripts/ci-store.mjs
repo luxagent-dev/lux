@@ -7,8 +7,9 @@
 //
 // Layout: <root>/runs/<run id>/<name>/ holds the files and .lux-store.json.
 // Writers fill <root>/tmp/<random>/ and rename it into place, so readers see a
-// whole artifact or none. All Lux runner accounts share the root's group;
-// entries are group-writable so any of them can replace or prune them.
+// whole artifact or none. Integration jobs share a group-writable store.
+// Release jobs use a separate owner-only root for the entire operation,
+// including staging, replacement and pruning.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
@@ -35,7 +36,45 @@ const MAX_BYTES = 4 * 1024 ** 3;
 export function storeRoot() {
   return resolve(process.env.LUX_CI_STORE || "/srv/lux-ci-store");
 }
-async function root() {
+function releaseArtifact(name) {
+  return /^(queue-production|queue-selection|release-cleanup-audit)-/.test(
+    name,
+  );
+}
+
+export class ReleaseStoreError extends Error {}
+
+function inaccessibleFolder(error) {
+  if (["EACCES", "EPERM", "ENOTDIR"].includes(error.code)) return null;
+  return missing(error);
+}
+
+export async function releaseStoreRoot() {
+  const control = storeRoot() + "-control";
+  const parent = await lstat(dirname(control)).catch(inaccessibleFolder);
+  const owner = process.getuid();
+  if (
+    !parent?.isDirectory() ||
+    (parent.uid !== 0 && parent.uid !== owner) ||
+    parent.mode & 0o022
+  )
+    throw new ReleaseStoreError(
+      "The release store needs a protected parent directory.",
+    );
+  const info = await lstat(control).catch(inaccessibleFolder);
+  if (
+    !info?.isDirectory() ||
+    info.uid !== owner ||
+    (info.mode & 0o7777) !== 0o700
+  )
+    throw new ReleaseStoreError(
+      "The release store must be an owner-only directory with mode 0700.",
+    );
+  return control;
+}
+
+async function root(release = false) {
+  if (release) return releaseStoreRoot();
   const directory = storeRoot();
   try {
     assert((await stat(directory)).isDirectory());
@@ -238,9 +277,9 @@ function publicEntry(meta) {
   };
 }
 
-// Every unexpired artifact of one workflow run, oldest first.
-export async function list(run = runId()) {
-  const directory = join(await root(), "runs", String(runId(run)));
+// List one store at a time. Shared runs can still contain old release files.
+export async function list(run = runId(), { release = false } = {}) {
+  const directory = join(await root(release), "runs", String(runId(run)));
   let names = [];
   try {
     await using folder = await openPath(directory);
@@ -250,15 +289,16 @@ export async function list(run = runId()) {
   }
   const entries = [];
   for (const name of names) {
+    if (releaseArtifact(name) !== release) continue;
     const meta = await readMeta(join(directory, name));
-    if (meta && !expired(meta)) entries.push(publicEntry(meta));
+    if (meta?.name === name && !expired(meta)) entries.push(publicEntry(meta));
   }
   return entries.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
 async function entry(run, name, restore) {
   const directory = join(
-    await root(),
+    await root(releaseArtifact(name)),
     "runs",
     String(runId(run)),
     checkName(name),
@@ -360,9 +400,9 @@ export async function get(run, name, target = ".", options = {}) {
 // Copies each matching artifact into its own folder, like download-artifact
 // with merge-multiple off. Pass a directory or { dir, expected }.
 export async function getPattern(run, pattern, target = ".") {
-  const matches = (await list(run)).filter((item) =>
-    matchesGlob(item.name, pattern),
-  );
+  const matches = (
+    await list(run, { release: releaseArtifact(pattern) })
+  ).filter((item) => matchesGlob(item.name, pattern));
   for (const item of matches)
     await get(run, item.name, join(target.dir ?? target, item.name), {
       expected: target.expected,
@@ -380,7 +420,7 @@ function matchesGlob(name, pattern) {
 export async function remove(run, name) {
   const id = String(runId(run));
   checkName(name);
-  await using base = await directory(await root());
+  await using base = await directory(await root(releaseArtifact(name)));
   await using runs = await directory(join(base.path, "runs")).catch(missing);
   if (!runs) return;
   await using folder = await directory(join(runs.path, id)).catch(missing);
@@ -494,7 +534,8 @@ export async function put(
     return null;
   }
   const id = runId(run);
-  const base = await root();
+  const release = releaseArtifact(name);
+  const base = await root(release);
   await using store = await directory(base);
   await using tmp = await directory(join(store.path, "tmp"), true);
   await using runs = await directory(join(store.path, "runs"), true);
@@ -576,10 +617,11 @@ export async function put(
     console.log(
       `Saved CI artifact ${name}: ${files.length} files, ${size} bytes.`,
     );
-    await prune({ keep: join(base, "runs", String(id), name) }).catch((error) =>
-      console.log(
-        `::warning::The CI artifact store was not pruned: ${error.message}`,
-      ),
+    await prune({ release, keep: join(base, "runs", String(id), name) }).catch(
+      (error) =>
+        console.log(
+          `::warning::The CI artifact store was not pruned: ${error.message}`,
+        ),
     );
     return publicEntry(meta);
   } catch (error) {
@@ -592,9 +634,10 @@ export async function put(
 // replacement must not inherit the age or size of the entry it replaced.
 export async function prune({
   keep,
+  release = false,
   maxBytes = Number(process.env.LUX_CI_STORE_MAX_BYTES || MAX_BYTES),
 } = {}) {
-  const base = await root(),
+  const base = await root(release),
     now = Date.now(),
     live = [];
   await using store = await directory(base);
@@ -691,8 +734,12 @@ async function main(args) {
     return;
   }
   if (command === "list") {
+    const release = args[0] === "--release";
+    if (release) args.shift();
     console.log(
-      JSON.stringify(await list(args[0] || process.env.GITHUB_RUN_ID)),
+      JSON.stringify(
+        await list(args[0] || process.env.GITHUB_RUN_ID, { release }),
+      ),
     );
     return;
   }
@@ -700,7 +747,7 @@ async function main(args) {
     await remove(option(args, "--run") || process.env.GITHUB_RUN_ID, args[0]);
     return;
   }
-  if (command === "prune") return prune();
+  if (command === "prune") return prune({ release: args[0] === "--release" });
   throw Error("Use put, get, list, remove, or prune.");
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { ReleaseStoreError } from "./ci-store.mjs";
 import { repository } from "../src/repository.ts";
 
 // selected -> running while its workflow is live. On completion, exact success
@@ -148,7 +149,7 @@ export async function releaseBundles(cloud, release) {
       acceptance: release.acceptance,
       outcome: release.outcome,
     });
-  const artifacts = (await cloud.artifacts(release.owner))
+  const artifacts = (await cloud.artifacts(release.owner, { release: true }))
     .filter(
       (a) =>
         !a.expired &&
@@ -256,22 +257,45 @@ export async function reconcileRelease(
   assert.equal(run.path, ".github/workflows/queue-release.yml");
   assert.equal(run.head_branch, "main");
   assert.equal(run.head_repository.full_name, repository);
-  const bundles = await releaseBundles(cloud, release);
+  // A selection upload can fail after the queue has saved its owner. Only
+  // GitHub can prove a skip when the private store cannot be checked.
+  const bundles = await releaseBundles(cloud, release).catch((error) => {
+    if (!(error instanceof ReleaseStoreError)) throw error;
+    return null;
+  });
   let setupFailure;
-  if (run.run_attempt === 1 && bundles.length === 0) {
+  if (
+    run.run_attempt === 1 &&
+    !bundles?.length &&
+    !release.receipt &&
+    !release.acceptance &&
+    !release.outcome
+  ) {
     const jobs = await cloud.api(
       `/actions/runs/${release.owner}/attempts/1/jobs?per_page=100`,
     );
+    const deploys = jobs.jobs?.filter((job) => job.name === "deploy");
     if (
-      jobs.jobs?.some(
-        (job) => job.name === "deploy" && job.conclusion === "skipped",
-      )
+      deploys?.length === 1 &&
+      jobs.total_count === jobs.jobs.length &&
+      String(run.id) === release.owner &&
+      deploys[0].run_id === run.id &&
+      (deploys[0].run_attempt === undefined || deploys[0].run_attempt === 1) &&
+      deploys[0].status === "completed" &&
+      deploys[0].conclusion === "skipped"
     ) {
       await queue.deferRelease(release.owner);
       return "deferred";
     }
     setupFailure = runnerSetupFailure(jobs.jobs, release.owner);
   }
+  if (!bundles)
+    return blockRelease(
+      cloud,
+      queue,
+      release,
+      "Restore the release store and reconcile this attempt before retrying.",
+    );
   const valid = [];
   for (const bundle of bundles) {
     try {
@@ -348,14 +372,22 @@ export async function reconcileRelease(
     await queue.abandonRelease();
     return "failed";
   }
-  release.phase = "blocked";
-  release.passed = false;
-  release.cleanupComplete = false;
-  release.error =
+  return blockRelease(
+    cloud,
+    queue,
+    release,
     (conflict
       ? "Conflicting paid-run identities require operator review."
       : acceptance?.error) ||
-    "The release workflow ended without complete deployment, billing, and cleanup evidence. Restore its receipts or verify cleanup before closing this release.";
+      "The release workflow ended without complete deployment, billing, and cleanup evidence. Restore its receipts or verify cleanup before closing this release.",
+  );
+}
+
+async function blockRelease(cloud, queue, release, message) {
+  release.phase = "blocked";
+  release.passed = false;
+  release.cleanupComplete = false;
+  release.error = message;
   await queue.save();
   await cloud.releaseAlert(release, release.error);
   await queue.save();
