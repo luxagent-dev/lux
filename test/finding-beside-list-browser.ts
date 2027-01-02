@@ -990,6 +990,8 @@ try {
       let release = () => {};
       const promise = new Promise<void>((resolve) => (release = resolve));
       await page.route("**/api/findings/*/queue", async (route) => {
+        // A finding read from its link in the list is not one of the saves.
+        if (route.request().method() === "GET") return route.fallback();
         const id = new URL(route.request().url()).pathname.split("/").at(-2)!;
         writes.push(id);
         assert.equal(route.request().postDataJSON().priority, "urgent");
@@ -1189,6 +1191,8 @@ try {
           .waitFor();
         const writes: string[] = [];
         await page.route("**/api/findings/*/queue", async (route) => {
+          // A finding read from its link in the list is not one of the saves.
+          if (route.request().method() === "GET") return route.fallback();
           const id = new URL(route.request().url()).pathname.split("/").at(-2)!;
           assert.equal(route.request().postDataJSON().priority, "urgent");
           const fail =
