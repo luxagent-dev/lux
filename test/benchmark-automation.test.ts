@@ -301,6 +301,26 @@ test("the chosen workspace", async (t) => {
           await change(found, "PUT", known, [findingId, omitted]);
           assert.equal((await results(found)).length, 1);
 
+          // A finding can also join while the save waits for GitHub.
+          let joined = "";
+          between = [
+            /data->'nativeCheck'->>'findingId'=ANY/,
+            async () => {
+              joined = await finding(found);
+              await pool.query(
+                `WITH m AS (UPDATE lux_benchmark_runs SET synced_at=clock_timestamp() WHERE run_id=$1)
+                 INSERT INTO lux_benchmark_results(run_id,finding_id,result) VALUES($1,$2,'unchecked')`,
+                [found, joined],
+              );
+            },
+          ];
+          await change(found, "PUT", known, [findingId, omitted, next]);
+          assert.deepEqual(
+            (await results(found)).map((row) => row.id).toSorted(),
+            [findingId, joined].toSorted(),
+          );
+          await change(found, "PUT", known, [findingId, omitted, next, joined]);
+
           // A removed run stays out until someone marks it again.
           await change(clean, "DELETE");
           const late = await save();

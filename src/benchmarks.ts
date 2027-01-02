@@ -495,7 +495,10 @@ async function saveMark(store: PostgresStore, id: string, raw: unknown) {
     await openRun(store, id);
     // Nobody chose to leave out a finding the editor never showed. One that
     // is newer than the last sync joins now, because this save moves that time.
-    const unseen = shown ? findings.filter((f) => !shown.includes(f)) : [];
+    // Read again: one can join while GitHub answers.
+    const unseen = shown
+      ? (await findingIds(workspace, id)).filter((f) => !shown.includes(f))
+      : [];
     await benchmarks.query(
       `INSERT INTO lux_benchmark_results(run_id,finding_id,result)
        SELECT m.run_id,f.id,'unchecked' FROM lux_benchmark_runs m JOIN lux_records f
