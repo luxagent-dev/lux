@@ -234,13 +234,16 @@ if (
       stdio: "inherit",
     },
   );
+  const { dependencies } = JSON.parse(
+    readFileSync(join(directory, "package.json"), "utf8"),
+  );
   const cli = join(directory, "node_modules/.bin/codex");
   assert.equal(
     execFileSync(cli, ["--version"], {
       encoding: "utf8",
       env: { PATH: process.env.PATH },
     }).trim(),
-    "codex-cli 0.180.0",
+    `codex-cli ${dependencies["@openai/codex"]}`,
   );
   console.log(
     `Sandbox install took ${Math.round(performance.now() - start)} ms`,
