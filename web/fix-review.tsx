@@ -184,7 +184,7 @@ function Composer({
   );
 }
 
-function Patch({
+export function Patch({
   file,
   post,
   comments,
@@ -193,7 +193,7 @@ function Patch({
   file: ReviewChanges["files"][number];
   post?: Comment;
   comments: Note[];
-  review: Review;
+  review: Pick<Review, "url" | "sha">;
 }) {
   const rows = reviewPatch(file);
   const notes = comments.filter(

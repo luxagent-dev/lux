@@ -82,6 +82,8 @@ export type Benchmarks = {
   results: {
     id: string;
     runId: string | null;
+    /** Its finding in Lux, when the person reading this can open the run. */
+    findingId?: string | null;
     /** The saved review stays separate from GitHub evidence. */
     result: BenchmarkResult;
     decision: BenchmarkDecision;

@@ -464,7 +464,11 @@ function movedTo(response: Response, number: number) {
   );
 }
 
-async function connectionToken(pool: Pool, connection: string, until: number) {
+export async function connectionToken(
+  pool: Pool,
+  connection: string,
+  until: number,
+) {
   const [owner, installation, extra] = connection.split("/");
   if (
     !owner ||
