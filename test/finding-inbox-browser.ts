@@ -246,6 +246,23 @@ try {
   // Read, unread and picked rows all start their titles on one line.
   const { edge, unread } = await checkRowEdges(page);
   assert(unread.every(Boolean), "Every finding starts unread");
+  // The list is narrow beside a finding and as wide as the window on its own.
+  const windowSize = page.viewportSize()!;
+  for (const width of [800, 1024, 1920]) {
+    await page.setViewportSize({ ...windowSize, width });
+    // The list can load again at a new width.
+    await page.locator(".finding-list-row[data-finding-id]").nth(2).waitFor();
+    await checkRowEdges(page);
+    const first = page.locator(".finding-list-row").first();
+    await first.hover();
+    await checkRowEdges(page);
+    await first.getByRole("button", { name: /^Actions for/ }).focus();
+    await checkRowEdges(page);
+  }
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await page.mouse.move(0, 0);
+  await page.setViewportSize(windowSize);
+  await page.locator(".finding-list-row[data-finding-id]").nth(2).waitFor();
   await pickInFindingsMenu(page, "More filters");
   assert.equal(
     await page.getByLabel("Filter by project", { exact: true }).count(),

@@ -48,7 +48,7 @@
       "sizes": [12]
     },
     {
-      "selector": ".cost-summary h3, .run-cost-card h3, .chat-destination h3",
+      "selector": ".cost-summary h3, .chat-destination h3",
       "sizes": [16]
     },
     {

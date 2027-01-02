@@ -11,6 +11,7 @@ import { chromium } from "playwright";
 import { findingFeatureFixture } from "./finding-feature-fixture.ts";
 import { runLogPage } from "../src/run-logs.ts";
 import { checkPage } from "./ui-audit.ts";
+import { innerSpace } from "./inner-space.ts";
 import {
   reviewBoxlessControlContrast,
   reviewUnmeasuredContrast,
@@ -235,6 +236,16 @@ try {
       await requests.locator(".request-body pre").innerText(),
       /POST fieldwork.example\/checkout/,
     );
+    await requests
+      .getByRole("button", { name: "Filter by type or finding" })
+      .click();
+    const more = page.getByRole("dialog", {
+      name: "Filter by type or finding",
+    });
+    await more.getByText("Linked to a finding").waitFor();
+    assert((await innerSpace(more)) >= 12, "The filters touch the edge");
+    await page.keyboard.press("Escape");
+    await more.waitFor({ state: "detached" });
     await requests.getByRole("button", { name: "Errors only" }).click();
     await settled(`9 of ${TOTAL} records`);
     assert.equal(await ticks.count(), 9);
