@@ -32,15 +32,15 @@ bun run lux status <run ID>
 bun run lux findings
 ```
 
-| Command | What it does |
-| --- | --- |
-| `agents` | Lists your agents |
-| `run <agent ID>` | Starts an agent |
-| `pause`, `resume`, `stop <run ID>` | Controls a run |
-| `message <run ID> <text>` | Tells a working agent something |
-| `feed` | Lists findings with a suggested fix |
-| `default-model <model>` | Sets the model for new agents |
-| `api GET /projects` | Calls any operation of [the API](/api) |
+| Command                            | What it does                           |
+| ---------------------------------- | -------------------------------------- |
+| `agents`                           | Lists your agents                      |
+| `run <agent ID>`                   | Starts an agent                        |
+| `pause`, `resume`, `stop <run ID>` | Controls a run                         |
+| `message <run ID> <text>`          | Tells a working agent something        |
+| `feed`                             | Lists findings with a suggested fix    |
+| `default-model <model>`            | Sets the model for new agents          |
+| `api GET /projects`                | Calls any operation of [the API](/api) |
 
 Answers are JSON. `bun run lux help` lists the rest.
 
@@ -60,11 +60,11 @@ It prints the folder it writes to. Read the report from there:
 bun run lux report .lux/runs/<run ID>
 ```
 
-| Option | What it does |
-| --- | --- |
-| `--methods GET,HEAD` | Allows only these HTTP methods |
-| `--max-minutes` | The time limit |
-| `--max-cost-cents` | The cost limit, in cents |
-| `--max-findings` | Stops at this many findings |
-| `--model` | The model |
+| Option                    | What it does                                        |
+| ------------------------- | --------------------------------------------------- |
+| `--methods GET,HEAD`      | Allows only these HTTP methods                      |
+| `--max-minutes`           | The time limit                                      |
+| `--max-cost-cents`        | The cost limit, in cents                            |
+| `--max-findings`          | Stops at this many findings                         |
+| `--model`                 | The model                                           |
 | `--local-provider ollama` | Uses a model on your computer. `lmstudio` works too |

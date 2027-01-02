@@ -197,7 +197,6 @@ with urlopen(request) as response:
 
 </Operation>
 
-
 ## Check a fix
 
 <Operation
@@ -224,7 +223,7 @@ const response = await fetch(url, {
     Authorization: `Bearer ${process.env.LUX_TOKEN}`,
     "Content-Type": "application/json",
   },
-  body: JSON.stringify({  }),
+  body: JSON.stringify({}),
 });
 console.log(await response.json());
 ```
@@ -284,7 +283,7 @@ const response = await fetch(url, {
     "Idempotency-Key": crypto.randomUUID(),
     "Content-Type": "application/json",
   },
-  body: JSON.stringify({  }),
+  body: JSON.stringify({}),
 });
 console.log(await response.json());
 ```
@@ -412,7 +411,8 @@ Check `route`, `issue`, `link` and `pending` before requesting approval. The pre
     id: "The same project you previewed.",
     findingId: "The same finding you previewed.",
     preview: "The preview value returned by the previous operation.",
-    issueId: "The UUID of an existing Linear issue in the selected team. Omit it to create an issue.",
+    issueId:
+      "The UUID of an existing Linear issue in the selected team. Omit it to create an issue.",
   }}
 />
 

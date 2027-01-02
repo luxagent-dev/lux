@@ -31,14 +31,14 @@ Select **Set up** next to Webhook, then **User automation**, and enter an HTTPS 
 
 This leaves some fields out. `finding.url` opens the finding in Lux.
 
-| Type | When |
-| --- | --- |
-| `finding.confirmed`, `finding.suspected` | A new bug. Treat both the same |
-| `finding.reopened` | A bug came back after a fix |
-| `finding.not_reproduced` | The second agent couldn't confirm a bug you already got |
-| `run.failed` | A run failed |
-| `schedule.completed` | A schedule reached its end |
-| `cost.threshold` | The month passed your cost alert |
+| Type                                     | When                                                    |
+| ---------------------------------------- | ------------------------------------------------------- |
+| `finding.confirmed`, `finding.suspected` | A new bug. Treat both the same                          |
+| `finding.reopened`                       | A bug came back after a fix                             |
+| `finding.not_reproduced`                 | The second agent couldn't confirm a bug you already got |
+| `run.failed`                             | A run failed                                            |
+| `schedule.completed`                     | A schedule reached its end                              |
+| `cost.threshold`                         | The month passed your cost alert                        |
 
 Runs and schedules are only sent for agents that have them turned on under **Alerts** in the agent's settings.
 

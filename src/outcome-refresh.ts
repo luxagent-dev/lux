@@ -127,7 +127,10 @@ export async function pauseOutcomes(pool: Pool, response: Response) {
   );
 }
 
-async function readPage(response: Response): Promise<unknown> {
+export async function readPage(
+  response: Response,
+  limit = 8000000,
+): Promise<unknown> {
   const reader = response.body?.getReader();
   if (!reader) throw new Error("Missing page.");
   const chunks: Uint8Array[] = [];
@@ -136,7 +139,7 @@ async function readPage(response: Response): Promise<unknown> {
     const chunk = await reader.read();
     if (chunk.done) break;
     bytes += chunk.value.length;
-    if (bytes > 8000000) {
+    if (bytes > limit) {
       await reader.cancel();
       throw new Error("Large page.");
     }

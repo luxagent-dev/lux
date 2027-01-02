@@ -3,11 +3,11 @@ title: MCP server
 description: The address, the tools and the permissions, for an agent or a client of your own.
 ---
 
-| | |
-| --- | --- |
-| Address | `https://luxagent.dev/mcp` |
-| Transport | Streamable HTTP |
-| Sign-in | OAuth, with dynamic client registration |
+|           |                                         |
+| --------- | --------------------------------------- |
+| Address   | `https://luxagent.dev/mcp`              |
+| Transport | Streamable HTTP                         |
+| Sign-in   | OAuth, with dynamic client registration |
 
 [Connect a coding agent](/coding-agents) has the steps for the common ones. Any other client that supports remote servers with OAuth needs only the address.
 
@@ -15,13 +15,13 @@ description: The address, the tools and the permissions, for an agent or a clien
 
 Tools follow the method and path of the [API](/api). Some settings are available only in the dashboard.
 
-| Operation | Tool |
-| --- | --- |
-| [`GET /agents`](/api/agents#list-agents) | `lux_get_agents` |
-| [`POST /setup`](/api/agents#create-both-and-start) | `lux_post_setup` |
-| [`POST /agents/{id}/runs`](/api/runs#start-a-run) | `lux_post_agents_by_id_runs` |
-| [`GET /runs/{id}`](/api/runs#read-a-run) | `lux_get_runs_by_id` |
-| [`POST /findings/search`](/api/findings#list-findings) | `lux_post_findings_search` |
+| Operation                                              | Tool                         |
+| ------------------------------------------------------ | ---------------------------- |
+| [`GET /agents`](/api/agents#list-agents)               | `lux_get_agents`             |
+| [`POST /setup`](/api/agents#create-both-and-start)     | `lux_post_setup`             |
+| [`POST /agents/{id}/runs`](/api/runs#start-a-run)      | `lux_post_agents_by_id_runs` |
+| [`GET /runs/{id}`](/api/runs#read-a-run)               | `lux_get_runs_by_id`         |
+| [`POST /findings/search`](/api/findings#list-findings) | `lux_post_findings_search`   |
 
 `lux_get_guide` returns a guide to all of them. An agent should read it first.
 
@@ -33,14 +33,14 @@ A tool takes the values in the path by name, such as `id`, and the rest as `body
 
 You choose these when you sign in. An agent sees only the tools it has permission for.
 
-| Permission | Allows |
-| --- | --- |
-| `read` | Read agents, runs, findings and evidence |
-| `write` | Create and change projects and agents, and work on findings |
-| `run` | Start and control runs, which cost money |
-| `credentials` | Change keys, connections and draft fix settings |
-| `review` | Mark a Lux draft ready, request changes, close it or confirm a merge |
-| `cleanup` | Delete projects and agents |
+| Permission    | Allows                                                               |
+| ------------- | -------------------------------------------------------------------- |
+| `read`        | Read agents, runs, findings and evidence                             |
+| `write`       | Create and change projects and agents, and work on findings          |
+| `run`         | Start and control runs, which cost money                             |
+| `credentials` | Change keys, connections and draft fix settings                      |
+| `review`      | Mark a Lux draft ready, request changes, close it or confirm a merge |
+| `cleanup`     | Delete projects and agents                                           |
 
 ## Work with issues
 

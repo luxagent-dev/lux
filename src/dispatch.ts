@@ -3,6 +3,7 @@ import {
   benchmarkDueSql,
   benchmarkWorkspace,
 } from "./benchmark-automation.ts";
+import { feedbackDueSql, refreshFeedback } from "./benchmark-feedback.ts";
 import { refreshOutcomes, outcomeDueSql } from "./outcome-refresh.ts";
 import { RUN_PROBLEM_ALERT, recentRunProblemSql } from "./run-problems.ts";
 import { checkProjectCostAlerts } from "./project-allowances.ts";
@@ -469,6 +470,7 @@ export async function nextDispatchDue(changedSince: Date | null) {
           AND NOT f.data ? 'pullRequest')
       UNION ALL ${outcomeDueSql()}
       UNION ALL ${benchmarkDueSql("$2")}
+      UNION ALL ${feedbackDueSql()}
       UNION ALL ${productionCheckDueSql}
       UNION ALL ${previewCheckDueSql}
     ) SELECT min(at) AS at FROM due`,
@@ -1267,10 +1269,16 @@ async function dispatchCurrent(
     ).catch((error) =>
       log.error("Finished benchmark runs need another attempt.", error),
     );
-  if (startWork && Date.now() - started < 49000)
-    await refreshOutcomes(
-      pool,
-      Math.min(started + 54000, Date.now() + 5000),
-    ).catch(() => log.error("Pull outcomes need another attempt."));
+  if (startWork && Date.now() - started < 49000) {
+    const until = Math.min(started + 54000, Date.now() + 5000);
+    await Promise.all([
+      refreshOutcomes(pool, until).catch(() =>
+        log.error("Pull outcomes need another attempt."),
+      ),
+      refreshFeedback(pool, until).catch(() =>
+        log.error("Benchmark feedback needs another attempt."),
+      ),
+    ]);
+  }
   return { processed };
 }

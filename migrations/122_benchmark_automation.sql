@@ -15,5 +15,5 @@ CREATE TABLE lux_benchmark_skips (
 -- When Lux last read the run's findings and costs. Checks and continuations can
 -- add both after the run joins Benchmarks.
 ALTER TABLE lux_benchmark_runs ADD COLUMN synced_at timestamptz NOT NULL DEFAULT now();
-INSERT INTO lux_migrations VALUES(121);
+INSERT INTO lux_migrations VALUES(122);
 COMMIT;

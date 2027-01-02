@@ -11,10 +11,10 @@ In a personal workspace, open **Workspace settings** (**Settings** on a phone), 
 
 Give each script its own token, with only the access it needs:
 
-| Access | Permissions |
-| --- | --- |
-| **Read only** | `read` |
-| **Run tests** | `read`, `write`, `run` |
+| Access          | Permissions                                |
+| --------------- | ------------------------------------------ |
+| **Read only**   | `read`                                     |
+| **Run tests**   | `read`, `write`, `run`                     |
 | **Full access** | All available permissions except `observe` |
 
 A token works for up to 90 days. Lux shows it once.
@@ -64,15 +64,15 @@ Every error has a sentence you can show to a person:
 { "error": "Run has already ended." }
 ```
 
-| Status | Meaning |
-| --- | --- |
-| `400` | A field is missing or wrong |
-| `401` | The token is missing, expired or revoked |
-| `403` | The token or its role doesn't allow this, or a person has to approve it first |
-| `404` | It doesn't exist in this workspace |
-| `409` | It can't be done now, or the idempotency key was used with another body |
-| `429` | Too many requests. Wait the number of seconds in the `Retry-After` header |
-| `500`, `503` | Lux can't answer right now. Try again with the same idempotency key |
+| Status       | Meaning                                                                       |
+| ------------ | ----------------------------------------------------------------------------- |
+| `400`        | A field is missing or wrong                                                   |
+| `401`        | The token is missing, expired or revoked                                      |
+| `403`        | The token or its role doesn't allow this, or a person has to approve it first |
+| `404`        | It doesn't exist in this workspace                                            |
+| `409`        | It can't be done now, or the idempotency key was used with another body       |
+| `429`        | Too many requests. Wait the number of seconds in the `Retry-After` header     |
+| `500`, `503` | Lux can't answer right now. Try again with the same idempotency key           |
 
 If a `403` has an `approval.url`, open it in your browser and approve the action. Then send the same request again within an hour. In a company workspace, an administrator has to approve it.
 
@@ -121,7 +121,7 @@ On hosted Lux, a platform admin or owner can open a finished investigation of a 
 
 A deployment can choose one workspace whose finished investigations of public repositories join **Benchmarks** automatically, including runs that found nothing or stopped early. Their findings start as **Automatic**. Lux adds a run only after GitHub confirms that its repository is public, and tries again later if it can't tell. A run that an admin removes stays out until someone marks it again.
 
-Platform viewers can read **Benchmarks** in **Admin**. Lux checks linked public pull requests in the background. The page refreshes when you return and every 15 seconds while visible. GitHub rate limits can delay updates. To read benchmarks through the API, create a token in your personal workspace. Select **Choose permissions one by one**, then select `observe`.
+Platform viewers can read **Benchmarks** in **Admin**. Lux checks linked public pull requests in the background. The page refreshes when you return and every 15 seconds while visible. GitHub rate limits can delay updates. For each linked pull request, Lux also saves its public comments and reviews. Only platform owners and admins can read them, and they never change a result. To read benchmarks through the API, create a token in your personal workspace. Select **Choose permissions one by one**, then select `observe`.
 
 ```sh
 curl -H "Authorization: Bearer $LUX_TOKEN" https://luxagent.dev/api/v1/operator/benchmarks

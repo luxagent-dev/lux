@@ -84,7 +84,7 @@ An identical import adds nothing. A conflicting entry rolls back the batch. Cata
 
 ### Record a maintainer’s reason
 
-GitHub supplies review states and closure times. Lux does not analyze comments. If a maintainer gives an explicit reason, an operator can add an annotation to the public catalog and import it again. Use the exact GitHub closure time for `closedAt` and the time of the cited evidence for `at`. For example, this fictional entry records a duplicate without claiming discovery or fix credit.
+GitHub supplies review states and closure times. Lux does not analyze comments, including [saved feedback](#feedback-on-benchmark-pull-requests). If a maintainer gives an explicit reason, an operator can add an annotation to the public catalog and import it again. Use the exact GitHub closure time for `closedAt` and the time of the cited evidence for `at`. For example, this fictional entry records a duplicate without claiming discovery or fix credit.
 
 ```json
 [
@@ -123,14 +123,37 @@ Routine future checks leave an idle database asleep until the next scheduled wak
 
 Operators can run `SELECT * FROM lux_outcome_backlog` to inspect queue depth, oldest wait, retries and quota across workspaces. If `last_error` is `connection`, check the selected operator’s authorization. If it is `rate_limit`, check `resume_at`.
 
+### Feedback on benchmark pull requests
+
+Apply migration 121 first. Lux saves the conversation comments, reviews and inline comments of every pull request linked in **Admin → Benchmarks**, open, closed or merged. Nobody else can read them: platform owners and admins use `GET /api/operator/benchmarks/results/{id}/feedback` while signed in, and viewers, API tokens and MCP are refused. The text is untrusted. Lux never logs it, publishes it or gives it to an agent, and it never changes a verdict, a count or a pull request's state.
+
+- **Origin.** A GitHub bot account is `automated`. Everything else is `unknown`, because a normal account doesn't prove that a person wrote the text. `human` is reserved for an admin's own decision. There is no screen for that yet.
+- **Schedule.** The minute cron reads a new link at once, and again when GitHub reports newer activity. Otherwise it reads open pull requests every 12 hours and closed or merged ones every seven days. Each pass reads every page without ETags. Failures retry after five minutes, up to one day.
+- **Limits.** With `LUX_OUTCOME_GITHUB_CONNECTION`, Lux reads through that operator's REST quota and stops at 500 remaining requests. Without it, feedback makes one request per dispatch and shares the 48 anonymous requests an hour with outcome checks. One pull request takes at least four, and five through a connection. A limit makes every pull request wait. Any other refusal, such as a 403 for one repository, only retries that pull request.
+- **Edits.** Only the latest text is kept. GitHub's REST API has no edit time for a review, so Lux records when it first saw the change.
+- **Deletions.** When two full passes no longer find an item, Lux removes its text and keeps its ID, author, times and state.
+- **Retention.** Text stays while its pull request is linked to a benchmark. Removing the link, the benchmark or the pull request's record deletes its feedback, at the latest on the next dispatch. Deleting a run's data deletes the feedback of pull requests Lux published for it. A pull request imported from the public catalog stays linked, and so does its feedback. Database backups follow their own retention period.
+- **Private or missing repositories.** Lux hides the feedback as soon as GitHub stops showing the pull request publicly, and deletes it after 30 days. A connection can still read a repository that turns private, so Lux checks again after the last page and hides the feedback instead of finishing the pass. It checks hourly for a day and then daily. If the pull request becomes public again, Lux reads it from the start.
+
+Links made before migration 121 wait for a backfill. Set `LUX_OUTCOME_DATABASE_URL` to the migrated database:
+
+```sh
+node scripts/benchmark-feedback.ts --dry-run
+node scripts/benchmark-feedback.ts --queue
+node scripts/benchmark-feedback.ts --report
+node scripts/benchmark-feedback.ts --list example/project#42
+```
+
+`--dry-run` counts the linked pull requests. `--queue` starts a new full pass for each one, whatever was saved before, and the cron does the reading. `--report` compares what is saved with GitHub's totals and exits with 1 while anything differs. It makes two requests per pull request, so set `GITHUB_TOKEN` for more than 30. Its totals leave out pull requests that GitHub no longer shows. `--list` prints the saved IDs, kinds, times and text lengths. No command prints an author or any text.
+
 A local PostgreSQL 17 sample with 10,000 synthetic pulls and 100,000 commit events used about 34 MiB including indexes. This excludes publication links, existing run data, database churn, backups and compute. Tracking requires no model calls or extra services.
 
 ## Automatic benchmarks
 
-Set `LUX_BENCHMARK_WORKSPACE` on the dispatcher to one workspace's exact owner key: `clerk:user_example` for a personal workspace or `workspace:UUID` for a company. Apply migration 121 first. Leave it empty to turn this off. Lux never picks a workspace from a name, email or GitHub login. Self-hosted servers ignore it.
+Set `LUX_BENCHMARK_WORKSPACE` on the dispatcher to one workspace's exact owner key: `clerk:user_example` for a personal workspace or `workspace:UUID` for a company. Apply migration 122 first. Leave it empty to turn this off. Lux never picks a workspace from a name, email or GitHub login. Self-hosted servers ignore it.
 
 - **What joins.** The minute cron adds each finished investigation once: completed, stopped, failed, or blocked after cleanup. Runs without findings count too. Findings start unreviewed. Checks, fixes, pull request reviews and private repositories never join. Another workspace's runs still need **Mark as benchmark**.
-- **Existing runs.** Choosing a workspace also adds the finished runs it already has, up to 20 per minute. Runs marked by hand keep their reviews. Removals made before migration 121 were not recorded, so those runs can join again.
+- **Existing runs.** Choosing a workspace also adds the finished runs it already has, up to 20 per minute. Runs marked by hand keep their reviews. Removals made before migration 122 were not recorded, so those runs can join again.
 - **Public check.** Before adding runs, Lux asks GitHub about the repository without credentials. If GitHub doesn't confirm that it is public, the runs wait. Retries start after five minutes and slow to once a day. These checks share the 48 anonymous requests per hour described under [refresh budget](#choose-a-refresh-budget), also when batched GraphQL is on.
 - **Later changes.** Costs follow later checks of the run's findings. If someone continues the run, its new findings join unreviewed. If the repository turns private, saved runs stay in **Benchmarks** and new ones wait. Remove a saved run to take it out.
 - **Removal.** A removed run stays out until someone marks it again. Turning this off or choosing another workspace keeps the runs already added.
