@@ -21,6 +21,7 @@ import { setTimeout } from "node:timers/promises";
 import { spawn, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { Pool } from "pg";
+import { nodeTestFiles } from "../scripts/bun-tests.mjs";
 
 for (const kind of ["unit", "hosted"])
   test(
@@ -300,6 +301,64 @@ test(
     } finally {
       blocker.release();
       await admin.end();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "a database run with long and short files keeps the coverage of both",
+  { skip: !process.env.LUX_TEST_DATABASE_URL },
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "lux-ci-coverage-"));
+    const { unit } = JSON.parse(
+      await readFile(resolve("scripts/ci-test-durations.json"), "utf8"),
+    ) as { unit: Record<string, number> };
+    const long = Object.entries(unit).find(
+      ([file, time]) => time >= 15_000 && !nodeTestFiles.includes(file),
+    )?.[0];
+    assert(long);
+    try {
+      await mkdir(join(root, "test"));
+      await symlink(resolve("node_modules"), join(root, "node_modules"));
+      await writeFile(join(root, "package.json"), '{"type":"module"}');
+      for (const [name, file] of [
+        ["long", long],
+        ["short", "test/short.test.ts"],
+      ] as const) {
+        await writeFile(
+          join(root, `${name}.ts`),
+          `export const ${name} = () => 1;\n`,
+        );
+        await writeFile(
+          join(root, file),
+          `import test from "node:test";import {${name}} from "../${name}.ts";test("${name}",()=>{${name}()});\n`,
+        );
+      }
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        LUX_FEEDBACK_COVERAGE: "1",
+      };
+      delete env.NODE_TEST_CONTEXT;
+      delete env.GITHUB_SHA;
+      execFileSync(
+        process.execPath,
+        [
+          resolve("scripts/test-suite.mjs"),
+          "unit",
+          "--concurrency=2",
+          long,
+          "test/short.test.ts",
+        ],
+        { cwd: root, env, stdio: "pipe" },
+      );
+      const report = await readFile(
+        join(root, "test-results/coverage/lcov.info"),
+        "utf8",
+      );
+      assert.match(report, /^SF:long\.ts$/m);
+      assert.match(report, /^SF:short\.ts$/m);
+    } finally {
       await rm(root, { recursive: true, force: true });
     }
   },

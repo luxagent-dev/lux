@@ -47,12 +47,23 @@ export async function runBunTests({
       ...(rejectSkips
         ? [`--preload=${join(import.meta.dirname, "release-test-skips.mjs")}`]
         : []),
+      ...(env.LUX_FEEDBACK_COVERAGE === "1"
+        ? [
+            "--coverage",
+            "--coverage-reporter=lcov",
+            "--coverage-dir=test-results/coverage",
+          ]
+        : []),
       "--reporter=junit",
       `--reporter-outfile=${report}`,
       ...files.map((file) => `./${file}`),
     ],
     {
-      env: { ...env, LUX_TEST_NODE: process.execPath },
+      env: {
+        ...env,
+        LUX_FEEDBACK_COVERAGE: undefined,
+        LUX_TEST_NODE: process.execPath,
+      },
       signal,
       // A test that starts a browser makes Bun ignore gentler signals.
       killSignal: "SIGKILL",
