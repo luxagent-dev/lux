@@ -125,15 +125,17 @@ Operators can run `SELECT * FROM lux_outcome_backlog` to inspect queue depth, ol
 
 ### Feedback on benchmark pull requests
 
-Apply migration 121 first. Lux saves the conversation comments, reviews and inline comments of every pull request linked in **Admin → Benchmarks**, open, closed or merged. Nobody else can read them: platform owners and admins use `GET /api/operator/benchmarks/results/{id}/feedback` while signed in, and viewers, API tokens and MCP are refused. The text is untrusted. Lux never logs it, publishes it or gives it to an agent, and it never changes a verdict, a count or a pull request's state.
+Apply migration 121 first. Lux saves the conversation comments, reviews and inline comments of every pull request linked in **Admin → Benchmarks**, open, closed or merged. Only platform owners and admins can read them, under **PRs** while signed in. Viewers, API tokens and MCP are refused. The text is untrusted. Lux never logs it, publishes it or gives it to an agent, and it never changes a verdict, a count or a pull request's state.
 
-- **Origin.** A GitHub bot account is `automated`. Everything else is `unknown`, because a normal account doesn't prove that a person wrote the text. `human` is reserved for an admin's own decision. There is no screen for that yet.
+- **Origin.** A GitHub bot account is `automated`. Everything else is `unknown`, because a normal account doesn't prove that a person wrote the text. `human` is reserved for an admin's own decision. Nothing sets it yet. The page labels bots and leaves everyone else unlabeled.
 - **Schedule.** The minute cron reads a new link at once, and again when GitHub reports newer activity. Otherwise it reads open pull requests every 12 hours and closed or merged ones every seven days. Each pass reads every page without ETags. Failures retry after five minutes, up to one day.
 - **Limits.** With `LUX_OUTCOME_GITHUB_CONNECTION`, Lux reads through that operator's REST quota and stops at 500 remaining requests. Without it, feedback makes one request per dispatch and shares the 48 anonymous requests an hour with outcome checks. One pull request takes at least four.
 - **Edits.** Only the latest text is kept. GitHub's REST API has no edit time for a review, so Lux records when it first saw the change.
 - **Deletions.** When two full passes no longer find an item, Lux removes its text and keeps its ID, author, times and state.
 - **Retention.** Text stays while its pull request is linked to a benchmark. Removing the link, the benchmark or the pull request's record deletes its feedback, at the latest on the next dispatch. Deleting a run's data deletes the feedback of pull requests Lux published for it. A pull request imported from the public catalog stays linked, and so does its feedback. Database backups follow their own retention period.
 - **Private or missing repositories.** Lux hides the feedback as soon as GitHub stops showing the pull request publicly, and deletes it after 30 days. It checks hourly for a day and then daily. If the pull request becomes public again, Lux reads it from the start.
+
+Opening a pull request also reads its description, branches and files from GitHub. Lux doesn't save those. It uses the same connection, or the anonymous limit without one, and takes one or two requests.
 
 Links made before migration 121 wait for a backfill. Set `LUX_OUTCOME_DATABASE_URL` to the migrated database:
 
