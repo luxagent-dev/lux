@@ -150,12 +150,19 @@ test("the chosen workspace", async (t) => {
               [id],
             )
           ).rows;
-        const change = (id: string, method: string, results: object[] = []) => {
+        const change = (
+          id: string,
+          method: string,
+          results: object[] = [],
+          shown?: string[],
+        ) => {
           const path = `/api/operator/benchmarks/${id}`;
           const request = new Request(`https://lux.test${path}`, {
             method,
             headers: { "content-type": "application/json" },
-            ...(method === "PUT" ? { body: JSON.stringify({ results }) } : {}),
+            ...(method === "PUT"
+              ? { body: JSON.stringify({ results, shown }) }
+              : {}),
           });
           return withWorkspaceRequest(request, admin, undefined, () =>
             benchmarksAPI(request, new PostgresStore(admin, pool), path),
@@ -275,6 +282,25 @@ test("the chosen workspace", async (t) => {
           );
           assert(!reviewed.some(({ id }) => id === omitted));
 
+          // A save from an editor opened before the continuation never showed
+          // its finding, so it can't leave it out. A later one can.
+          const known = [{ findingId, result: "confirmed" }];
+          await change(found, "PUT", known, [findingId, omitted]);
+          assert.deepEqual(await results(found), reviewed);
+          await change(found, "PUT", known, [findingId, omitted, next]);
+          assert.deepEqual(await results(found), [
+            { id: findingId, result: "confirmed" },
+          ]);
+          // The continuation's finding is dated ahead, which alone would
+          // bring it back. From here on it is older than the last sync.
+          await pool.query(
+            "UPDATE lux_records SET data=jsonb_set(data,'{createdAt}',to_jsonb($2::text)) WHERE id=$1",
+            [next, at],
+          );
+          // What someone left out stays out, also for an older editor.
+          await change(found, "PUT", known, [findingId, omitted]);
+          assert.equal((await results(found)).length, 1);
+
           // A removed run stays out until someone marks it again.
           await change(clean, "DELETE");
           const late = await save();
@@ -314,12 +340,6 @@ test("the chosen workspace", async (t) => {
           assert.deepEqual(await cost(stopped), [null, 0]);
 
           // A check that settles while a save waits still counts afterwards.
-          // The continuation's finding is dated ahead, which alone would
-          // bring the next tick back to this run.
-          await pool.query(
-            "UPDATE lux_records SET data=jsonb_set(data,'{createdAt}',to_jsonb($2::text)) WHERE id=$1",
-            [next, at],
-          );
           const [, checks] = await cost(found);
           between = [
             /data->'nativeCheck'->>'findingId'=ANY/,

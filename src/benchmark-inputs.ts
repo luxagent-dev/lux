@@ -50,6 +50,9 @@ export const benchmarkMarkSchema = z
           }),
       )
       .max(100),
+    // The findings the editor showed. A finding that joined the run after the
+    // editor opened isn't here, and the save leaves it as it is.
+    shown: z.array(z.uuid()).max(1000).optional(),
   })
   .strict();
 

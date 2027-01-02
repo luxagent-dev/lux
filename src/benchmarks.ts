@@ -455,7 +455,7 @@ async function removeMark(store: PostgresStore, id: string) {
 }
 
 async function saveMark(store: PostgresStore, id: string, raw: unknown) {
-  const { results } = benchmarkMarkSchema.parse(raw);
+  const { results, shown } = benchmarkMarkSchema.parse(raw);
   const { workspace, run, repository } = await openRun(store, id);
   const findings = await findingIds(workspace, id);
   const chosen = results.map((item) => item.findingId);
@@ -493,6 +493,17 @@ async function saveMark(store: PostgresStore, id: string, raw: unknown) {
     // Access can change while GitHub is answering.
     await requireOperator(store, "edit");
     await openRun(store, id);
+    // Nobody chose to leave out a finding the editor never showed. One that
+    // is newer than the last sync joins now, because this save moves that time.
+    const unseen = shown ? findings.filter((f) => !shown.includes(f)) : [];
+    await benchmarks.query(
+      `INSERT INTO lux_benchmark_results(run_id,finding_id,result)
+       SELECT m.run_id,f.id,'unchecked' FROM lux_benchmark_runs m JOIN lux_records f
+         ON f.owner=m.owner AND f.kind='finding' AND f.id=ANY($2::uuid[])
+       WHERE m.run_id=$1 AND (f.data->>'createdAt')::timestamptz>m.synced_at
+       ON CONFLICT DO NOTHING`,
+      [id, unseen],
+    );
     await benchmarks.query(
       // Costs Lux saved after these were read are newer, so they stay.
       `INSERT INTO lux_benchmark_runs AS m(run_id,owner,repository,usd_micros,check_usd_micros,language,synced_at)
@@ -523,8 +534,9 @@ async function saveMark(store: PostgresStore, id: string, raw: unknown) {
       [id, chosen, repository.toLowerCase()],
     );
     await benchmarks.query(
-      "DELETE FROM lux_benchmark_results WHERE run_id=$1 AND finding_id IS NOT NULL",
-      [id],
+      `DELETE FROM lux_benchmark_results WHERE run_id=$1 AND finding_id IS NOT NULL
+         AND NOT (finding_id=ANY($2::uuid[]))`,
+      [id, unseen],
     );
     for (const [index, item] of results.entries()) {
       const pull = pulls[index];
