@@ -1,9 +1,19 @@
 import type { Pool } from "pg";
+import type { PostgresStore } from "./postgres.ts";
+import { RUN_PROBLEM_ALERT } from "./run-problems.ts";
 import {
   MAX_RUN_WAIT_MS,
   SCHEDULE_LATE_MS,
   SCHEDULE_WAIT_MS,
 } from "./run-limits.ts";
+
+// Operators see a time that Lux let pass for an hour.
+const MISS_SHOWN_MS = RUN_PROBLEM_ALERT.seconds * 1000;
+export const recentMissSql = `extract(epoch FROM now())*1000-${MISS_SHOWN_MS}`;
+
+// Off unless set, so an upgrade alone never changes when schedules start.
+export const scheduleQueueEnabled = () =>
+  process.env.LUX_SCHEDULE_QUEUE === "on";
 
 // A retry moves nextRunAt, so a wait keeps the time it was first due. An edit
 // before this release could move nextRunAt and leave an older wait behind. A
@@ -38,6 +48,7 @@ export function captureScheduleWaits(pool: Pool, now: number) {
        DELETE FROM lux_schedule_waits s USING held
        WHERE s.owner=held.owner AND s.agent_id=held.agent_id
          AND NOT EXISTS (SELECT FROM due WHERE owner=s.owner AND id=s.agent_id)
+         AND (s.missed_at IS NULL OR s.missed_at<=$1-${MISS_SHOWN_MS})
          -- Keep the same occurrence during an edit or before a retry is due.
          AND NOT EXISTS (
            SELECT FROM lux_records a WHERE a.owner=s.owner AND a.kind='agent' AND a.id=s.agent_id
@@ -57,5 +68,40 @@ export function captureScheduleWaits(pool: Pool, now: number) {
          THEN s.observed_since ELSE excluded.observed_since END,
        due_at=excluded.due_at,checked_at=excluded.checked_at`,
     [now, MAX_GAP_MS],
+  );
+}
+
+// When the dispatcher first saw this exact occurrence. Undefined unless the
+// capture of this tick recorded it and its time has not changed since. Call it
+// under the workspace lock, after reading the agent.
+export async function observedSchedule(
+  store: PostgresStore,
+  agentId: string,
+  captured: number,
+) {
+  const { rows } = await store.query(
+    `SELECT s.observed_since FROM lux_schedule_waits s
+     JOIN lux_records a ON a.owner=s.owner AND a.kind='agent' AND a.id=s.agent_id
+     WHERE s.owner=$1 AND s.agent_id=$2 AND s.checked_at=$3 AND s.due_at=${dueAtSql}`,
+    [store.owner, agentId, captured],
+  );
+  return rows[0] && Number(rows[0].observed_since);
+}
+
+// A skipped time can be followed by one that is due already. This dispatch has
+// seen that one too, so it gets its full wait. Operators hear of a time that
+// Lux let pass, not of one that the workspace's own work or limits held up.
+export async function recordSkippedSchedule(
+  store: PostgresStore,
+  agentId: string,
+  captured: number,
+  missed: boolean,
+) {
+  await store.query(
+    `UPDATE lux_schedule_waits s SET due_at=coalesce(${dueAtSql},s.due_at),
+       observed_since=$3,checked_at=$3,missed_at=CASE WHEN $4 THEN $3 ELSE s.missed_at END
+     FROM lux_records a WHERE a.owner=s.owner AND a.kind='agent' AND a.id=s.agent_id
+       AND s.owner=$1 AND s.agent_id=$2`,
+    [store.owner, agentId, captured, missed],
   );
 }

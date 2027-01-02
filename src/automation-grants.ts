@@ -81,7 +81,11 @@ export function runScheduleBatch<
     standby?: boolean;
     directory?: boolean;
   },
->(rows: Schedule[], deadline: number, start: (row: Schedule) => Promise<void>) {
+>(
+  rows: Schedule[],
+  deadline: number,
+  start: (row: Schedule) => Promise<unknown>,
+) {
   const budget = { deadline, failuresLeft: maxOwners, parallelReads: false };
   return directoryBudget.run(budget, async () => {
     const pending = rows.filter((row) => !row.standby);

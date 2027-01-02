@@ -348,6 +348,7 @@ import { appOrigin } from "./agent-oauth.ts";
 import { guardLuxTestSchedule } from "./self-test.ts";
 import { preflight } from "./preflight.ts";
 import {
+  editedScheduleTime,
   initialScheduleTime,
   scheduleEnabled,
   validateSchedule,
@@ -3131,8 +3132,15 @@ async function handleHostedAPI(
           if (saved) return sendAgent(saved);
         }
         validateSchedule(input);
+        const times = editedScheduleTime(
+          id ? await store.get("agent", id) : undefined,
+          input,
+        );
         ensure(
-          !scheduleEnabled(input) || initialScheduleTime(input),
+          !scheduleEnabled(input) ||
+            // Its last time can still be waiting for a start.
+            !("nextRunAt" in times) ||
+            initialScheduleTime(input),
           "This schedule has no future run.",
         );
         guardLuxTestSchedule(await store.active(), input);
@@ -3145,11 +3153,9 @@ async function handleHostedAPI(
             modelProvider(input.model),
             input.providerKeyId,
           );
-        let archivedAt: string | undefined;
         let before: (Agent & { project: Project }) | undefined;
         if (id) {
           const current = await store.get("agent", id);
-          archivedAt = current.archivedAt;
           const moved = current.projectId !== input.projectId;
           before = {
             ...current,
@@ -3193,9 +3199,7 @@ async function handleHostedAPI(
           maxScheduledMinutes: input.maxScheduledMinutes,
           maxScheduledCostCents: input.maxScheduledCostCents,
           scheduleDisabledReason: undefined,
-          nextRunAt: archivedAt ? undefined : initialScheduleTime(input),
-          scheduleWaitingSince: undefined,
-          scheduleBranchRetryAt: undefined,
+          ...times,
         };
         const agents = await store.projectAgents(project.id);
         return sendAgent(

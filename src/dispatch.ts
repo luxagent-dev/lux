@@ -39,7 +39,11 @@ import {
 } from "./local-accounts.ts";
 import { removeOldRequestCounts } from "./request-rates.ts";
 import { runCostLimit } from "./run-limits.ts";
-import { captureScheduleWaits } from "./schedule-waits.ts";
+import {
+  captureScheduleWaits,
+  recentMissSql,
+  scheduleQueueEnabled,
+} from "./schedule-waits.ts";
 import { settleReservation } from "./account-allowances.ts";
 import { recordModelUsage, runCost } from "./costs.ts";
 import { database, PostgresStore, requireRuntimeDatabase } from "./postgres.ts";
@@ -49,12 +53,17 @@ import { ConnectorHost } from "./connector-host.ts";
 import type { WorkerHost, WorkerMachine } from "./worker-host.ts";
 import { modelProvider } from "./models.ts";
 import { AgentsAPI } from "./provider.ts";
-import { activeRunCountSql, enqueueScheduled } from "./hosted-runs.ts";
+import {
+  activeRunCountSql,
+  endScheduleWait,
+  enqueueScheduled,
+  scheduleWaitEnded,
+} from "./hosted-runs.ts";
 import { DEFAULT_ACCOUNT_LIMITS, DEFAULT_PLATFORM_LIMITS } from "./pricing.ts";
 import { PLATFORM_OWNER } from "./platform-limits.ts";
 import { HOSTED_RUN_COUNT_SQL } from "./hosted-capacity.ts";
 import { processRunAdmissions } from "./run-admission.ts";
-import { ACTIVE, ensure, UserError, type Run } from "./domain.ts";
+import { ACTIVE, ensure, UserError, type Agent, type Run } from "./domain.ts";
 import { APIError } from "openai";
 import { cleanupTest } from "./customer-lifecycle.ts";
 import { removeOldRequestReceipts } from "./customer-requests.ts";
@@ -191,6 +200,271 @@ async function rotatingSelection(
   return result.rows;
 }
 
+// Rank the schedules that are ready within their workspace. These are only
+// hints for whose turn it is. Admission rechecks every limit under lock.
+const scheduleQueuesSql = (ready: string) => `WITH due AS (
+   SELECT owner,id,sequence,data->>'projectId' AS project_id,data ? 'automationId' AS delegated,
+     data->>'branch' AS branch,
+     NOT data ?| array['nativeRegression','regression'] AS investigation,
+     data->>'execution' IS DISTINCT FROM 'local_worker' AS hosted,
+     (data->>'nextRunAt')::bigint AS due,
+     (data->>'scheduleWaitingSince')::bigint AS waiting,
+     data->>'scheduleBranchRetryAt'=data->>'nextRunAt' AS branch_wait,
+     data ?| array['cronExpression','maxScheduledRuns','scheduleEndAt'] AS timed
+   FROM lux_records
+   WHERE kind='agent' AND data->>'archivedAt' IS NULL
+     AND ((data->>'intervalMinutes')::int>0 OR data ? 'cronExpression')
+     AND ${ready}
+ ), unfinished AS MATERIALIZED (
+   -- Use lux_runs_unfinished once for both workspace slots and branches.
+   SELECT owner,kind,data FROM lux_records WHERE kind='run'
+     AND data->>'state' NOT IN ('completed','stopped','failed')
+ ), workspaces AS MATERIALIZED (
+   SELECT w.owner,least(coalesce(l.concurrent_runs,$4),coalesce(a.concurrent_runs,$4))
+     - (${activeRunCountSql("w.owner", "unfinished")}) AS slots
+   FROM (SELECT DISTINCT owner FROM due) w
+   LEFT JOIN lux_limits l USING(owner) LEFT JOIN lux_allowances a USING(owner)
+ ), projects AS (
+   SELECT p.owner,p.project_id,p.concurrent_runs-count(r.run_id) AS free
+   FROM lux_project_limits p
+   JOIN (SELECT DISTINCT owner,project_id FROM due) d USING(owner,project_id)
+   LEFT JOIN (lux_reservations r JOIN lux_run_attribution a USING(owner,run_id))
+     ON a.owner=p.owner AND a.project_id=p.project_id AND r.settled_at IS NULL
+   WHERE p.concurrent_runs IS NOT NULL
+   GROUP BY p.owner,p.project_id,p.concurrent_runs
+ ), platform AS MATERIALIZED (
+   SELECT coalesce((SELECT concurrent_runs FROM lux_platform_limits WHERE owner=$5),$3)
+     - (${HOSTED_RUN_COUNT_SQL}) AS hosted_free
+ ), targets AS (
+   SELECT d.*,lower(p.data->>'origin') AS repository
+   FROM due d LEFT JOIN lux_records p ON d.investigation AND p.owner=d.owner
+     AND p.kind='project' AND p.id=d.project_id::uuid
+     AND p.data->>'origin' ~ '^https://github[.]com/[^/]+/[^/]+$'
+     AND NOT p.data ? 'privateRepository'
+ ), reading AS MATERIALIZED (
+   -- Read each active snapshot once. Joining targets here can make
+   -- PostgreSQL unpack every snapshot again for every due repository.
+   SELECT owner,lower(r.data#>>'{snapshot,project,origin}') AS repository,array_agg(coalesce(
+     r.data#>>'{snapshot,agent,branch}',nullif(r.data#>>'{investigation,branch}','HEAD'),''
+   )) AS names
+   FROM unfinished r
+   WHERE r.data->>'state'=ANY($6::text[])
+     AND NOT (r.data->>'state'='blocked' AND r.data->>'completedAt' IS NOT NULL)
+     AND r.data#>'{snapshot,project,privateRepository}' IS NULL
+     AND NOT r.data ?| array['nativeCheck','fixCheck','repair']
+     AND NOT (r.data#>'{snapshot,agent}') ?| array['nativeRegression','regression']
+   GROUP BY owner,repository
+ ), branches AS (
+   -- Keep one candidate per branch. A default may have changed, so
+   -- check it in due order without counting on it to use a free slot.
+   SELECT t.*,branch IS NULL AND names IS NOT NULL AS uncertain,
+     repository IS NOT NULL AND (
+       row_number() OVER (PARTITION BY owner,repository,branch ORDER BY coalesce(waiting,due),sequence)>1
+       OR coalesce(''=ANY(names) OR branch=ANY(names),false)
+     ) AS branch_busy
+   FROM targets t LEFT JOIN reading USING(owner,repository)
+ ), candidates AS (
+   SELECT branches.*,coalesce(free<=0,false) AS project_saturated,
+     branch_busy OR coalesce(count(*) FILTER (WHERE NOT uncertain) OVER (
+     PARTITION BY owner,project_id,hosted ORDER BY branch_busy,coalesce(waiting,due),sequence
+   )+uncertain::int>free,false) AS project_full
+   FROM branches LEFT JOIN projects USING(owner,project_id)
+ ), capacity AS (
+   -- Separate limits already reached from slots that earlier rows
+   -- might use. Only the former can safely skip a start opportunity.
+   SELECT candidates.*,slots,
+     slots<=0 OR project_saturated OR (hosted AND hosted_free<=0) AS saturated,
+     project_full OR (hosted AND count(*) FILTER (WHERE NOT uncertain) OVER (
+       PARTITION BY owner,hosted ORDER BY project_full,coalesce(waiting,due),sequence
+     )+uncertain::int>hosted_free) AS blocked
+   FROM candidates JOIN workspaces USING(owner) CROSS JOIN platform
+ ), queues AS (
+   SELECT *,row_number() OVER queue AS place,
+     count(*) FILTER (WHERE NOT uncertain) OVER queue + uncertain::int AS slot
+   FROM capacity
+   WINDOW queue AS (PARTITION BY owner ORDER BY blocked,coalesce(waiting,due),sequence)
+ )`;
+
+// What decides when a schedule runs. The rest of an agent can be large.
+const SCHEDULE_FIELDS = [
+  "intervalMinutes",
+  "cronExpression",
+  "scheduleTimeZone",
+  "scheduleWindow",
+  "scheduleStartAt",
+  "scheduleEndAt",
+  "maxScheduledRuns",
+  "maxScheduledMinutes",
+  "maxScheduledCostCents",
+  "maxMinutes",
+  "maxCostCents",
+  "nextRunAt",
+  "scheduleWaitingSince",
+  "scheduleBranchRetryAt",
+  "lastScheduledRunAt",
+  "scheduledMonth",
+  "scheduledRuns",
+  "scheduledRunsTotal",
+  "scheduledReservedMinutes",
+  "scheduledCostCapacityCents",
+];
+// Skip the times whose wait is over before they use up turns. A short schedule
+// then has its next time on record while that one can still start.
+async function endScheduleWaits(captured: number, deadline: number) {
+  const { rows } = await database().query<{
+    owner: string;
+    id: string;
+    observed: string;
+    agent: Agent;
+  }>(
+    `SELECT w.owner,w.agent_id AS id,w.observed_since AS observed,
+       (SELECT jsonb_object_agg(key,value) FROM jsonb_each(a.data) WHERE key=ANY($2)) AS agent
+     FROM lux_schedule_waits w JOIN lux_records a
+       ON a.owner=w.owner AND a.kind='agent' AND a.id=w.agent_id
+     WHERE w.checked_at=$1`,
+    [captured, SCHEDULE_FIELDS],
+  );
+  await runFollowUpBatch(
+    rows.filter((row) =>
+      scheduleWaitEnded(row.agent, Number(row.observed), captured),
+    ),
+    deadline,
+    async ({ owner, id }) => {
+      if (Date.now() > deadline) return;
+      await endScheduleWait(new PostgresStore(owner), id, captured).catch(
+        (error) =>
+          withLogContext({ owner }, () =>
+            log.error("An ended wait needs another attempt.", id, error),
+          ),
+      );
+    },
+  );
+}
+
+// Start what this tick recorded and has room for.
+export async function runScheduleQueue(captured: number, started = Date.now()) {
+  await endScheduleWaits(captured, started + 3000).catch((error) =>
+    log.error("Ended waits need another attempt.", error),
+  );
+  const rows = await queuedSchedules(captured);
+  // A slow GitHub response can cost this batch at most one second.
+  const signal = AbortSignal.timeout(1000);
+  const served = new Set<string>();
+  const failed = new Set<string>();
+  let platformFull = false;
+  let hostedTurns: Promise<unknown> = Promise.resolve();
+  const start = async ({ owner, id, turn }: (typeof rows)[number]) => {
+    const store = new PostgresStore(owner);
+    const result = await enqueueScheduled(
+      store,
+      id,
+      false,
+      signal,
+      captured,
+    ).catch((error) => {
+      // A failure leaves this schedule due for the next dispatch.
+      failed.add(owner);
+      withLogContext({ owner }, () =>
+        log.error("A scheduled start needs another attempt.", id, error),
+      );
+    });
+    if (result === "full") platformFull = true;
+    else if (turn) served.add(owner);
+  };
+  // Leave the last second before the admission deadline for waiting starts.
+  await runScheduleBatch(rows, started + 9000, (row) => {
+    if (!row.hosted) return start(row);
+    // Starts run side by side. One that counts on a place left over by an
+    // earlier schedule lets those go first, or it could pass them every minute.
+    const attempt = row.spare
+      ? hostedTurns.then(() =>
+          row.turn && platformFull ? undefined : start(row),
+        )
+      : start(row);
+    if (row.turn) hostedTurns = Promise.all([hostedTurns, attempt]);
+    return attempt;
+  });
+  // Mark all waits of a workspace, because the one that started leaves the
+  // queue. Without a hosted place there was no turn, so its place stays. Each
+  // turn is later than the one before, or the last in line could lose a draw
+  // against a workspace that went first. Failures go last and draw, or the same
+  // few broken directories would use up the lookups of every dispatch.
+  const places = new Map(
+    rows.map(({ owner }, i) => [
+      owner,
+      failed.has(owner) ? rows.length + Math.random() : i,
+    ]),
+  );
+  const turns = [...served].sort((a, b) => places.get(a)! - places.get(b)!);
+  await database().query(
+    `UPDATE lux_schedule_waits w SET turn_at=array_position($2,w.owner)
+       +greatest($1,(SELECT max(turn_at) FROM lux_schedule_waits)) FROM (
+       SELECT owner,agent_id FROM lux_schedule_waits WHERE owner=ANY($2)
+       FOR UPDATE SKIP LOCKED) free
+     WHERE w.owner=free.owner AND w.agent_id=free.agent_id`,
+    [captured, turns],
+  );
+  return rows;
+}
+
+// Give every workspace a turn before any gets a second. The one waiting longest
+// since its last turn, or since it joined the queue, goes first. Only schedules
+// that this tick recorded take part. Spare checks go to branches whose conflict
+// is not confirmed yet, then to those known to be stuck. The former also get a few
+// checks of their own, as companies whose directory fails can fill every turn.
+export async function queuedSchedules(captured: number) {
+  const result = await database().query<{
+    owner: string;
+    id: string;
+    turn: boolean;
+    hosted: boolean;
+    spare: boolean;
+  }>(
+    `${scheduleQueuesSql(`(data->>'nextRunAt')::bigint<=$1 AND EXISTS (
+       SELECT FROM lux_schedule_waits w
+       WHERE w.owner=lux_records.owner AND w.agent_id=lux_records.id AND w.checked_at=$1)`)}, turns AS (
+       SELECT owner,max(turn_at) AS last,
+         coalesce(max(turn_at),min(observed_since) FILTER (WHERE checked_at=$1)) AS since
+       FROM lux_schedule_waits GROUP BY owner
+     ), ranked AS (
+       SELECT owner,id,hosted,place,CASE WHEN NOT (blocked OR uncertain OR slot>slots) THEN 0
+         WHEN (branch_busy OR uncertain) AND branch_wait IS NOT TRUE THEN 1 ELSE 2 END AS kind
+       FROM queues
+     ), lined AS (
+       SELECT r.owner,r.id,kind,hosted,row_number() OVER (PARTITION BY kind ORDER BY
+         -- Checks are drawn by lot, or the same failing directories would take
+         -- them every time.
+         CASE WHEN kind=0 THEN place END,CASE WHEN kind=0 THEN since END,
+         CASE WHEN kind=0 THEN last END NULLS FIRST,CASE WHEN kind=0 THEN due_at END,
+         md5(r.id||$1::text)) AS line
+       FROM ranked r JOIN turns t ON t.owner=r.owner
+       JOIN lux_schedule_waits w ON w.owner=r.owner AND w.agent_id=r.id
+     ), fitted AS (
+       -- Hosted schedules keep their place while the platform is full. Try a few
+       -- more than fit, in case some fail, and leave turns for other workers.
+       SELECT owner,id,line,hosted,kind<>0 OR ahead>hosted_free AS spare,
+         CASE WHEN kind=0 AND hosted AND ahead>hosted_free+10 THEN 2 ELSE kind END AS kind
+       FROM (SELECT *,count(*) FILTER (WHERE hosted)
+         OVER (PARTITION BY kind ORDER BY line) AS ahead FROM lined) counted CROSS JOIN platform
+     ), picks AS (
+       SELECT * FROM fitted WHERE kind=1 AND line<=$7
+       UNION ALL
+       (SELECT * FROM fitted WHERE kind<>1 OR line>$7 ORDER BY kind,line LIMIT $2)
+     )
+     SELECT owner,id,kind=0 AS turn,hosted,spare FROM picks ORDER BY kind,line`,
+    [
+      captured,
+      20,
+      DEFAULT_PLATFORM_LIMITS.concurrentRuns,
+      DEFAULT_ACCOUNT_LIMITS.concurrentRuns,
+      PLATFORM_OWNER,
+      ACTIVE,
+      5,
+    ],
+  );
+  return result.rows;
+}
+
 // These are selection hints only. Admission rechecks every limit under lock.
 // Rank schedules that can use a slot ahead of those blocked by a narrower
 // limit. Within that group a retry keeps its original place in the queue.
@@ -203,88 +477,7 @@ export async function dueSchedules(tick: number) {
     standby: boolean;
     directory: boolean;
   }>(
-    `WITH due AS (
-       SELECT owner,id,sequence,data->>'projectId' AS project_id,data ? 'automationId' AS delegated,
-         data->>'branch' AS branch,
-         NOT data ?| array['nativeRegression','regression'] AS investigation,
-         data->>'execution' IS DISTINCT FROM 'local_worker' AS hosted,
-         (data->>'nextRunAt')::bigint AS due,
-         (data->>'scheduleWaitingSince')::bigint AS waiting,
-         data->>'scheduleBranchRetryAt'=data->>'nextRunAt' AS branch_wait,
-         data ?| array['cronExpression','maxScheduledRuns','scheduleEndAt'] AS timed
-       FROM lux_records
-       WHERE kind='agent' AND data->>'archivedAt' IS NULL
-         AND ((data->>'intervalMinutes')::int>0 OR data ? 'cronExpression')
-         AND (data->>'nextRunAt')::bigint<=extract(epoch FROM now())*1000
-     ), unfinished AS MATERIALIZED (
-       -- Use lux_runs_unfinished once for both workspace slots and branches.
-       SELECT owner,kind,data FROM lux_records WHERE kind='run'
-         AND data->>'state' NOT IN ('completed','stopped','failed')
-     ), workspaces AS MATERIALIZED (
-       SELECT w.owner,least(coalesce(l.concurrent_runs,$4),coalesce(a.concurrent_runs,$4))
-         - (${activeRunCountSql("w.owner", "unfinished")}) AS slots
-       FROM (SELECT DISTINCT owner FROM due) w
-       LEFT JOIN lux_limits l USING(owner) LEFT JOIN lux_allowances a USING(owner)
-     ), projects AS (
-       SELECT p.owner,p.project_id,p.concurrent_runs-count(r.run_id) AS free
-       FROM lux_project_limits p
-       JOIN (SELECT DISTINCT owner,project_id FROM due) d USING(owner,project_id)
-       LEFT JOIN (lux_reservations r JOIN lux_run_attribution a USING(owner,run_id))
-         ON a.owner=p.owner AND a.project_id=p.project_id AND r.settled_at IS NULL
-       WHERE p.concurrent_runs IS NOT NULL
-       GROUP BY p.owner,p.project_id,p.concurrent_runs
-     ), platform AS MATERIALIZED (
-       SELECT coalesce((SELECT concurrent_runs FROM lux_platform_limits WHERE owner=$5),$3)
-         - (${HOSTED_RUN_COUNT_SQL}) AS hosted_free
-     ), targets AS (
-       SELECT d.*,lower(p.data->>'origin') AS repository
-       FROM due d LEFT JOIN lux_records p ON d.investigation AND p.owner=d.owner
-         AND p.kind='project' AND p.id=d.project_id::uuid
-         AND p.data->>'origin' ~ '^https://github[.]com/[^/]+/[^/]+$'
-         AND NOT p.data ? 'privateRepository'
-     ), reading AS MATERIALIZED (
-       -- Read each active snapshot once. Joining targets here can make
-       -- PostgreSQL unpack every snapshot again for every due repository.
-       SELECT owner,lower(r.data#>>'{snapshot,project,origin}') AS repository,array_agg(coalesce(
-         r.data#>>'{snapshot,agent,branch}',nullif(r.data#>>'{investigation,branch}','HEAD'),''
-       )) AS names
-       FROM unfinished r
-       WHERE r.data->>'state'=ANY($7::text[])
-         AND NOT (r.data->>'state'='blocked' AND r.data->>'completedAt' IS NOT NULL)
-         AND r.data#>'{snapshot,project,privateRepository}' IS NULL
-         AND NOT r.data ?| array['nativeCheck','fixCheck','repair']
-         AND NOT (r.data#>'{snapshot,agent}') ?| array['nativeRegression','regression']
-       GROUP BY owner,repository
-     ), branches AS (
-       -- Keep one candidate per branch. A default may have changed, so
-       -- check it in due order without counting on it to use a free slot.
-       SELECT t.*,branch IS NULL AND names IS NOT NULL AS uncertain,
-         repository IS NOT NULL AND (
-           row_number() OVER (PARTITION BY owner,repository,branch ORDER BY coalesce(waiting,due),sequence)>1
-           OR coalesce(''=ANY(names) OR branch=ANY(names),false)
-         ) AS branch_busy
-       FROM targets t LEFT JOIN reading USING(owner,repository)
-     ), candidates AS (
-       SELECT branches.*,coalesce(free<=0,false) AS project_saturated,
-         branch_busy OR coalesce(count(*) FILTER (WHERE NOT uncertain) OVER (
-         PARTITION BY owner,project_id,hosted ORDER BY branch_busy,coalesce(waiting,due),sequence
-       )+uncertain::int>free,false) AS project_full
-       FROM branches LEFT JOIN projects USING(owner,project_id)
-     ), capacity AS (
-       -- Separate limits already reached from slots that earlier rows
-       -- might use. Only the former can safely skip a start opportunity.
-       SELECT candidates.*,slots,
-         slots<=0 OR project_saturated OR (hosted AND hosted_free<=0) AS saturated,
-         project_full OR (hosted AND count(*) FILTER (WHERE NOT uncertain) OVER (
-           PARTITION BY owner,hosted ORDER BY project_full,coalesce(waiting,due),sequence
-         )+uncertain::int>hosted_free) AS blocked
-       FROM candidates JOIN workspaces USING(owner) CROSS JOIN platform
-     ), queues AS (
-       SELECT *,row_number() OVER queue AS place,
-         count(*) FILTER (WHERE NOT uncertain) OVER queue + uncertain::int AS slot
-       FROM capacity
-       WINDOW queue AS (PARTITION BY owner ORDER BY blocked,coalesce(waiting,due),sequence)
-     ), ranked AS (
+    `${scheduleQueuesSql("(data->>'nextRunAt')::bigint<=extract(epoch FROM now())*1000")}, ranked AS (
        -- An unresolved default may need a check, but cannot reserve a
        -- start ahead of a branch known to be free.
        SELECT *, NOT uncertain AND NOT branch_busy AND (
@@ -294,11 +487,11 @@ export async function dueSchedules(tick: number) {
              OVER (PARTITION BY owner))) AS priority
        FROM queues
      ), rotation AS (
-       -- $6 is one minute ago. A timed schedule older than that has one
+       -- $7 is one minute ago. A timed schedule older than that has one
        -- check left before the two-minute cutoff. A branch wait has its
        -- own deadline. Admission checks both deadlines again at start.
-       SELECT *,timed AND branch_wait IS NOT TRUE AND due<$6::bigint-60000 AS expired,
-         timed AND branch_wait IS NOT TRUE AND due<$6 AS urgent,
+       SELECT *,timed AND branch_wait IS NOT TRUE AND due<$7::bigint-60000 AS expired,
+         timed AND branch_wait IS NOT TRUE AND due<$7 AS urgent,
          -- Rotate whole workspace queues for starts and individual rows for renewals.
          rank() OVER (PARTITION BY priority ORDER BY owner) - 1 AS start_pos,
          row_number() OVER (PARTITION BY priority ORDER BY owner,place)-1 AS pos,
@@ -356,8 +549,8 @@ export async function dueSchedules(tick: number) {
       DEFAULT_PLATFORM_LIMITS.concurrentRuns,
       DEFAULT_ACCOUNT_LIMITS.concurrentRuns,
       PLATFORM_OWNER,
-      Date.now() - 60000,
       ACTIVE,
+      Date.now() - 60000,
     ],
   );
   // Rotate first use of the directory budget without changing admission order.
@@ -447,6 +640,9 @@ export async function nextDispatchDue(changedSince: Date | null) {
       -- An alert about failed runs clears when its oldest run is an hour old.
       UNION ALL SELECT min((r.data->>'completedAt')::timestamptz)+interval '${RUN_PROBLEM_ALERT.seconds} seconds' FROM lux_records r
         WHERE ${recentRunProblemSql("r")} HAVING count(*)>=${RUN_PROBLEM_ALERT.runs}
+      -- So does one about a schedule that Lux let pass.
+      UNION ALL SELECT to_timestamp(min(missed_at)/1000.0)+interval '${RUN_PROBLEM_ALERT.seconds} seconds'
+        FROM lux_schedule_waits WHERE missed_at>${recentMissSql}
       -- Change requests on a fix PR are read from GitHub every five minutes.
       UNION ALL SELECT min(to_timestamp(COALESCE((data->>'repairFeedbackCheckedAt')::bigint,0)/1000.0)+interval '5 minutes') FROM (
         SELECT DISTINCT ON (owner,data#>>'{repair,findingId}') data FROM lux_records
@@ -519,22 +715,23 @@ async function dispatchLocked(
       // Read jobs only after acquiring the lock, so old cleanup cannot retire a continuation.
       const health = new PostgresStore("__operations__");
       const errors = loggedErrors();
-      // Collect observations before timing admission. Nothing reads them to
-      // start work yet, so even a failed capture must leave dispatch running.
-      await Promise.all([
+      // Collect observations before timing admission. A failed capture must
+      // leave the rest of dispatch running. The queue then starts nothing.
+      const now = Date.now();
+      const [, captured] = await Promise.all([
         recordReconciliation(health, "started"),
         startWork &&
           asBookkeeping(() =>
-            captureScheduleWaits(database(), Date.now()),
-          ).catch((error) =>
-            log.error("Schedule waits could not be recorded.", error),
-          ),
+            captureScheduleWaits(database(), now).then(() => now),
+          ).catch((error) => {
+            log.error("Schedule waits could not be recorded.", error);
+          }),
       ]);
       try {
         const rows = changedRows(),
           started = Date.now();
         const result = await withAutomationDispatch(() =>
-          dispatchCurrent(host, injectedAPI, startWork),
+          dispatchCurrent(host, injectedAPI, startWork, captured || undefined),
         );
         const changed = changedRows() > rows;
         await recordReconciliation(health, "completed", changed);
@@ -575,6 +772,7 @@ async function dispatchCurrent(
   host?: WorkerHost,
   injectedAPI?: AgentsAPI,
   startWork = true,
+  captured?: number,
 ) {
   const pool = database(),
     started = Date.now();
@@ -626,21 +824,27 @@ async function dispatchCurrent(
       log.error(`Expired ${name} cleanup needs another attempt.`, error);
     }
   if (startWork) {
-    const scheduled = await dueSchedules(Math.floor(started / 60000));
-    // A slow GitHub response can cost this batch at most one second.
-    const signal = AbortSignal.timeout(1000);
-    // Leave the last second before the admission deadline for waiting starts.
-    await runScheduleBatch(scheduled, started + 9000, async (row) => {
-      const store = new PostgresStore(row.owner);
-      try {
-        await enqueueScheduled(store, row.id, row.defer, signal);
-      } catch (error) {
-        // A failure leaves this schedule due for the next dispatch.
-        withLogContext({ owner: row.owner }, () =>
-          log.error("A scheduled start needs another attempt.", row.id, error),
-        );
-      }
-    });
+    if (!scheduleQueueEnabled()) {
+      const scheduled = await dueSchedules(Math.floor(started / 60000));
+      // A slow GitHub response can cost this batch at most one second.
+      const signal = AbortSignal.timeout(1000);
+      // Leave the last second before the admission deadline for waiting starts.
+      await runScheduleBatch(scheduled, started + 9000, async (row) => {
+        const store = new PostgresStore(row.owner);
+        try {
+          await enqueueScheduled(store, row.id, row.defer, signal);
+        } catch (error) {
+          // A failure leaves this schedule due for the next dispatch.
+          withLogContext({ owner: row.owner }, () =>
+            log.error(
+              "A scheduled start needs another attempt.",
+              row.id,
+              error,
+            ),
+          );
+        }
+      });
+    } else if (captured) await runScheduleQueue(captured, started);
     await processRunAdmissions(20, started + 10000);
   }
   if (startWork) {

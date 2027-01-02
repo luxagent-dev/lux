@@ -7,7 +7,7 @@ import type { Storage } from "./storage.ts";
 import { regressionOutcome } from "./regression-result.ts";
 import { prepareFix } from "./fix-check.ts";
 import { guardLuxTestSchedule } from "./self-test.ts";
-import { initialScheduleTime, scheduleEnabled } from "./schedule.ts";
+import { editedScheduleTime, scheduleEnabled } from "./schedule.ts";
 
 export const regressionSettingsSchema = z
   .object({
@@ -163,9 +163,7 @@ export async function updateRegression(
       ...input,
       cronExpression: undefined,
       scheduleDisabledReason: undefined,
-      nextRunAt: agent.archivedAt ? undefined : initialScheduleTime(merged),
-      scheduleWaitingSince: undefined,
-      scheduleBranchRetryAt: undefined,
+      ...editedScheduleTime(agent, merged),
     });
   });
 }
