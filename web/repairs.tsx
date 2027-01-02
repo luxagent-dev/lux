@@ -95,6 +95,8 @@ export function Repairs({
   const [settings, setSettings] = useState<RepairSettings | undefined>(
     status?.settings,
   );
+  // The limits of a kept copy give way to those read now.
+  const keptSettings = useRef(settings);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [pollError, setPollError] = useState("");
@@ -126,7 +128,10 @@ export function Repairs({
         return;
       setStatus(value);
       setObservedAt(Date.now());
-      setSettings((current) => current || value.settings);
+      setSettings((current) =>
+        current && current !== keptSettings.current ? current : value.settings,
+      );
+      keptSettings.current = undefined;
       setPollError("");
     } catch (cause) {
       if (scope === generation.current && version === loadVersion.current)

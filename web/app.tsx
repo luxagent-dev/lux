@@ -1005,8 +1005,16 @@ export function Dashboard({
             value === undefined ? requestNow<T>(path) : value,
           );
       } else if (!readsOnly(method, path)) {
-        earlyReads.clear();
-        keptPagesOf(request).clear();
+        // A read started while the change is under way can hold what was
+        // there before it, so they are forgotten again when it ends.
+        const forget = () => {
+          earlyReads.clear();
+          keptPagesOf(request).clear();
+        };
+        forget();
+        return requestNow<T>(path, method, data, headers, signal).finally(
+          forget,
+        );
       }
       return requestNow<T>(path, method, data, headers, signal);
     },
@@ -1324,7 +1332,10 @@ export function Dashboard({
         if (
           !value ||
           routeRef.current !== route ||
-          runRevision.current?.id === route.id
+          // refresh() has already shown what it read. A finding opened from
+          // the run leaves the revision of a run that is no longer shown.
+          (runRevision.current?.id === route.id &&
+            detailRef.current?.run.id === route.id)
         )
           return;
         setDetailError(undefined);
@@ -9309,6 +9320,13 @@ function FindingAttachments({
   const [attachments, setAttachments] = useState(
     () => finding.reportAttachments ?? [],
   );
+  // A finding shown as last read is read again. Until someone changes the
+  // selection it follows the finding, so saving never restores an old one.
+  const edited = useRef(false);
+  const saved = JSON.stringify(finding.reportAttachments ?? []);
+  useEffect(() => {
+    if (!edited.current) setAttachments(JSON.parse(saved));
+  }, [saved]);
   const [status, setStatus] = useState("");
   const options = evidence.flatMap((item) => [
     ...(item.observation.hasScreenshot || item.observation.screenshot
@@ -9322,7 +9340,8 @@ function FindingAttachments({
     evidenceId: string,
     kind: "screenshot" | "network",
     checked: boolean,
-  ) =>
+  ) => {
+    edited.current = true;
     setAttachments((current) =>
       checked
         ? [
@@ -9335,12 +9354,14 @@ function FindingAttachments({
             (item) => !(item.evidenceId === evidenceId && item.kind === kind),
           ),
     );
+  };
   const save = async () => {
     setStatus("");
     try {
       await request(`/api/findings/${finding.id}/attachments`, "PUT", {
         attachments,
       });
+      edited.current = false;
       setStatus("Attachments saved.");
       await refresh();
     } catch (cause) {
