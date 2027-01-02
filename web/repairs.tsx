@@ -1,4 +1,4 @@
-import { repairsPath } from "./early-reads.ts";
+import { keptPagesOf, repairsPath } from "./early-reads.ts";
 import { RepairApproval } from "./repair-approval.tsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { readFailure, transientRead } from "./read-error.tsx";
@@ -85,8 +85,16 @@ export function Repairs({
   /** Absent when the person's role cannot change the project's fix settings. */
   configure?: () => void;
 }) {
-  const [status, setStatus] = useState<Status>();
-  const [settings, setSettings] = useState<RepairSettings>();
+  // A finding's fix shows as last read while it is read again. Its buttons
+  // stay off until then.
+  const [status, setStatus] = useState(() =>
+    findingId
+      ? keptPagesOf(request).get<Status>(repairsPath(projectId))
+      : undefined,
+  );
+  const [settings, setSettings] = useState<RepairSettings | undefined>(
+    status?.settings,
+  );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [pollError, setPollError] = useState("");
@@ -113,6 +121,7 @@ export function Repairs({
     loads.current++;
     try {
       const value = await request<Status>(repairsPath(projectId));
+      keptPagesOf(request).set(repairsPath(projectId), value);
       if (scope !== generation.current || version !== loadVersion.current)
         return;
       setStatus(value);

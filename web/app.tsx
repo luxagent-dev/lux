@@ -38,7 +38,7 @@ import {
 import { findingHref } from "./finding-address.ts";
 import {
   EarlyReads,
-  KeptPages,
+  keptPagesOf,
   findingPath,
   findingReads,
   readsOnly,
@@ -990,15 +990,14 @@ export function Dashboard({
   );
   // Reads started ahead of their page belong to one sign-in and workspace.
   const earlyReads = useMemo(() => new EarlyReads(), [requestNow]);
-  const keptPages = useMemo(() => new KeptPages(), [requestNow]);
   const request = useCallback<RequestFn>(
-    <T,>(
+    function request<T>(
       path: string,
       method = "GET",
       data?: unknown,
       headers?: Record<string, string>,
       signal?: AbortSignal,
-    ) => {
+    ): Promise<T> {
       if (method === "GET" && !headers && !signal) {
         const read = earlyReads.take<T>(path);
         if (read)
@@ -1007,12 +1006,13 @@ export function Dashboard({
           );
       } else if (!readsOnly(method, path)) {
         earlyReads.clear();
-        keptPages.clear();
+        keptPagesOf(request).clear();
       }
       return requestNow<T>(path, method, data, headers, signal);
     },
-    [requestNow, earlyReads, keptPages],
+    [requestNow, earlyReads],
   );
+  const keptPages = keptPagesOf(request);
   const {
     list: workspaces,
     error: workspaceError,
@@ -1045,6 +1045,13 @@ export function Dashboard({
     (name: string, id: string) => {
       for (const path of routeReads(name, id))
         earlyReads.start(path, () => requestNow(path));
+      // The page's code starts with its reads. Showing a part reports a
+      // failed load.
+      void Promise.resolve(detailParts()).catch(() => undefined);
+      if (name === "finding") {
+        void loadRepairs().catch(() => undefined);
+        void loadLinear().catch(() => undefined);
+      }
     },
     [routeReads, earlyReads, requestNow],
   );
@@ -7111,7 +7118,12 @@ function FindingView({
     | { state: "loading" }
     | { state: "ready"; detail: RunResults }
     | { state: "failed"; message: string }
-  >({ state: "loading" });
+  >(() => {
+    const detail = keptPagesOf(request).get<RunResults>(
+      runResultsPath(finding.runId),
+    );
+    return detail ? { state: "ready", detail } : { state: "loading" };
+  });
   const runDetail =
     evidenceState.state === "ready" ? evidenceState.detail : undefined;
   const [snoozeOpen, setSnoozeOpen] = useState(false);
@@ -7128,9 +7140,13 @@ function FindingView({
   const [linearReady, setLinearReady] = useState(false);
   useEffect(() => {
     let current = true;
-    setEvidenceState({ state: "loading" });
-    void request<RunResults>(runResultsPath(finding.runId))
+    const path = runResultsPath(finding.runId);
+    // What was read before stays on screen while it is read again.
+    if (evidenceAttempt || !keptPagesOf(request).get(path))
+      setEvidenceState({ state: "loading" });
+    void request<RunResults>(path)
       .then((detail) => {
+        keptPagesOf(request).set(path, detail);
         if (current) setEvidenceState({ state: "ready", detail });
       })
       .catch((cause) => {

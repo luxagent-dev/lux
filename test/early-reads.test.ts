@@ -4,6 +4,7 @@ import {
   EARLY_READ_MS,
   EarlyReads,
   findingReads,
+  keptPagesOf,
   readsOnly,
   rememberFindings,
   rememberedFinding,
@@ -88,4 +89,19 @@ test("a finding's reads follow what its page will show", () => {
   assert.deepEqual(findingReads("f", rememberedFinding(other, "f")), [
     "/api/findings/f/queue",
   ]);
+});
+
+test("kept pages belong to one request function and go after a change", () => {
+  const one = (() => Promise.reject()) as unknown as RequestFn;
+  const other = (() => Promise.reject()) as unknown as RequestFn;
+  keptPagesOf(one).set("/api/runs/a", { run: "a" });
+  assert.deepEqual(keptPagesOf(one).get("/api/runs/a"), { run: "a" });
+  // Another sign-in or workspace never sees it.
+  assert.equal(keptPagesOf(other).get("/api/runs/a"), undefined);
+  for (let index = 0; index < 40; index++)
+    keptPagesOf(one).set(`/api/runs/${index}`, index);
+  assert.equal(keptPagesOf(one).get("/api/runs/a"), undefined);
+  assert.equal(keptPagesOf(one).get("/api/runs/39"), 39);
+  keptPagesOf(one).clear();
+  assert.equal(keptPagesOf(one).get("/api/runs/39"), undefined);
 });

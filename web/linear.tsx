@@ -1,5 +1,5 @@
 "use client";
-import { linearContextPath } from "./early-reads.ts";
+import { keptPagesOf, linearContextPath } from "./early-reads.ts";
 import { Handoff, Options } from "./direct-connection";
 
 import { RoutedIssue } from "./routed-issue.tsx";
@@ -221,12 +221,15 @@ export function LinearFindingAction({
   resume?: boolean;
   onResumeHandled: () => void;
 }) {
-  const [context, setContext] = useState<Context>();
+  // What was read before shows while it is read again.
+  const [context, setContext] = useState(() =>
+    keptPagesOf(request).get<Context>(linearContextPath(finding.id)),
+  );
   const [operation, setOperation] = useState<Operation>({ state: "idle" });
   // The dialog opens on the step the user asked for.
   const [open, setOpen] = useState<Mode>();
   // loading -> known (context set) or unknown (the load failed).
-  const [loaded, setLoaded] = useState(false);
+  const [loaded, setLoaded] = useState(!!context);
   const optionsTrigger = useRef<HTMLButtonElement>(null);
   // A failed background load stays quiet: the button loads it again and
   // reports a failure only after the user asks for an issue.
@@ -234,6 +237,7 @@ export function LinearFindingAction({
     let active = true;
     void request<Context>(linearContextPath(finding.id))
       .then((value) => {
+        keptPagesOf(request).set(linearContextPath(finding.id), value);
         if (active) setContext(value);
       })
       .catch(() => {})

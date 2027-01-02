@@ -65,6 +65,15 @@ export class KeptPages {
   }
 }
 
+// Each open workspace has its own request function, and so has each sign-in.
+// What one of them kept can never show in another.
+const kept = new WeakMap<RequestFn, KeptPages>();
+export function keptPagesOf(request: RequestFn) {
+  let pages = kept.get(request);
+  if (!pages) kept.set(request, (pages = new KeptPages()));
+  return pages;
+}
+
 /**
  * Whether a request only reads. Searches are sent as POST, and saving that a
  * finding was read changes nothing these pages show.

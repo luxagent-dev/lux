@@ -390,6 +390,64 @@ try {
   } finally {
     await togetherPage.close();
   }
+  // Going back to a list, a finding or a run shows it as it was last read,
+  // before the server answers again.
+  const keptPage = await browser.newPage({
+    viewport: { width: 1440, height: 960 },
+    reducedMotion: "reduce",
+  });
+  try {
+    await keptPage.goto(`${app.origin}/#findings`);
+    const row = keptPage
+      .locator(`main a[href="#finding/${finding.id}"]`)
+      .first();
+    await row.click();
+    await keptPage.getByText("Steps to reproduce").first().waitFor();
+    await keptPage.waitForLoadState("networkidle");
+    await keptPage.goto(`${app.origin}/#runs`);
+    const runRow = keptPage.locator(`a[href="#run/${run.id}"]`).first();
+    await runRow.click();
+    await keptPage.locator(".run-layout").waitFor();
+    await keptPage.waitForLoadState("networkidle");
+    // From here the server does not answer until each page has shown.
+    let releaseReads!: () => void;
+    const release = new Promise<void>((resolve) => (releaseReads = resolve));
+    await keptPage.route("**/api/**", async (route) => {
+      // This server has no workspace address, so the list learns whose
+      // findings it shows from this read. A hosted page already knows.
+      if (!route.request().url().endsWith("/api/findings/workspaces"))
+        await release;
+      await route.continue().catch(() => undefined);
+    });
+    const shown: Record<string, boolean> = {};
+    const shows = (locator: ReturnType<typeof keptPage.locator>) =>
+      locator.waitFor({ timeout: 3000 }).then(
+        () => true,
+        () => false,
+      );
+    await keptPage.goBack();
+    await runRow.waitFor();
+    await runRow.click();
+    shown.run = await shows(keptPage.locator(".run-layout"));
+    await keptPage.evaluate(() => {
+      location.hash = "findings";
+    });
+    shown.list = await shows(row);
+    await row.click();
+    shown.finding = await shows(
+      keptPage.getByText("Steps to reproduce").first(),
+    );
+    releaseReads();
+    await keptPage.waitForLoadState("networkidle");
+    receipts.push({ case: "kept pages", ...shown });
+    await writeFile(
+      `${output}/receipt.json`,
+      JSON.stringify(receipts, null, 2),
+    );
+    assert.deepEqual(shown, { run: true, list: true, finding: true });
+  } finally {
+    await keptPage.close();
+  }
   // Resting the pointer on a run link reads the run once, and opening it
   // soon after uses that read. Passing over a link quickly reads nothing.
   const preloadPage = await browser.newPage({
