@@ -41,6 +41,7 @@ const inline = comment.extend({
   path: z.string(),
   line: z.number().int().nullish(),
   original_line: z.number().int().nullish(),
+  side: z.enum(["LEFT", "RIGHT"]).nullish(),
 });
 const review = z.object({
   ...shared,
@@ -82,11 +83,15 @@ export function feedbackRows(kind: Kind, input: unknown) {
         ...author(item),
         created_at: item.created_at,
         edited_at: edited(item),
-        commit_sha: item.original_commit_id ?? item.commit_id,
+        // GitHub moves line and commit_id with later pushes. The original
+        // pair still points at the code the comment is about.
+        ...(item.original_commit_id && item.original_line
+          ? { commit_sha: item.original_commit_id, line: item.original_line }
+          : { commit_sha: item.commit_id, line: item.line }),
+        side: item.side,
         review_id: item.pull_request_review_id,
         reply_to: item.in_reply_to_id,
         path: storable(item.path),
-        line: item.line ?? item.original_line,
       };
     });
   return page.flatMap((raw) => {
@@ -237,12 +242,12 @@ async function savePage(
      ), input AS (
        SELECT * FROM jsonb_to_recordset($4::jsonb) AS d(github_id bigint,created_at timestamptz,edited_at timestamptz,
          body text,author text,account_type text,app text,association text,origin text,review_state text,
-         commit_sha text,review_id bigint,reply_to bigint,path text,line integer)
+         commit_sha text,review_id bigint,reply_to bigint,path text,line integer,side text)
      ), kept AS (
        INSERT INTO lux_benchmark_feedback AS i(pull_id,kind,github_id,created_at,edited_at,body,author,account_type,app,
-         association,origin,review_state,commit_sha,review_id,reply_to,path,line,pass)
+         association,origin,review_state,commit_sha,review_id,reply_to,path,line,side,pass)
        SELECT DISTINCT ON (d.github_id) c.pull_id,$3,d.github_id,d.created_at,d.edited_at,d.body,d.author,d.account_type,d.app,
-         d.association,d.origin,d.review_state,d.commit_sha,d.review_id,d.reply_to,d.path,d.line,c.pass
+         d.association,d.origin,d.review_state,d.commit_sha,d.review_id,d.reply_to,d.path,d.line,d.side,c.pass
        FROM current c,input d
        ON CONFLICT(pull_id,kind,github_id) DO UPDATE SET
          -- GitHub gives no edit time for a review. Use the time Lux saw the change.
@@ -252,7 +257,7 @@ async function savePage(
          association=excluded.association,
          origin=CASE WHEN i.origin='human' AND excluded.origin='unknown' THEN i.origin ELSE excluded.origin END,
          review_state=excluded.review_state,commit_sha=excluded.commit_sha,review_id=excluded.review_id,
-         reply_to=excluded.reply_to,path=excluded.path,line=excluded.line,
+         reply_to=excluded.reply_to,path=excluded.path,line=excluded.line,side=excluded.side,
          pass=excluded.pass,missed=0,deleted_at=NULL
      ), gone AS (
        UPDATE lux_benchmark_feedback i SET missed=i.missed+1,
@@ -508,6 +513,11 @@ export const feedbackQuery = z
   })
   .strict();
 
+// GitHub wraps inline comments in a review that says nothing itself. It is saved,
+// so totals match GitHub, but there is nothing to read.
+const readable =
+  "NOT (i.kind='review' AND i.review_state='commented' AND i.body IS NOT DISTINCT FROM '')";
+
 const anchors = {
   comment: "issuecomment-",
   review: "pullrequestreview-",
@@ -541,7 +551,7 @@ export async function readFeedback(
   if (about.unavailable)
     return { ...about, counts, items: [], nextCursor: null };
   const totals = await store.query(
-    "SELECT origin,count(*)::int AS count FROM lux_benchmark_feedback WHERE pull_id=$1 GROUP BY origin",
+    `SELECT origin,count(*)::int AS count FROM lux_benchmark_feedback i WHERE pull_id=$1 AND ${readable} GROUP BY origin`,
     [pull.pull_id],
   );
   for (const row of totals.rows)
@@ -552,7 +562,7 @@ export async function readFeedback(
        SELECT i.*,(coalesce(t.created_at,i.created_at),coalesce(t.github_id,i.github_id),i.created_at,i.kind,i.github_id) AS place
        FROM lux_benchmark_feedback i LEFT JOIN lux_benchmark_feedback t
          ON t.pull_id=i.pull_id AND t.kind='inline' AND i.kind='inline' AND t.github_id=i.reply_to
-       WHERE i.pull_id=$1
+       WHERE i.pull_id=$1 AND ${readable}
      )
      SELECT * FROM ordered WHERE ($2::text IS NULL OR origin=$2)
        AND ($3::text IS NULL OR place>(SELECT place FROM ordered WHERE kind=$3 AND github_id=$4::bigint))
@@ -591,6 +601,7 @@ export async function readFeedback(
       replyTo: row.reply_to && String(row.reply_to),
       path: row.path as string | null,
       line: row.line as number | null,
+      side: row.side as "LEFT" | "RIGHT" | null,
     })),
     nextCursor:
       rows.length > shown.length && last

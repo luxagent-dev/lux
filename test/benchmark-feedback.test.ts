@@ -46,19 +46,32 @@ function github() {
         submitted_at: at(2),
         commit_id: sha,
       },
+      {
+        id: 23,
+        body: "",
+        user: person,
+        state: "COMMENTED",
+        submitted_at: at(14),
+        commit_id: sha,
+      },
       { id: 22, body: SECRET, user: person, state: "PENDING" },
     ] as Record<string, unknown>[],
     inline: [
       words(31, 3, {
         user: bot,
         path: "src/cart.ts",
-        line: 84,
+        // A later push moved the comment. The saved pair must not.
+        line: 90,
+        commit_id: "b".repeat(40),
+        original_line: 84,
+        side: "RIGHT",
         original_commit_id: sha,
         pull_request_review_id: 21,
       }),
       words(32, 12, {
         path: "src/cart.ts",
         line: null,
+        original_commit_id: sha,
         original_line: 84,
         in_reply_to_id: 31,
         updated_at: at(13),
@@ -241,6 +254,7 @@ test("imports every kind once, keeps edits, and removes text only after two pass
       ["inline", "31", "automated", null],
       ["comment", "12", "automated", null],
       ["inline", "32", "unknown", null],
+      ["review", "23", "unknown", "commented"],
     ],
   );
   const reply = rows[4];
@@ -249,13 +263,17 @@ test("imports every kind once, keeps edits, and removes text only after two pass
     ["31", 84, at(13)],
   );
   assert.equal(rows[2].review_id, "21");
+  assert.deepEqual(
+    [rows[2].line, rows[2].commit_sha, rows[2].side],
+    [84, sha, "RIGHT"],
+  );
 
   // A repeat import adds nothing. An admin's origin survives it.
   await pool.query(
     "UPDATE lux_benchmark_feedback SET origin='human' WHERE github_id=8288213646",
   );
   await pass();
-  assert.equal((await saved()).length, 5);
+  assert.equal((await saved()).length, 6);
   assert.equal((await saved())[0].origin, "human");
 
   // An edit replaces the text. GitHub gives no edit time for a review.
@@ -368,7 +386,7 @@ test("private and missing repositories hide the text, then lose it after 30 days
   state.private = true;
   await pass();
   assert((await sync()).unavailable_at);
-  assert.equal((await saved()).length, 5);
+  assert.equal((await saved()).length, 6);
   const path = `/api/operator/benchmarks/results/${result}/feedback`;
   const request = new Request(`http://localhost${path}`);
   const hidden = await withWorkspaceRequest(request, admin, undefined, () =>
@@ -390,7 +408,7 @@ test("private and missing repositories hide the text, then lose it after 30 days
   // A repository that turns public again is read from the start.
   state.status = 200;
   await pass();
-  assert.equal((await saved()).length, 5);
+  assert.equal((await saved()).length, 6);
 });
 
 test("feedback goes when its benchmark link or pull request goes, but not when a mark is saved again", async (t) => {
@@ -404,7 +422,7 @@ test("feedback goes when its benchmark link or pull request goes, but not when a
   );
   await link();
   await tick();
-  assert.equal((await saved()).length, 5);
+  assert.equal((await saved()).length, 6);
   await pool.query("DELETE FROM lux_benchmark_runs");
   await tick();
   assert.equal(await sync(), undefined);
@@ -453,7 +471,7 @@ test("limits, errors and lost leases retry without storing what GitHub said", as
   );
   assert.equal(await queueFeedback(pool), 1);
   await tick(4);
-  assert.equal((await saved()).length, 5);
+  assert.equal((await saved()).length, 6);
   // The anonymous budget is shared, so a spent hour sends nothing.
   await pool.query("UPDATE lux_outcome_budget SET requests=47");
   await ready();
@@ -470,7 +488,7 @@ test("a connection reads every page in one tick, follows a rename and never save
   state.comment = Array.from({ length: 205 }, (_, i) => words(1000 + i, i));
   await tick();
   assert((await sync()).completed_at);
-  assert.equal((await saved()).length, 208);
+  assert.equal((await saved()).length, 209);
   assert(!(await saved()).some((row) => row.github_id === "22"));
   assert(
     state.requests.every(
@@ -518,8 +536,8 @@ test("the backfill report matches GitHub's totals and prints no text", async (t)
   assert.deepEqual(report, {
     linked: 1,
     status: { complete: 1 },
-    saved: { comment: 2, review: 5, inline: 2 },
-    github: { comment: 2, review: 5, inline: 2 },
+    saved: { comment: 2, review: 6, inline: 2 },
+    github: { comment: 2, review: 6, inline: 2 },
     differences: [],
   });
   const ids = await feedbackIds(pool, "studio/calendar#42");

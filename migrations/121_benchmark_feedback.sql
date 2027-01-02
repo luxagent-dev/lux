@@ -44,7 +44,9 @@ CREATE TABLE lux_benchmark_feedback (
   review_id bigint,
   reply_to bigint,
   path text,
+  -- The line in commit_sha, on the old side of the diff for LEFT.
   line integer,
+  side text CHECK(side IN ('LEFT','RIGHT')),
   pass integer NOT NULL,
   missed integer NOT NULL DEFAULT 0,
   deleted_at timestamptz,
