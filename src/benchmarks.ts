@@ -499,6 +499,11 @@ async function saveMark(store: PostgresStore, id: string, raw: unknown) {
     const unseen = shown
       ? (await findingIds(workspace, id)).filter((f) => !shown.includes(f))
       : [];
+    const first = !(
+      await benchmarks.query("SELECT FROM lux_benchmark_runs WHERE run_id=$1", [
+        id,
+      ])
+    ).rowCount;
     await benchmarks.query(
       `INSERT INTO lux_benchmark_results(run_id,finding_id,result)
        SELECT m.run_id,f.id,'unchecked' FROM lux_benchmark_runs m JOIN lux_records f
@@ -524,6 +529,14 @@ async function saveMark(store: PostgresStore, id: string, raw: unknown) {
         at,
       ],
     );
+    // A first save has no earlier sync to compare with, so every unseen
+    // finding joins.
+    if (first)
+      await benchmarks.query(
+        `INSERT INTO lux_benchmark_results(run_id,finding_id,result)
+         SELECT $1,unnest($2::uuid[]),'unchecked' ON CONFLICT DO NOTHING`,
+        [id, unseen],
+      );
     // Keep the verified catalog association separate from the editable mark.
     // A false positive cannot itself carry a pull. Leave out releases the import.
     await benchmarks.query(

@@ -332,6 +332,22 @@ test("the chosen workspace", async (t) => {
             await ids(),
             added.filter((id) => id !== clean),
           );
+          // A first save keeps a finding its editor never showed, too.
+          const [seen, unseen] = [await finding(late), await finding(late)];
+          await change(
+            late,
+            "PUT",
+            [{ findingId: seen, result: "confirmed" }],
+            [seen],
+          );
+          assert.deepEqual(
+            await results(late),
+            [
+              { id: seen, result: "confirmed" },
+              { id: unseen, result: "unchecked" },
+            ].toSorted((a, b) => (a.id < b.id ? -1 : 1)),
+          );
+          await change(late, "DELETE");
           await change(clean, "PUT");
           assert.deepEqual(await ids(), added);
 
