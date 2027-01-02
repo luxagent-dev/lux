@@ -1,3 +1,4 @@
+import { feedbackQuery, readFeedback } from "./benchmark-feedback.ts";
 import { reviewEvidence } from "./review-evidence.ts";
 import { repairEvidencePath } from "./repair-plan.ts";
 import {
@@ -503,12 +504,36 @@ async function saveMark(store: PostgresStore, id: string, raw: unknown) {
   });
 }
 
+// Platform viewers, tokens and agents can't read this text.
+async function feedbackAPI(
+  request: Request,
+  store: PostgresStore,
+  result: string,
+  access?: CustomerAccess,
+) {
+  ensure(request.method === "GET", "Method not allowed.", 405);
+  ensure(!access, "Read feedback in Admin.", 403);
+  await requireOperator(store, "edit");
+  await admitOperator(store);
+  ensure(identityKind() === "clerk", "Not found.", 404);
+  const query = feedbackQuery.parse(
+    Object.fromEntries(new URL(request.url).searchParams),
+  );
+  return Response.json(await readFeedback(store, result, query), {
+    headers: { "Cache-Control": "no-store" },
+  });
+}
+
 export async function benchmarksAPI(
   request: Request,
   store: PostgresStore,
   path: string,
   access?: CustomerAccess,
 ) {
+  const result = path.match(
+    /^\/api\/operator\/benchmarks\/results\/([1-9]\d{0,17})\/feedback$/,
+  )?.[1];
+  if (result) return feedbackAPI(request, store, result, access);
   const id = path.match(
     /^\/api\/operator\/benchmarks(?:\/([a-f0-9-]{36}))?$/,
   )?.[1];
