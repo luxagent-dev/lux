@@ -175,10 +175,14 @@ try {
     const kinds: string[] = [];
     const runReads: string[] = [];
     early.on("request", (request) => {
-      const { pathname } = new URL(request.url());
-      if (pathname === "/api/history/search")
-        kinds.push(request.postDataJSON().kind);
-      if (/^\/api\/runs\/[\w-]+$/.test(pathname)) runReads.push(pathname);
+      const { pathname, search } = new URL(request.url());
+      if (pathname === "/api/history/search") {
+        const query = request.postDataJSON();
+        kinds.push(query.agentId ? "agent's runs" : query.kind);
+      }
+      // A run itself, not the results an agent's page shows.
+      if (!search && /^\/api\/runs\/[\w-]+$/.test(pathname))
+        runReads.push(pathname);
     });
     await early.goto(`${app.origin}/#usage`);
     await early.locator("main h1").first().waitFor();
@@ -220,7 +224,11 @@ try {
     // shown.
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
-    for (const address of ["**/api/history/search", "**/api/runs/*"])
+    for (const address of [
+      "**/api/history/search",
+      "**/api/runs/*",
+      "**/api/projects/**",
+    ])
       await early.route(address, async (route) => {
         await held;
         await route.continue().catch(() => undefined);
@@ -240,6 +248,25 @@ try {
     const agents = await shows("Checkout");
     await side.getByRole("link", { name: "Runs", exact: true }).click();
     const runs = await shows("Page 1");
+    // Neither visit asked for its list again.
+    const reads = [...kinds].sort();
+    // The first agent's latest result and setting were read ahead too.
+    await side.getByRole("link", { name: "Agents", exact: true }).click();
+    await early.locator(`main a[href="#agent/${agent.id}"]`).first().click();
+    const agentPage =
+      (await early
+        .getByRole("region", { name: "Open bugs" })
+        .getByRole("link", { name: "View result" })
+        .waitFor({ timeout: 3000 })
+        .then(
+          () => true,
+          () => false,
+        )) &&
+      (await early.locator(".verification-settings [role=status]").count()) ===
+        0;
+    await early.goBack();
+    await side.getByRole("link", { name: "Runs", exact: true }).click();
+    await shows("Page 1");
     await early.locator("main .run-row .run-agent").first().click();
     const run = await early
       .locator(".run-layout")
@@ -256,10 +283,11 @@ try {
       hidden,
       agents,
       runs,
+      agentPage,
       run,
       earlyRuns,
       distinctRuns: new Set(runReads.slice(0, earlyRuns)).size,
-      reads: [...kinds].sort(),
+      reads,
     };
     receipts.push(receipt);
     assert.deepEqual(receipt, {
@@ -268,10 +296,11 @@ try {
       hidden: 0,
       agents: true,
       runs: true,
+      agentPage: true,
       run: true,
       earlyRuns: 5,
       distinctRuns: 5,
-      reads: ["agent", "run"],
+      reads: ["agent", "agent's runs", "run"],
     });
     await early.close();
   }
@@ -331,8 +360,12 @@ try {
     const cursors: string[] = [];
     let fail = true;
     await runs.route("**/api/history/search", async (route) => {
-      // The first click also lets the Agents list be read ahead of a visit.
-      if (route.request().postDataJSON().kind !== "run")
+      // The first click also lets the Agents list, and the first agents'
+      // runs, be read ahead of a visit.
+      if (
+        route.request().postDataJSON().kind !== "run" ||
+        route.request().postDataJSON().agentId
+      )
         return route.continue();
       cursors.push(route.request().postDataJSON().cursor);
       if (!fail) return route.continue();
@@ -347,7 +380,8 @@ try {
         runs.waitForRequest(
           (request) =>
             new URL(request.url()).pathname === "/api/history/search" &&
-            request.postDataJSON().kind === "run",
+            request.postDataJSON().kind === "run" &&
+            !request.postDataJSON().agentId,
           { timeout: 5000 },
         );
       await Promise.all([read(), next.click()]);
@@ -370,7 +404,8 @@ try {
       const failed = runs.waitForResponse(
         (response) =>
           new URL(response.url()).pathname === "/api/history/search" &&
-          response.request().postDataJSON().kind === "run",
+          response.request().postDataJSON().kind === "run" &&
+          !response.request().postDataJSON().agentId,
         { timeout: 5000 },
       );
       release();

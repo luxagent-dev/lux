@@ -340,6 +340,14 @@ try {
       .first();
     await row.waitFor();
     await togetherPage.waitForLoadState("networkidle");
+    // The first movement of the pointer lets the first agents' results be
+    // read ahead of a visit. Those reads are over before these are counted.
+    const ahead = togetherPage.waitForResponse((response) =>
+      response.url().endsWith(`/api/runs/${run.id}?view=results`),
+    );
+    await togetherPage.mouse.move(1, 1);
+    await ahead;
+    await togetherPage.waitForLoadState("networkidle");
     const parts = [
       `/api/findings/${finding.id}/queue`,
       `/api/runs/${run.id}?view=results`,

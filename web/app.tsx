@@ -37,14 +37,18 @@ import {
 } from "./address.ts";
 import { findingHref } from "./finding-address.ts";
 import {
+  agentLatestKey,
   EarlyReads,
   keptPagesOf,
+  latestResultRun,
   findingPath,
   findingReads,
   readsOnly,
+  repairsPath,
   rememberedFinding,
   runPath,
   runResultsPath,
+  verificationPath,
 } from "./early-reads.ts";
 import { readFindingTeam } from "./finding-team.ts";
 import { NewRunMenu } from "./new-run-menu.tsx";
@@ -464,8 +468,9 @@ const Checkbox = lazy(() =>
     default: module.Checkbox,
   })),
 );
+const loadTabs = () => import("@cloudflare/kumo/components/tabs");
 const Tabs = lazy(() =>
-  import("@cloudflare/kumo/components/tabs").then((module) => ({
+  loadTabs().then((module) => ({
     default: module.Tabs,
   })),
 );
@@ -1072,6 +1077,7 @@ export function Dashboard({
       // The page's code starts with its reads. Showing a part reports a
       // failed load.
       void Promise.resolve(detailParts()).catch(() => undefined);
+      if (name !== "finding") void loadTabs().catch(() => undefined);
       if (name !== "run") void loadRepairs().catch(() => undefined);
       if (name === "finding") void loadLinear().catch(() => undefined);
     },
@@ -6515,18 +6521,21 @@ const FIRST_INPUTS = [
   "wheel",
 ] as const;
 
-// How many of the newest runs are read before anyone opens one.
+// How many of the newest runs, and of the first agents in the list, are read
+// before anyone opens one.
 const EARLY_RUNS = 5;
+const EARLY_AGENTS = 5;
 
 /**
- * Reads what the Agents and Runs pages show first, and the newest runs, so the
- * first visit to any of them does not wait for the server. It starts once
+ * Reads what the Agents and Runs pages show first, the newest runs and the
+ * first agents, so the first visit to any of them does not wait for the server. It starts once
  * someone uses the page and the browser has nothing else to do: never on a
  * hidden or untouched tab, never before the first page has loaded, and never
  * for a list or a run that is already kept.
  */
 function EarlyPages({
   state,
+  route,
   request,
   search,
   projectFilter,
@@ -6536,6 +6545,7 @@ function EarlyPages({
 }: Pick<
   Parameters<typeof WorkspaceView>[0],
   | "state"
+  | "route"
   | "request"
   | "search"
   | "projectFilter"
@@ -6551,30 +6561,50 @@ function EarlyPages({
     void Promise.resolve(detailParts()).catch(() => undefined);
     void loadRepairs().catch(() => undefined);
     void loadLinear().catch(() => undefined);
+    void loadTabs().catch(() => undefined);
     // Smaller workspaces hold both lists already.
-    const [runs] = state.bounded
+    const [runs, agents] = state.bounded
       ? await Promise.all([
           readList<RunSummary>(
             "run",
             runsQuery(search, projectFilter, runFilters),
           ).then((page) => page.items),
           state.agents.length
-            ? readList(
+            ? readList<AgentListItem>(
                 "agent",
                 agentsQuery(search, projectFilter, agentView, agentSort),
-              )
-            : undefined,
+              ).then((page) => page.items)
+            : [],
         ])
-      : [state.runs];
+      : [state.runs, sortAgents(state.agents, "custom", "active")];
     const pages = keptPagesOf(request);
-    await Promise.all(
-      runs
+    const keep = async (key: string, path = key) => {
+      if (!pages.get(key)) pages.set(key, await request(path));
+    };
+    const first = agents.slice(0, EARLY_AGENTS);
+    // One page that cannot be read does not stop the others.
+    await Promise.allSettled([
+      // The run on screen is read by its own page.
+      ...runs
         .slice(0, EARLY_RUNS)
-        .filter((run) => !pages.get(runPath(run.id)))
-        .map(async (run) =>
-          pages.set(runPath(run.id), await request<Detail>(runPath(run.id))),
-        ),
-    );
+        .filter((run) => !(route.name === "run" && route.id === run.id))
+        .map((run) => keep(runPath(run.id))),
+      // What an agent's page shows under its name: its latest result, its
+      // recent runs, and its project's fixes and verification.
+      ...first.map(async (agent) => {
+        if (pages.get(agentLatestKey(agent.id))) return;
+        const id = latestResultRun(
+          state.bounded
+            ? (await readList<RunSummary>("run", { agentId: agent.id })).items
+            : state.runs.filter((run) => run.agentId === agent.id),
+        );
+        if (id) await keep(agentLatestKey(agent.id), runResultsPath(id));
+      }),
+      ...[...new Set(first.map((agent) => agent.projectId))].flatMap((id) => [
+        keep(repairsPath(id)),
+        keep(verificationPath(id)),
+      ]),
+    ]);
   };
   const wanted = state.role !== "billing";
   useEffect(() => {

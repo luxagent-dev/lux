@@ -1,4 +1,4 @@
-import type { RequestFn } from "./model.ts";
+import { testsSite, type RequestFn, type RunSummary } from "./model.ts";
 
 // How long a read started ahead of its page stays usable.
 export const EARLY_READ_MS = 10000;
@@ -93,10 +93,18 @@ export const findingLogPath = (runId: string, findingId: string) =>
   `/api/runs/${runId}/logs?findingId=${findingId}&limit=${FINDING_LOG_ROWS}`;
 export const repairsPath = (projectId: string) =>
   `/api/projects/${projectId}/repairs`;
+export const verificationPath = (projectId: string) =>
+  `/api/projects/${projectId}/verification`;
 export const linearContextPath = (findingId: string) =>
   `/api/findings/${findingId}/linear/context`;
 export const findingTeamPath = (workspaceOwner: string) =>
   `/api/findings/team?workspaceOwner=${encodeURIComponent(workspaceOwner)}`;
+
+// Where an agent's latest result is kept for its next visit.
+export const agentLatestKey = (agentId: string) => `agent latest ${agentId}`;
+/** The run whose result an agent's page shows: its latest test of the site. */
+export const latestResultRun = (runs: RunSummary[]) =>
+  (runs.find(testsSite) ?? runs[0])?.id;
 
 /** What a finding's page reads besides the finding, known before it opens. */
 export type FindingParents = {

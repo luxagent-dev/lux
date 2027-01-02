@@ -1,3 +1,4 @@
+import { keptPagesOf, verificationPath } from "./early-reads.ts";
 import { ReadError, useRead } from "./read-error.tsx";
 import { MAX_RUN_MINUTES } from "../src/run-limits.ts";
 import { useCallback, useEffect, useState } from "react";
@@ -186,20 +187,29 @@ export function VerificationSettings({
   projectId: string;
   request: RequestFn;
 }) {
-  const [value, setValue] = useState<Settings>();
+  const path = verificationPath(projectId);
+  // The setting shows as last read while it is read again. It cannot be
+  // changed until then.
+  const [value, setValue] = useState(() =>
+    keptPagesOf(request).get<Settings>(path),
+  );
+  const [current, setCurrent] = useState(false);
   const [autoEnabled, setAutoEnabled] = useState(false);
   const [editing, setEditing] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const load = useCallback(
     async (signal: AbortSignal) => {
-      setValue(undefined);
-      const status = await request<Settings>(
-        `/api/projects/${projectId}/verification`,
-      );
-      if (!signal.aborted) setValue(status);
+      setValue(keptPagesOf(request).get<Settings>(path));
+      setCurrent(false);
+      const status = await request<Settings>(path);
+      keptPagesOf(request).set(path, status);
+      if (!signal.aborted) {
+        setValue(status);
+        setCurrent(true);
+      }
     },
-    [projectId, request],
+    [path, request],
   );
   const readError = useRead(load, "Could not load verification settings.");
   return (
@@ -207,7 +217,7 @@ export function VerificationSettings({
       <SettingsRow
         className="verification-settings"
         label="Verification"
-        disabled={!value}
+        disabled={!value || !current}
         value={
           value ? (
             value.settings.enabled ? (
@@ -223,7 +233,7 @@ export function VerificationSettings({
           readOnly
             ? undefined
             : () => {
-                if (!value) return;
+                if (!value || !current) return;
                 setAutoEnabled(value.settings.enabled);
                 setError("");
                 setEditing(true);

@@ -85,13 +85,12 @@ export function Repairs({
   /** Absent when the person's role cannot change the project's fix settings. */
   configure?: () => void;
 }) {
-  // A finding's fix shows as last read while it is read again. Its buttons
-  // stay off until then.
+  // Fixes show as last read while they are read again. The buttons stay off
+  // until then.
   const [status, setStatus] = useState(() =>
-    findingId
-      ? keptPagesOf(request).get<Status>(repairsPath(projectId))
-      : undefined,
+    keptPagesOf(request).get<Status>(repairsPath(projectId)),
   );
+  const arriving = useRef(Boolean(status));
   const [settings, setSettings] = useState<RepairSettings | undefined>(
     status?.settings,
   );
@@ -147,11 +146,14 @@ export function Repairs({
     generation.current++;
     // A finding is keyed by its id. Keep its opener mounted during the
     // refresh, but don't start a fix with the previous settings.
-    if (!findingId) {
+    // The copy kept from before stays for the first read only.
+    const kept = arriving.current;
+    arriving.current = false;
+    if (!findingId && !kept) {
       setStatus(undefined);
       setSettings(undefined);
     }
-    setBusy(Boolean(findingId));
+    setBusy(Boolean(findingId) || kept);
     mutating.current = false;
     setError("");
     setPollError("");
