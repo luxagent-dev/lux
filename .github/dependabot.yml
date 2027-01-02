@@ -17,7 +17,7 @@ updates:
       release-sandbox:
         patterns: ["*"]
   - package-ecosystem: github-actions
-    directory: /
+    directories: ["/", "/.github/actions/*"]
     target-branch: dev
     schedule:
       interval: weekly
