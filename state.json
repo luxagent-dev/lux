@@ -50388,11 +50388,19 @@
       "number": 2207,
       "head": "acbc10168d3b484d4f32b3f77c13e0330713dea2",
       "devSha": "acbc10168d3b484d4f32b3f77c13e0330713dea2",
-      "phase": "queued",
+      "phase": "testing",
       "queuedAt": "2027-01-02T04:21:21.556Z",
       "requestedAt": "2027-01-02T04:21:07.000Z",
       "separateRelease": false,
-      "checkId": 164896943810
+      "checkId": 164896943810,
+      "base": "905936ba243df783da22bdf059deedbedf7aa572",
+      "candidate": {
+        "sha": "b3c929be11f842ec60f44e599cb7c379ec2c257c",
+        "tree": "8e3558ac4702148faf6aa28b2e0a1ee08851e237",
+        "base": "905936ba243df783da22bdf059deedbedf7aa572",
+        "head": "acbc10168d3b484d4f32b3f77c13e0330713dea2",
+        "branch": "lux-queue/candidate/2207-acbc10168d3b-905936ba243d"
+      }
     }
   ],
   "release": null,
