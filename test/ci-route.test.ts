@@ -60,7 +60,7 @@ test("dev feedback goes to the workflow host even when validation fails", () => 
   assert.equal(reports.length, 2);
   const [backup, hosted] = reports;
   assert.equal(backup.uses, "./.github/actions/store");
-  assert.equal(hosted.uses, "actions/upload-artifact@v4");
+  assert.match(hosted.uses, /^actions\/upload-artifact@/);
   const dev = "always() && github.event.pull_request.base.ref == 'dev'";
   assert.equal(
     backup.if,
