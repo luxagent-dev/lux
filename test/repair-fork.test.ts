@@ -3,54 +3,40 @@
 import "./offline-openai.ts";
 import "./clerk-accounts.ts";
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
 import { test } from "node:test";
 import { randomUUID, randomBytes } from "node:crypto";
-import { simulateRelease } from "./repair-release.ts";
-
-// Install the test gate before loading the handlers or their transitive imports.
-// Only the shared publisher sees the substitute. All other modules stay intact.
-const hooks = registerHooks({
-  resolve(specifier, context, next) {
-    if (
-      specifier === "./publisher-environment.ts" &&
-      context.parentURL ===
-        new URL("../src/repair-fork.ts", import.meta.url).href
-    )
-      return {
-        url: new URL("./repair-release.ts", import.meta.url).href,
-        shortCircuit: true,
-      };
-    return next(specifier, context);
-  },
-});
-const { migrate } = await import("../scripts/migrate.ts");
-const { performanceDatabase } = await import("./performance-database.ts");
-const { localStorage } = await import("./enterprise-storage.ts");
-const { clerkDirectory } = await import("../src/clerk-identity.ts");
-const { database, PostgresStore } = await import("../src/postgres.ts");
-const { sessionRequest } = await import("../src/customer-requests.ts");
-const { projectSchema, agentSchema } = await import("../src/domain.ts");
-const { AgentsAPI } = await import("../src/provider.ts");
-const { seal } = await import("../src/secrets.ts");
-const { receiveGithubWebhook } = await import("../src/github-deployments.ts");
-const { refreshOutcomes } = await import("../src/outcome-refresh.ts");
-const { reviewEvidence } = await import("../src/reviews.ts");
-const { reviewPublications } = await import("../src/review-publications.ts");
-const { hostedAPI, csrf, failure } = await import("../src/hosted-api.ts");
-const { retainNativeArtifacts } = await import("../src/native-artifacts.ts");
-const { stageRepair } = await import("../src/repair-approval.ts");
-const { bumpFindingRevision } = await import("../src/finding-history.ts");
-const { deleteExpiredEvidence } = await import("../src/evidence-retention.ts");
-hooks.deregister();
+import { migrate } from "../scripts/migrate.ts";
+import { performanceDatabase } from "./performance-database.ts";
+import { localStorage } from "./enterprise-storage.ts";
+import { clerkDirectory } from "../src/clerk-identity.ts";
+import { database, PostgresStore } from "../src/postgres.ts";
+import { sessionRequest } from "../src/customer-requests.ts";
+import { projectSchema, agentSchema } from "../src/domain.ts";
+import { AgentsAPI } from "../src/provider.ts";
+import { seal } from "../src/secrets.ts";
+import { receiveGithubWebhook } from "../src/github-deployments.ts";
+import { refreshOutcomes } from "../src/outcome-refresh.ts";
+import { reviewEvidence } from "../src/reviews.ts";
+import { reviewPublications } from "../src/review-publications.ts";
+import { hostedAPI, csrf, failure } from "../src/hosted-api.ts";
+import { retainNativeArtifacts } from "../src/native-artifacts.ts";
+import { stageRepair } from "../src/repair-approval.ts";
+import { bumpFindingRevision } from "../src/finding-history.ts";
+import { deleteExpiredEvidence } from "../src/evidence-retention.ts";
 
 const people = ["clerk:user_first", "clerk:user_second"];
+const outsider = "clerk:user_third";
 // Only an in-process Request uses this origin. The transport rejects external traffic.
 const origin = "https://luxagent.dev";
 const publisher = "lux-qa";
 const token = "offline-publisher";
 const base = "a".repeat(40),
-  sha = "b".repeat(40);
+  sha = "b".repeat(40),
+  revisedSha = "c".repeat(40);
+// Refusals must come from the intended check, not another 403 or 409.
+const unavailable = "This fix cannot be published from this account.";
+const changed = "This fix changed or expired. Review it again.";
+const moving = "The repository or branch changed. Review the fix again.";
 const repo = {
   id: 11,
   full_name: "acme/shop",
@@ -132,6 +118,11 @@ test("only the two signed-in people can approve the exact public fix once", asyn
           "INSERT INTO lux_workspace_members(id,owner,actor,role) VALUES(gen_random_uuid(),$1,$2,'operator')",
           [owner, person],
         );
+      // A company admin has every role, but is not one of the two approvers.
+      await store.query(
+        "INSERT INTO lux_workspace_members(id,owner,actor,role) VALUES(gen_random_uuid(),$1,$2,'admin')",
+        [owner, outsider],
+      );
     }
     await store.query(
       "INSERT INTO lux_openai_keys(owner,value,validated) VALUES($1,$2,true)",
@@ -224,12 +215,26 @@ test("only the two signed-in people can approve the exact public fix once", asyn
       assert(!text.includes(token));
       return { status: response.status, text };
     };
+    const refused = async (
+      request: unknown,
+      status: number,
+      message: string,
+      who = actor,
+      label = "",
+    ) => {
+      const result = await call(request, who);
+      assert.equal(result.status, status, label + result.text);
+      assert.equal(JSON.parse(result.text).error, message, label);
+    };
     let githubRequests = 0;
-    let branch = "",
-      writes = 0,
+    const branches = new Map<string, string>();
+    let writes = 0,
       posts = 0,
-      exists = !!index,
-      forkUnavailable = false,
+      tip = sha,
+      forkPosts = 0,
+      // Cover a missing fork in a personal and a company workspace.
+      exists = !!index && scenario !== "retention",
+      forkState: "ready" | "unavailable" | "pending" = "ready",
       wrong = false,
       scope = "public_repo",
       moved = false,
@@ -274,16 +279,29 @@ test("only the two signed-in people can approve the exact public fix once", asyn
                   badFork ? { ...fork, parent: { ...repo, id: 55 } } : fork,
                 )
               : new Response(null, { status: 404 });
-          if (path.endsWith("/git/commits/" + base))
+          if (path.endsWith("/git/commits/" + (moved ? sha : base)))
             return Response.json({ tree: { sha: base } });
           if (path.includes("/git/matching-refs/heads/"))
             return Response.json(
-              branch ? [{ ref: branch, object: { sha } }] : [],
+              [...branches]
+                .filter(([ref]) =>
+                  ref.startsWith("refs/heads/" + path.split("/heads/")[1]),
+                )
+                .map(([ref, sha]) => ({ ref, object: { sha } })),
             );
           if (path.includes("/git/ref/heads/"))
-            return Response.json({ object: { sha } });
+            return Response.json({
+              object: {
+                sha: branches.get("refs/heads/" + path.split("/heads/")[1]),
+              },
+            });
           if (path === "/repos/acme/shop/pulls")
-            return Response.json(pr ? [pr] : []);
+            return Response.json(
+              pr &&
+                url.searchParams.get("head") === publisher + ":" + pr.head.ref
+                ? [pr]
+                : [],
+            );
           throw Error(path);
         }
         ++writes;
@@ -294,25 +312,29 @@ test("only the two signed-in people can approve the exact public fix once", asyn
           /clerk:|offline-publisher|sensitive-log/,
         );
         if (path === "/repos/acme/shop/forks") {
-          if (forkUnavailable) return new Response(null, { status: 502 });
-          exists = true;
+          forkPosts++;
+          if (forkState === "unavailable")
+            return new Response(null, { status: 502 });
+          // GitHub accepts a fork before the repository can be read.
+          exists = forkState === "ready";
           return Response.json(fork, { status: 202 });
         }
         if (path === "/repos/acme/shop/pulls") {
           posts++;
-          assert.equal(body.head, "lux-qa:lux/fix-" + finding.id);
+          const ref = (await store.get("run", runId)).repair!.branch;
+          assert.equal(body.head, "lux-qa:" + ref);
           assert.equal(body.base, "main");
           assert.equal(body.draft, true);
           assert.match(body.body, /patch-review/);
-          assert(body.body.includes("acme/shop/" + sha + "/recordings/lux/"));
+          assert(body.body.includes("acme/shop/" + tip + "/recordings/lux/"));
           const at = "2026-01-01T00:00:00Z";
           pr = {
             ...body,
             id: 321 + index,
             number: 40 + index,
             user,
-            head: { repo: fork, sha, ref: "lux/fix-" + finding.id },
-            base: { repo, ref: "main", sha: base },
+            head: { repo: fork, sha: tip, ref },
+            base: { repo, ref: "main", sha: moved ? sha : base },
             html_url: "https://github.com/acme/shop/pull/" + (40 + index),
             state: "open",
             updated_at: at,
@@ -335,60 +357,39 @@ test("only the two signed-in people can approve the exact public fix once", asyn
         }
         assert(path.startsWith("/repos/lux-qa/shop/git/"));
         if (path.endsWith("/commits")) {
-          assert.deepEqual(body.parents, [base]);
+          assert.deepEqual(body.parents, [moved ? sha : base]);
           assert.equal(body.author.name, "contributor");
           assert.match(body.message, /Co-authored-by: Lux/);
         }
         if (path.endsWith("/refs")) {
-          assert(!branch);
-          branch = body.ref;
+          assert(!branches.has(body.ref));
+          assert.equal(body.sha, tip);
+          branches.set(body.ref, body.sha);
           if (scenario === "stale branch") moved = true;
         }
-        return Response.json({ sha });
+        return Response.json({ sha: tip });
       },
     );
     const prepare = { publisher, action: "prepare" };
-    // Both fixture sessions have fully configured synthetic production settings.
-    // The shipped gate must refuse even an otherwise valid approval.
-    const checkDisabled = async (...requests: unknown[]) => {
-      simulateRelease(false);
+    // Try each setting alone, with every other production setting valid.
+    const denied = async (
+      settings: readonly (readonly [string, string | undefined])[],
+      requests: unknown[],
+    ) => {
       const before = githubRequests;
-      for (const request of requests)
-        assert.equal((await call(request)).status, 403);
-      assert.equal(githubRequests, before);
-      simulateRelease(true);
-    };
-    await checkDisabled(prepare);
-    assert.equal(githubRequests, 0);
-    assert.equal((await call(prepare, actor, "")).status, 403);
-    assert.equal(
-      (await call(prepare, "clerk:user_other")).status,
-      index ? 403 : 404,
-    );
-    // Even a complete copy of the publisher settings cannot opt another
-    // environment into review or publication. Check before any GitHub lookup.
-    const nonProduction = async (...requests: unknown[]) => {
-      const before = githubRequests;
-      for (const [key, value] of [
-        ["VERCEL_ENV", undefined],
-        ["VERCEL_ENV", ""],
-        ["VERCEL_ENV", " "],
-        ["VERCEL_ENV", "dev"],
-        ["VERCEL_ENV", "development"],
-        ["VERCEL_ENV", "staging"],
-        ["VERCEL_ENV", "preview"],
-        ["VERCEL", undefined],
-        ["VERCEL_TARGET_ENV", "staging"],
-        ["APP_ORIGIN", "https://staging.example.test"],
-        ["LUX_RUN_ID", "synthetic-worker"],
-      ] as const) {
+      for (const [key, value] of settings) {
         const saved = process.env[key];
         try {
           if (value === undefined) delete process.env[key];
           else process.env[key] = value;
-          for (const request of requests) {
-            assert.equal((await call(request)).status, 403, key + "=" + value);
-          }
+          for (const request of requests)
+            await refused(
+              request,
+              403,
+              unavailable,
+              actor,
+              key + "=" + value + " ",
+            );
           assert.equal(githubRequests, before);
         } finally {
           if (saved === undefined) delete process.env[key];
@@ -396,21 +397,71 @@ test("only the two signed-in people can approve the exact public fix once", asyn
         }
       }
     };
-    await nonProduction(prepare);
-    process.env.LUX_QA_PUBLISHING = "0";
-    assert.equal((await call(prepare)).status, 403);
-    process.env.LUX_QA_PUBLISHING = "1";
-    process.env.LUX_QA_APPROVERS = "clerk:user_third,clerk:user_fourth";
-    assert.equal((await call(prepare)).status, 403);
-    process.env.LUX_QA_APPROVERS = actor + "," + actor;
-    assert.equal((await call(prepare)).status, 403);
-    process.env.LUX_QA_APPROVERS = people.join(",");
+    const checkDenied = async (...requests: unknown[]) => {
+      await denied(
+        [
+          // Only the exact opt-in enables publishing.
+          ...[undefined, "", "0", "true", " 1", "1 "].map(
+            (value) => ["LUX_QA_PUBLISHING", value] as const,
+          ),
+          // Exactly two distinct Clerk subjects, including this person.
+          ...[
+            undefined,
+            "",
+            actor,
+            actor + "," + actor,
+            [...people, outsider].join(","),
+            people.join(", "),
+            actor + ",user_second",
+            actor + ",second@example.test",
+            actor + ",workspace:" + randomUUID(),
+            "clerk:user_third,clerk:user_fourth",
+          ].map((value) => ["LUX_QA_APPROVERS", value] as const),
+          ...[undefined, "", "0", "lux-qa"].map(
+            (value) => ["LUX_QA_GITHUB_ID", value] as const,
+          ),
+          ["LUX_QA_GITHUB_TOKEN", undefined],
+          ["LUX_QA_GITHUB_TOKEN", " "],
+          // A complete copy of the settings cannot enable another environment.
+          ...[
+            undefined,
+            "",
+            " ",
+            "dev",
+            "development",
+            "staging",
+            "preview",
+          ].map((value) => ["VERCEL_ENV", value] as const),
+          ["VERCEL", undefined],
+          ["VERCEL_TARGET_ENV", "staging"],
+          ["VERCEL_TARGET_ENV", ""],
+          ["APP_ORIGIN", "https://staging.example.test"],
+          ["LUX_RUN_ID", "synthetic-worker"],
+          ["LUX_RUNTIME", "local"],
+          ["LUX_IDENTITY", "local"],
+        ],
+        requests,
+      );
+      if (index) {
+        const before = githubRequests;
+        for (const request of requests)
+          await refused(request, 403, unavailable, outsider);
+        assert.equal(githubRequests, before);
+      }
+    };
+    await checkDenied(prepare);
+    assert.equal(githubRequests, 0);
+    assert.equal((await call(prepare, actor, "")).status, 403);
+    assert.equal(
+      (await call(prepare, "clerk:user_other")).status,
+      index ? 403 : 404,
+    );
     repo.private = true;
     assert((await call(prepare)).status >= 400);
     repo.private = false;
     const started = await call(prepare);
     assert.equal(started.status, 201, started.text);
-    const runId = JSON.parse(started.text).id;
+    let runId = JSON.parse(started.text).id;
     const run = await store.update("run", runId, {
       sessionId: "fixture",
       state: "running",
@@ -466,7 +517,7 @@ test("only the two signed-in people can approve the exact public fix once", asyn
     assert.equal(preview.status, 200, preview.text);
     const { approval, files } = JSON.parse(preview.text);
     assert.equal(files[0].content, payload.files[0]!.content);
-    const publish = { ...review, action: "publish", approval };
+    let publish = { ...review, action: "publish", approval };
     if (scenario === "success") {
       await store.update("project", project.id, {
         origin: "https://github.com/acme/other",
@@ -489,8 +540,7 @@ test("only the two signed-in people can approve the exact public fix once", asyn
       assert.equal(after.status, 200, after.text);
       assert.equal(JSON.parse(after.text).approval, approval);
     }
-    await checkDisabled(review, publish);
-    await nonProduction(review, publish);
+    await checkDenied(review, publish);
     if (index) {
       await store.query(
         "INSERT INTO lux_workspace_policies(owner,policy) VALUES($1,$2)",
@@ -529,60 +579,13 @@ test("only the two signed-in people can approve the exact public fix once", asyn
     scope = "repo";
     assert.equal((await call(publish)).status, 403);
     scope = "public_repo";
-    if (scenario === "base advanced") {
-      const waiting = async () => {
-        const status = await call(undefined);
-        assert.equal(status.status, 200, status.text);
-        return !!JSON.parse(status.text).attempts[0].awaitingApproval;
-      };
-      assert.equal(await waiting(), true);
-      moved = true;
-      assert.equal((await call(publish)).status, 409);
-      assert.equal(await waiting(), false);
-      assert.equal((await call(review)).status, 409);
-      assert.equal((await call(publish)).status, 409);
-      const retry = await call({ ...prepare, retry: true });
-      assert.equal(retry.status, 201, retry.text);
-      assert.equal(
-        (await store.get("run", JSON.parse(retry.text).id)).repair!.baseSha,
-        sha,
-      );
-      assert.equal(writes, 0);
-      api.mock.restore();
-      continue;
-    }
-    if (index) {
-      badFork = true;
-      assert.equal((await call(publish)).status, 409);
-      badFork = false;
-    }
-    assert.equal(writes, 0);
-    if (scenario === "stale branch") {
-      assert.equal((await call(publish)).status, 409);
-      assert(branch);
-      assert.equal(posts, 0);
-      const before = writes;
-      // An ambiguous remote write cannot be retired during the settling window.
-      assert.equal((await call({ ...prepare, retry: true })).status, 409);
-      assert.equal((await store.get("run", runId)).repairPublishing, true);
-      await store.query(
-        "UPDATE lux_repair_approvals SET expires_at=now(),lease_until=now()-interval '1 hour' WHERE run_id=$1",
-        [runId],
-      );
-      assert.equal((await call(review)).status, 409);
-      assert.equal((await call(publish)).status, 409);
-      assert.equal(
-        (await call({ ...prepare, retry: true }, people[0])).status,
-        409,
-      );
-      const retry = await call({ ...prepare, retry: true });
-      assert.equal(retry.status, 201, retry.text);
-      const next = await store.get("run", JSON.parse(retry.text).id);
+    // Finish a fresh version. The old approval must not carry over, and
+    // nothing else may block it: the new approval works on the same state.
+    const approveRetry = async (id: string) => {
+      const next = await store.get("run", id);
       assert.equal(next.repair!.branch, "lux/fix-" + finding.id + "-r2");
-      assert.notEqual("refs/heads/" + next.repair!.branch, branch);
-      assert.equal((await store.get("run", runId)).repairPublishing, false);
       assert.equal(next.repair!.baseSha, sha);
-      const active = await store.update("run", next.id, {
+      const active = await store.update("run", id, {
         state: "running",
         sessionId: "fixture",
       });
@@ -592,32 +595,122 @@ test("only the two signed-in people can approve the exact public fix once", asyn
           ...file,
           content: Buffer.from("export const color='blue'").toString("base64"),
         })),
-        media: {
-          before: media("before", next.id),
-          after: media("after", next.id),
-        },
+        media: { before: media("before", id), after: media("after", id) },
       });
-      await store.update("run", next.id, {
+      await store.update("run", id, {
         state: "completed",
         completedAt: new Date().toISOString(),
       });
-      const revised = await call({ ...review, runId: next.id });
+      const before = writes;
+      const revised = await call({ ...review, runId: id });
       assert.equal(revised.status, 200, revised.text);
-      assert.notEqual(JSON.parse(revised.text).approval, approval);
-      assert.equal((await call({ ...publish, runId: next.id })).status, 409);
-      assert.equal((await call(publish)).status, 409);
+      const fresh = JSON.parse(revised.text).approval;
+      assert.notEqual(fresh, approval);
+      await refused(publish, 409, changed);
+      await refused({ ...publish, runId: id }, 409, changed);
+      const untouched = await store.query(
+        "SELECT approver,request_hash,decided_at,lease FROM lux_repair_approvals WHERE owner=$1 AND run_id=$2",
+        [owner, id],
+      );
+      assert.deepEqual(untouched.rows, [
+        { approver: null, request_hash: null, decided_at: null, lease: null },
+      ]);
       assert.equal(writes, before);
-      api.mock.restore();
-      continue;
+      assert.equal(posts, 0);
+      tip = revisedSha;
+      runId = id;
+      publish = { ...publish, runId: id, approval: fresh };
+    };
+    if (scenario === "base advanced") {
+      const waiting = async () => {
+        const status = await call(undefined);
+        assert.equal(status.status, 200, status.text);
+        return !!JSON.parse(status.text).attempts[0].awaitingApproval;
+      };
+      assert.equal(await waiting(), true);
+      moved = true;
+      await refused(publish, 409, moving);
+      assert.equal(await waiting(), false);
+      await refused(review, 409, changed);
+      await refused(publish, 409, changed);
+      const retry = await call({ ...prepare, retry: true });
+      assert.equal(retry.status, 201, retry.text);
+      assert.equal(writes, 0);
+      await approveRetry(JSON.parse(retry.text).id);
+    }
+    if (index && exists) {
+      badFork = true;
+      assert.equal((await call(publish)).status, 409);
+      badFork = false;
+    }
+    assert.equal(writes, 0);
+    if (scenario === "stale branch") {
+      await refused(publish, 409, moving);
+      const old = "refs/heads/lux/fix-" + finding.id;
+      assert.deepEqual([...branches], [[old, sha]]);
+      assert.equal(posts, 0);
+      // An ambiguous remote write cannot be retired during the settling window.
+      await refused(
+        { ...prepare, retry: true },
+        409,
+        "Publication is in progress. Check the fix again shortly.",
+      );
+      assert.equal((await store.get("run", runId)).repairPublishing, true);
+      await store.query(
+        "UPDATE lux_repair_approvals SET expires_at=now(),lease_until=now()-interval '1 hour' WHERE run_id=$1",
+        [runId],
+      );
+      await refused(review, 409, changed);
+      await refused(publish, 409, changed);
+      await refused({ ...prepare, retry: true }, 409, changed, people[0]);
+      const before = writes;
+      const retry = await call({ ...prepare, retry: true });
+      assert.equal(retry.status, 201, retry.text);
+      assert.equal(writes, before);
+      assert.equal((await store.get("run", runId)).repairPublishing, false);
+      await approveRetry(JSON.parse(retry.text).id);
+      assert.deepEqual([...branches], [[old, sha]]);
     }
     if (!exists) {
-      forkUnavailable = true;
-      assert.equal((await call(publish)).status, 502);
-      assert.equal(posts, 0);
-      forkUnavailable = false;
-      const retry = await call(review);
-      assert.equal(retry.status, 200, retry.text);
-      assert.equal(JSON.parse(retry.text).approval, approval);
+      // Each failed fork keeps the exact approval retryable by this person.
+      for (const [state, status, message] of [
+        [
+          "unavailable",
+          502,
+          "Lux is temporarily unavailable. Please try again later.",
+        ],
+        ["pending", 409, "GitHub hasn't confirmed the fork. Retry this fix."],
+      ] as const) {
+        forkState = state;
+        const before: number = writes;
+        await refused(publish, status, message);
+        assert.equal(writes, before + 1);
+        assert.equal(posts, 0);
+        assert.equal(branches.size, 0);
+        const { rows } = await store.query(
+          "SELECT approver,request_hash,lease,used_at FROM lux_repair_approvals WHERE owner=$1 AND run_id=$2",
+          [owner, runId],
+        );
+        assert.deepEqual(rows, [
+          {
+            approver: actor,
+            request_hash: approval,
+            lease: null,
+            used_at: null,
+          },
+        ]);
+        assert.equal(
+          (await store.get("run", runId)).repairPublishing,
+          undefined,
+        );
+        const retry = await call(review);
+        assert.equal(retry.status, 200, retry.text);
+        assert.equal(JSON.parse(retry.text).approval, approval);
+        if (index) await refused(publish, 409, changed, people[0]);
+      }
+      // The fork becomes readable, so the retry must not request another.
+      exists = true;
+      forkState = "ready";
     }
     const competing = await Promise.all([call(publish), call(publish)]);
     assert(
@@ -657,14 +750,20 @@ test("only the two signed-in people can approve the exact public fix once", asyn
     }
     const result = await call(publish);
     assert.equal(result.status, 200, JSON.stringify([result, competing]));
+    const written = writes;
+    assert.equal((await call(publish)).text, result.text);
+    assert.equal(writes, written);
     assert.equal(posts, 1);
-    assert.equal(reviewEvidence(pr.body, sha)?.commit, sha);
+    assert.equal(forkPosts, index && scenario !== "retention" ? 0 : 2);
+    assert(!result.text.includes("clerk:"));
+    assert.equal(reviewEvidence(pr.body, tip)?.commit, tip);
     assert.equal(reviewEvidence(pr.body, base), null);
     assert.equal(JSON.parse(result.text).url, pr.html_url);
     const audit = (
-      await store.query("SELECT * FROM lux_repair_approvals WHERE owner=$1", [
-        owner,
-      ])
+      await store.query(
+        "SELECT * FROM lux_repair_approvals WHERE owner=$1 AND run_id=$2",
+        [owner, runId],
+      )
     ).rows[0];
     assert.equal(audit.approver, actor);
     assert.equal(audit.github_id, String(pr.id));
