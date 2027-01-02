@@ -26,8 +26,10 @@ concurrency:
   cancel-in-progress: false
 jobs:
   backup:
-    if: vars.LUX_DATABASE_BACKUP_ENABLED == 'true'
-    runs-on: ${{ vars.LUX_CI_RUNNER || 'lux-mini-arm64' }}
+    if: github.ref == 'refs/heads/main' && vars.LUX_DATABASE_BACKUP_ENABLED == 'true'
+    runs-on:
+      group: lux-maintenance
+      labels: lux-mini-maintenance
     timeout-minutes: 30
     env:
       POSTGRES_VERSION: ${{ vars.LUX_BACKUP_POSTGRES_VERSION || '17' }}
