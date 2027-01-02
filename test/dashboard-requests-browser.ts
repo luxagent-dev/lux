@@ -460,6 +460,14 @@ try {
     const row = preloadPage.locator(`a[href="#run/${run.id}"]`).first();
     await row.waitFor();
     await preloadPage.waitForLoadState("networkidle");
+    // The first movement of the pointer lets the newest runs be read ahead of
+    // a visit. That read is over before the link's own reads are counted.
+    const ahead = preloadPage.waitForResponse(
+      (response) => new URL(response.url()).pathname === `/api/runs/${run.id}`,
+    );
+    await preloadPage.mouse.move(1, 1);
+    await ahead;
+    await preloadPage.waitForLoadState("networkidle");
     const runReads: number[] = [];
     preloadPage.on("request", (request) => {
       if (new URL(request.url()).pathname === `/api/runs/${run.id}`)

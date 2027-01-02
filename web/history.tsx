@@ -97,8 +97,7 @@ const PAGES_KEPT = 20;
 
 /**
  * Reads a list's first page before anyone opens the list, so it shows at once
- * when they do. A list that is already kept is not read again. The answer is
- * the page, or nothing when the list was kept.
+ * when they do. A list that is already kept is not read again.
  */
 export function useEarlyHistory(request: RequestFn, revision?: string) {
   const { pages: cache } = useContext(HistoryContext);
@@ -110,7 +109,8 @@ export function useEarlyHistory(request: RequestFn, revision?: string) {
         query,
         typeof query.search === "string" ? query.search : "",
       );
-      if (cache.has(key)) return;
+      const kept = cache.get(key);
+      if (kept) return kept.result as Page<T>;
       const result = await requestPage<T>({
         kind,
         ...JSON.parse(key),

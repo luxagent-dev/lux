@@ -164,8 +164,8 @@ try {
     assert.deepEqual(report.findings, []);
     await page.close();
   }
-  // The Agents and Runs lists are read once someone uses the page, so a
-  // first visit to either shows without waiting. An untouched or hidden tab
+  // The Agents and Runs lists and the newest runs are read once someone uses
+  // the page, so a first visit to any of them shows without waiting. An untouched or hidden tab
   // reads nothing, and visiting does not read a list again.
   {
     const early = await browser.newPage({
@@ -173,9 +173,12 @@ try {
       reducedMotion: "reduce",
     });
     const kinds: string[] = [];
+    const runReads: string[] = [];
     early.on("request", (request) => {
-      if (new URL(request.url()).pathname === "/api/history/search")
+      const { pathname } = new URL(request.url());
+      if (pathname === "/api/history/search")
         kinds.push(request.postDataJSON().kind);
+      if (/^\/api\/runs\/[\w-]+$/.test(pathname)) runReads.push(pathname);
     });
     await early.goto(`${app.origin}/#usage`);
     await early.locator("main h1").first().waitFor();
@@ -207,13 +210,21 @@ try {
     await early.mouse.move(710, 460);
     await lists;
     await early.waitForLoadState("networkidle");
-    // From here the server does not answer a list until both have shown.
+    // The newest runs are read after the lists, each once.
+    for (let waited = 0; runReads.length < 5 && waited < 5000; waited += 50)
+      await early.waitForTimeout(50);
+    await early.waitForLoadState("networkidle");
+    await early.waitForTimeout(300);
+    const earlyRuns = runReads.length;
+    // From here the server does not answer a list or a run until each has
+    // shown.
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
-    await early.route("**/api/history/search", async (route) => {
-      await held;
-      await route.continue().catch(() => undefined);
-    });
+    for (const address of ["**/api/history/search", "**/api/runs/*"])
+      await early.route(address, async (route) => {
+        await held;
+        await route.continue().catch(() => undefined);
+      });
     const shows = (text: string) =>
       early
         .locator("main")
@@ -229,6 +240,14 @@ try {
     const agents = await shows("Checkout");
     await side.getByRole("link", { name: "Runs", exact: true }).click();
     const runs = await shows("Page 1");
+    await early.locator("main .run-row .run-agent").first().click();
+    const run = await early
+      .locator(".run-layout")
+      .waitFor({ timeout: 3000 })
+      .then(
+        () => true,
+        () => false,
+      );
     release();
     await early.waitForLoadState("networkidle");
     const receipt = {
@@ -237,6 +256,9 @@ try {
       hidden,
       agents,
       runs,
+      run,
+      earlyRuns,
+      distinctRuns: new Set(runReads.slice(0, earlyRuns)).size,
       reads: [...kinds].sort(),
     };
     receipts.push(receipt);
@@ -246,6 +268,9 @@ try {
       hidden: 0,
       agents: true,
       runs: true,
+      run: true,
+      earlyRuns: 5,
+      distinctRuns: 5,
       reads: ["agent", "run"],
     });
     await early.close();

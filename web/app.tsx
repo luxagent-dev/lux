@@ -6515,11 +6515,15 @@ const FIRST_INPUTS = [
   "wheel",
 ] as const;
 
+// How many of the newest runs are read before anyone opens one.
+const EARLY_RUNS = 5;
+
 /**
- * Reads what the Agents and Runs pages show first, so the first visit to
- * either does not wait for the server. It starts once someone uses the page
- * and the browser has nothing else to do: never on a hidden or untouched tab,
- * never before the first page has loaded, and once for each list.
+ * Reads what the Agents and Runs pages show first, and the newest runs, so the
+ * first visit to any of them does not wait for the server. It starts once
+ * someone uses the page and the browser has nothing else to do: never on a
+ * hidden or untouched tab, never before the first page has loaded, and never
+ * for a list or a run that is already kept.
  */
 function EarlyPages({
   state,
@@ -6542,18 +6546,37 @@ function EarlyPages({
   const readList = useEarlyHistory(request, state.revision);
   // As the lists would be asked for now, whenever the read starts.
   const read = useRef<() => Promise<unknown>>(undefined);
-  read.current = () =>
-    Promise.all([
-      state.agents.length
-        ? readList(
-            "agent",
-            agentsQuery(search, projectFilter, agentView, agentSort),
-          )
-        : undefined,
-      readList("run", runsQuery(search, projectFilter, runFilters)),
-    ]);
-  // Smaller workspaces hold both lists already.
-  const wanted = Boolean(state.bounded) && state.role !== "billing";
+  read.current = async () => {
+    // The code of a run's, agent's or finding's page, for the first of them.
+    void Promise.resolve(detailParts()).catch(() => undefined);
+    void loadRepairs().catch(() => undefined);
+    void loadLinear().catch(() => undefined);
+    // Smaller workspaces hold both lists already.
+    const [runs] = state.bounded
+      ? await Promise.all([
+          readList<RunSummary>(
+            "run",
+            runsQuery(search, projectFilter, runFilters),
+          ).then((page) => page.items),
+          state.agents.length
+            ? readList(
+                "agent",
+                agentsQuery(search, projectFilter, agentView, agentSort),
+              )
+            : undefined,
+        ])
+      : [state.runs];
+    const pages = keptPagesOf(request);
+    await Promise.all(
+      runs
+        .slice(0, EARLY_RUNS)
+        .filter((run) => !pages.get(runPath(run.id)))
+        .map(async (run) =>
+          pages.set(runPath(run.id), await request<Detail>(runPath(run.id))),
+        ),
+    );
+  };
+  const wanted = state.role !== "billing";
   useEffect(() => {
     if (!wanted) return;
     let waiting: number | undefined;
