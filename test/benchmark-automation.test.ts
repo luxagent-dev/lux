@@ -2,7 +2,10 @@
 // Benchmarks without a browser; another workspace, a private repository or an
 // unconfirmed one gets in; a run that found nothing or stopped early is left
 // out; an unreviewed finding counts as a failure; a removed run comes back; a
-// person's review changes; later checks leave a saved cost too low.
+// person's review changes; later checks leave a saved cost too low; an older
+// reading of a cost replaces a newer one; a continued run whose new work has no
+// price keeps its old cost; a check that settles during a save is never
+// counted.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
@@ -61,6 +64,22 @@ test("the chosen workspace", async (t) => {
           },
         );
         const tick = () => dispatch(host);
+        // Runs once, right after the next query that matches. It stands in
+        // for whatever else happens between two steps of the code under test.
+        let between: [RegExp, () => Promise<unknown>] | undefined;
+        const query = pool.query.bind(pool) as (
+          ...args: unknown[]
+        ) => Promise<unknown>;
+        t.mock.method(pool, "query", async (...args: unknown[]) => {
+          const result = await query(...args);
+          if (typeof args[0] === "string" && between?.[0].test(args[0])) {
+            const [, then] = between;
+            between = undefined;
+            await then();
+          }
+          return result;
+        });
+        const synced = /ORDER BY m\.synced_at LIMIT 10/;
         const at = new Date(Date.now() - 60000).toISOString();
         const save = async (data: object = {}, to = owner, micros = 500) => {
           const sessionId = randomUUID();
@@ -90,6 +109,25 @@ test("the chosen workspace", async (t) => {
             [to, id, sessionId, micros],
           );
           return id;
+        };
+        // What a continuation leaves: one more session, priced or not.
+        const work = async (id: string, micros: number | null) => {
+          const sessionId = randomUUID();
+          await pool.query(
+            "INSERT INTO lux_sessions(session_id,run_id,owner,closed) VALUES($1,$2,$3,true)",
+            [sessionId, id, owner],
+          );
+          await pool.query(
+            `INSERT INTO lux_model_usage(owner,run_id,session_id,turn_id,phase,model,state,input_tokens,output_tokens,estimated_usd_micros)
+           VALUES($1,$2,$3,'__session__','explore','gpt-6.2-sol',$4,1,1,$5)`,
+            [
+              owner,
+              id,
+              sessionId,
+              micros === null ? "unknown" : "estimated",
+              micros,
+            ],
+          );
         };
         const finding = (runId: string, createdAt = at) =>
           f.save("finding", { runId, status: "suspected", createdAt }, owner);
@@ -246,6 +284,57 @@ test("the chosen workspace", async (t) => {
           );
           await change(clean, "PUT");
           assert.deepEqual(await ids(), added);
+
+          // A cost read before someone's newer save must not replace it.
+          const [failed, stopped] = ended as [string, string];
+          const cost = async (id: string) => {
+            const row = (await marked()).find((row) => row.id === id);
+            return [row.run, row.checks];
+          };
+          await work(failed, 100);
+          between = [
+            synced,
+            () =>
+              pool.query(
+                "UPDATE lux_benchmark_runs SET usd_micros=900,synced_at=clock_timestamp() WHERE run_id=$1",
+                [failed],
+              ),
+          ];
+          await tick();
+          assert.equal(between, undefined);
+          assert.deepEqual(await cost(failed), [900, 0]);
+
+          // A continuation nobody can price makes the whole run's cost unknown.
+          await work(stopped, null);
+          await tick();
+          assert.deepEqual(await cost(stopped), [null, 0]);
+
+          // A check that settles while a save waits still counts afterwards.
+          // The continuation's finding is dated ahead, which alone would
+          // bring the next tick back to this run.
+          await pool.query(
+            "UPDATE lux_records SET data=jsonb_set(data,'{createdAt}',to_jsonb($2::text)) WHERE id=$1",
+            [next, at],
+          );
+          const [, checks] = await cost(found);
+          between = [
+            /data->'nativeCheck'->>'findingId'=ANY/,
+            () => save({ nativeCheck: { findingId } }, owner, 7),
+          ];
+          await change(found, "PUT", [{ findingId, result: "confirmed" }]);
+          assert.equal(between, undefined);
+          assert.deepEqual(await cost(found), [500, checks]);
+          await tick();
+          assert.deepEqual(await cost(found), [500, checks + 7]);
+
+          // Old usage Lux can no longer price adds no work, so the saved cost stays.
+          await pool.query(
+            "UPDATE lux_model_usage SET state='unknown',estimated_usd_micros=NULL,updated_at=$2 WHERE run_id=$1",
+            [found, at],
+          );
+          await save({ nativeCheck: { findingId } }, owner, 3);
+          await tick();
+          assert.deepEqual(await cost(found), [500, checks + 10]);
 
           // The repository turns private: saved runs stay, new ones wait.
           answer = () => new Response(null, { status: 404 });

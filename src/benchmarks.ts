@@ -264,6 +264,18 @@ export async function costs(
   };
 }
 
+// The run's cost to save over row m, from a query parameter. An unknown cost
+// replaces a saved one only when the run did more work after that save, such
+// as a continuation nobody can price. Usage that is gone says nothing new, so
+// the saved cost stays.
+export const runCostSql = (cost: string) =>
+  `CASE WHEN ${cost}::bigint IS NOT NULL THEN ${cost}::bigint
+     WHEN EXISTS(SELECT FROM lux_model_usage u
+         WHERE u.owner=m.owner AND u.run_id=m.run_id AND u.updated_at>m.synced_at)
+       OR EXISTS(SELECT FROM lux_reservations v
+         WHERE v.owner=m.owner AND v.run_id=m.run_id AND v.settled_at>m.synced_at)
+     THEN NULL ELSE m.usd_micros END`;
+
 const described = publicPull.extend({
   base: publicPull.shape.base.extend({
     repo: publicPull.shape.base.shape.repo.extend({
@@ -464,6 +476,10 @@ async function saveMark(store: PostgresStore, id: string, raw: unknown) {
     `Every pull request has to be in ${repository}.`,
     400,
   );
+  // Read before the costs. A check that settles while GitHub answers is newer
+  // than this, so the next tick still counts it.
+  const at = (await store.pool.query("SELECT now()::text AS at")).rows[0]
+    .at as string;
   const [cost, pulls] = await Promise.all([
     costs(workspace, run, findings),
     Promise.all(
@@ -477,10 +493,12 @@ async function saveMark(store: PostgresStore, id: string, raw: unknown) {
     await requireOperator(store, "edit");
     await openRun(store, id);
     await benchmarks.query(
-      `INSERT INTO lux_benchmark_runs(run_id,owner,repository,usd_micros,check_usd_micros,language)
-       VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(run_id) DO UPDATE SET owner=$2,repository=$3,
-         synced_at=now(),language=coalesce($6,lux_benchmark_runs.language),usd_micros=coalesce($4,lux_benchmark_runs.usd_micros),
-         check_usd_micros=$5`,
+      // Costs Lux saved after these were read are newer, so they stay.
+      `INSERT INTO lux_benchmark_runs AS m(run_id,owner,repository,usd_micros,check_usd_micros,language,synced_at)
+       VALUES($1,$2,$3,$4,$5,$6,$7::timestamptz) ON CONFLICT(run_id) DO UPDATE SET owner=$2,repository=$3,
+         language=coalesce($6,m.language),synced_at=greatest(m.synced_at,$7::timestamptz),
+         usd_micros=CASE WHEN m.synced_at>$7::timestamptz THEN m.usd_micros ELSE ${runCostSql("$4")} END,
+         check_usd_micros=CASE WHEN m.synced_at>$7::timestamptz THEN m.check_usd_micros ELSE $5::bigint END`,
       [
         id,
         workspace.owner,
@@ -488,6 +506,7 @@ async function saveMark(store: PostgresStore, id: string, raw: unknown) {
         cost.run,
         cost.checks,
         pulls.find((p) => p?.language)?.language ?? null,
+        at,
       ],
     );
     // Keep the verified catalog association separate from the editable mark.

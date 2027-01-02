@@ -6,6 +6,7 @@ import {
   costs,
   eligibleInvestigation,
   findingIds,
+  runCostSql,
   wakeBenchmarkLinks,
 } from "./benchmarks.ts";
 import { githubLimit } from "./github-limit.ts";
@@ -200,9 +201,12 @@ async function syncRuns(benchmarks: PostgresStore, workspace: PostgresStore) {
          ON CONFLICT DO NOTHING`,
           [id],
         );
+        // A person's save can land after these costs were read. Its costs
+        // are newer, so they stay.
         await benchmarks.query(
-          `UPDATE lux_benchmark_runs SET synced_at=greatest(synced_at,$2::timestamptz),
-           usd_micros=coalesce($3,usd_micros),check_usd_micros=$4 WHERE run_id=$1`,
+          `UPDATE lux_benchmark_runs m SET synced_at=$2::timestamptz,
+           usd_micros=${runCostSql("$3")},check_usd_micros=$4
+         WHERE run_id=$1 AND synced_at<=$2::timestamptz`,
           [id, at, cost.run, cost.checks],
         );
         await wakeBenchmarkLinks(benchmarks, workspace.owner, id, repository);
