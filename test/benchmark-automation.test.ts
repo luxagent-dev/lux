@@ -157,7 +157,9 @@ test("the chosen workspace", async (t) => {
           process.env.LUX_BENCHMARK_WORKSPACE = owner;
           assert((await due()) <= Date.now(), "waiting runs wake the cron");
           const retry = () =>
-            pool.query("UPDATE lux_benchmark_skips SET retry_at=now()");
+            pool.query(
+              "UPDATE lux_benchmark_skips SET retry_at=now() WHERE retry_at<>'infinity'",
+            );
           for (const response of [
             () => new Response(null, { status: 404 }),
             () => new Response(null, { status: 502 }),
@@ -260,8 +262,29 @@ test("the chosen workspace", async (t) => {
           await tick();
           assert.equal(asked.length, spent);
           assert((await due()) > Date.now() + 3000000);
+
+          // A connection's pause leaves these checks alone. GitHub's own
+          // limit stops them for an hour, and the run still joins later.
+          process.env.LUX_OUTCOME_GITHUB_CONNECTION = `${admin}/12`;
+          const reset = () =>
+            pool.query(
+              "UPDATE lux_outcome_budget SET requests=0,resume_at=now()+interval '1 hour'",
+            );
+          await reset();
+          answer = () => new Response(null, { status: 429 });
+          await tick();
+          assert.equal(asked.length, spent + 1);
+          await retry();
+          await tick();
+          assert.equal(asked.length, spent + 1);
+          assert((await due()) > Date.now() + 3000000);
+          await reset();
+          answer = open;
+          await tick();
+          assert.equal((await ids()).length, added.length + 1);
         } finally {
           delete process.env.LUX_BENCHMARK_WORKSPACE;
+          delete process.env.LUX_OUTCOME_GITHUB_CONNECTION;
         }
       },
     );
