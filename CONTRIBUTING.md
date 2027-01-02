@@ -65,6 +65,10 @@ gh pr create --repo luxagent-dev/lux --base dev --head YOUR_LOGIN:your-change --
 - Make new user-facing features available to agents (API and MCP) as well as the dashboard, unless there is a reason not to.
 - Never commit keys, tokens, `.env` files, or real customer data.
 
+Dependabot opens grouped weekly updates against `dev` for Bun packages, the release sandbox and GitHub Actions. Maintainers review and merge them.
+
+For pull requests to `dev`, the Check summary shows line coverage for files loaded by the affected Bun tests. Download `coverage/lcov.info` from the `ci-feedback` artifact for per-file results.
+
 ### Keeping docs current
 
 Contributors and agents check the diff before opening a PR and again when its scope changes. `bun run lint` checks repository links, headings and command names. Reviewers check the claims.

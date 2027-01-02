@@ -4,14 +4,13 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 // These files depend on Node behavior or APIs:
-// - module hooks that Bun does not have (markdown-paths, repair-fork, unknown-api-address);
+// - module hooks that Bun does not have (markdown-paths, unknown-api-address);
 // - what fetch does when a server drops a reused connection (worker-lifecycle);
 // - V8's wording of a JSON error (autonomous-findings);
 // - the Node version that a production build records (verify-parallel).
 export const nodeTestFiles = [
   "test/autonomous-findings.test.ts",
   "test/markdown-paths.test.ts",
-  "test/repair-fork.test.ts",
   "test/unknown-api-address.test.ts",
   "test/verify-parallel.test.ts",
   "test/worker-lifecycle.test.ts",
@@ -47,12 +46,23 @@ export async function runBunTests({
       ...(rejectSkips
         ? [`--preload=${join(import.meta.dirname, "release-test-skips.mjs")}`]
         : []),
+      ...(env.LUX_FEEDBACK_COVERAGE === "1"
+        ? [
+            "--coverage",
+            "--coverage-reporter=lcov",
+            "--coverage-dir=test-results/coverage",
+          ]
+        : []),
       "--reporter=junit",
       `--reporter-outfile=${report}`,
       ...files.map((file) => `./${file}`),
     ],
     {
-      env: { ...env, LUX_TEST_NODE: process.execPath },
+      env: {
+        ...env,
+        LUX_FEEDBACK_COVERAGE: undefined,
+        LUX_TEST_NODE: process.execPath,
+      },
       signal,
       // A test that starts a browser makes Bun ignore gentler signals.
       killSignal: "SIGKILL",

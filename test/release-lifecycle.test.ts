@@ -527,6 +527,7 @@ test("first-attempt runner setup failures release ownership only with complete s
     "setup-failed",
     "missing-step",
     "unknown-setup",
+    "unknown-action",
     "started",
     "active",
     "retry",
@@ -535,9 +536,9 @@ test("first-attempt runner setup failures release ownership only with complete s
     const f = fixture();
     const names = [
       "Set up job",
-      "Run actions/checkout@v4",
-      "Run actions/setup-node@v4",
-      "Run oven-sh/setup-bun@v2",
+      "Run actions/checkout@v5",
+      "Run actions/setup-node@0057852bfaa89a56745cba8c7296529d2fc39830",
+      "Run oven-sh/setup-bun@v2.1.0",
       "Record release start",
       "Recover the same release attempt",
       "Check production access",
@@ -554,6 +555,7 @@ test("first-attempt runner setup failures release ownership only with complete s
     }));
     if (mode === "missing-step") steps.pop();
     if (mode === "unknown-setup") steps[0]!.name = "Run an unknown script";
+    if (mode === "unknown-action") steps[1]!.name = "Run actions/other@v5";
     if (mode === "started") steps.at(-1)!.conclusion = "success";
     const job = {
       id: 7,

@@ -3,8 +3,10 @@ import {
   confirmedBug,
   decisionLabels,
   benchmarkTotals,
+  type BenchmarkPull,
   type Benchmarks,
 } from "../src/benchmark-inputs.ts";
+import { Author, PullName, placeUrl } from "./benchmark-links.tsx";
 import { PullStatus } from "./pull-status.tsx";
 const missing = "Not recorded";
 export const day = (date?: string | null) =>
@@ -45,8 +47,14 @@ function metrics(items: [string, ReactNode, string, string?][]) {
     </dl>
   );
 }
-const list = "?prs",
-  merged = "?prs&status=merged";
+// A confirmed count opens the pull requests it counted, so it names the view.
+const verified = (status?: string, repo?: string) =>
+  placeUrl({
+    view: "verified",
+    status: status ? [status] : [],
+    repository: repo ? [repo] : [],
+  });
+const merged = verified("merged");
 const adoption = facts("Independent adoption", [
   ["Teams running Lux", missing],
   ["Repositories", missing],
@@ -122,24 +130,24 @@ function overview(data: Benchmarks) {
           ],
         ])}
         {facts("Pull requests", [
-          ["Opened", t.pulls, list],
+          ["Opened", t.pulls, verified()],
           ["Merged", t.merged, merged],
-          ["Open", t.pending, "?prs&status=open"],
-          ["Closed without merging", t.closed, "?prs&status=closed"],
+          ["Open", t.pending, verified("open")],
+          ["Closed without merging", t.closed, verified("closed")],
           [
             "Unconfirmed",
             data.results.filter((r) => r.pull && !confirmedBug(r)).length,
-            "?unconfirmed",
+            "?prs&unconfirmed",
           ],
           [
             "Pending",
             data.results.filter((r) => r.decision === "pending").length,
-            "?unconfirmed&status=open",
+            "?prs&unconfirmed&status=open",
           ],
           [
             "Needs review",
             data.results.filter((r) => r.decision === "needs_review").length,
-            "?unconfirmed&status=closed",
+            "?prs&unconfirmed&status=closed",
           ],
         ])}
         {facts("Cost per result", [
@@ -159,16 +167,22 @@ function directory(data: Benchmarks, history: boolean) {
     ...new Set([...data.runs, ...pulls].map((p) => p.repository)),
   ];
   const labels = history
-    ? ["Investigation", "Model", "Reasoning effort", "Run cost"]
-    : ["Repository", "Language", "Last run", "Merged fixes"];
+    ? [
+        "Investigation",
+        "Repository",
+        "Started",
+        "Model",
+        "Reasoning effort",
+        "Run cost",
+      ]
+    : ["Repository", "PRs", "Language", "Last run", "Merged fixes"];
   const rows: ReactNode[][] = history
     ? data.runs.map((run) => [
         <a key={run.id} href={"?run=" + run.id}>
-          {run.repository}
-          <small>
-            {day(run.startedAt)} · {run.id.slice(0, 8)}
-          </small>
+          {run.id.slice(0, 8)}
         </a>,
+        <PullName key={run.id} repository={run.repository} />,
+        day(run.startedAt),
         run.model ?? missing,
         run.effort ?? missing,
         money(run.usdMicros),
@@ -181,15 +195,13 @@ function directory(data: Benchmarks, history: boolean) {
           .sort()
           .at(-1);
         return [
-          <a key={repo} href={"?prs&repo=" + repo}>
-            {repo}
-            <small>
-              {group.length} {group.length === 1 ? "PR" : "PRs"}
-            </small>
+          <PullName key={repo} repository={repo} />,
+          <a key={repo} href={verified(undefined, repo)}>
+            {group.length}
           </a>,
           runs.find((r) => r.language)?.language ?? missing,
           day(last),
-          <a key={repo} href={merged + "&repo=" + repo}>
+          <a key={repo} href={verified("merged", repo)}>
             {group.filter((x) => x.state === "merged").length}
           </a>,
         ];
@@ -200,7 +212,7 @@ function directory(data: Benchmarks, history: boolean) {
         <div className="admin-list">
           {[labels, ...rows].map((r, i) => (
             <div
-              className={"benchmark-project " + (!i ? "admin-labels" : "")}
+              className={`benchmark-project${history ? " benchmark-history" : ""}${i ? "" : " admin-labels"}`}
               key={i}
             >
               {r.map((v, j) => (
@@ -224,6 +236,31 @@ function directory(data: Benchmarks, history: boolean) {
     </>
   );
 }
+export const runFacts = (
+  run?: Benchmarks["runs"][number],
+  more: Fact[] = [],
+  link = true,
+) =>
+  facts("Investigation", [
+    [
+      "Run",
+      run?.id.slice(0, 8) ?? missing,
+      link && run ? "?run=" + run.id : undefined,
+    ],
+    ...more,
+    ["Started", day(run?.startedAt)],
+    ["Model", run?.model ?? missing],
+    ["Reasoning effort", run?.effort ?? missing],
+    ["Run cost", money(run?.usdMicros)],
+    ["Rechecks", money(run?.checkUsdMicros)],
+  ]);
+export const fixFacts = (pull: BenchmarkPull) =>
+  facts("Fix authoring", [
+    ["PR author", <Author key="author" login={pull.author} />],
+    ["Model", pull.fixModel ?? missing],
+    ["Reasoning effort", pull.fixEffort ?? missing],
+  ]);
+
 export function Panel({
   page,
   params,
@@ -234,73 +271,48 @@ export function Panel({
   data: Benchmarks;
 }) {
   if (page === "Overview") return overview(data);
-  if (!params.has("run") && !params.has("pr"))
-    return directory(data, page === "Run history");
-  const item = data.results.find((r) => r.id === params.get("pr"));
-  const run = data.runs.find(
-    (r) => r.id === (item?.runId ?? params.get("run")),
-  );
-  if (!run && !item) return <p>Record unavailable.</p>;
-  const group = data.results.filter((r) =>
-    item ? r === item : r.runId === run?.id,
-  );
+  if (!params.has("run")) return directory(data, page === "Run history");
+  const run = data.runs.find((r) => r.id === params.get("run"));
+  if (!run) return <p>Record unavailable.</p>;
+  const group = data.results.filter((r) => r.runId === run.id);
   const findings = group.filter((r) => !r.groupedUnder);
-  const pull = item?.pull;
+  // The run in Lux lists these findings. Only its members can open it.
+  const inLux = run.canOpen ? "/#run/" + run.id : undefined;
   return (
     <>
-      <h2>{pull?.title ?? run?.repository}</h2>
+      <h2>
+        <PullName repository={run.repository} />
+      </h2>
       <div className="benchmark-pairs benchmark-lower">
-        {facts("Investigation", [
+        {runFacts(run, inLux ? [["Report", "Open run", inLux]] : [], false)}
+        {facts("Findings", [
+          ["Confirmed", findings.filter(confirmedBug).length, inLux],
           [
-            "Run",
-            run?.id.slice(0, 8) ?? missing,
-            run && item
-              ? "?run=" + run.id
-              : run?.canOpen
-                ? "/#run/" + run.id
-                : undefined,
+            "False positives",
+            findings.filter((r) => r.result === "false_positive").length,
+            inLux,
           ],
-          ["Started", day(run?.startedAt)],
-          ["Model", run?.model ?? missing],
-          ["Reasoning effort", run?.effort ?? missing],
-          ["Run cost", money(run?.usdMicros)],
-          ["Rechecks", money(run?.checkUsdMicros)],
+          [
+            "Unchecked",
+            findings.filter((r) => !confirmedBug(r) && r.result === "unchecked")
+              .length,
+            inLux,
+          ],
         ])}
-        {pull
-          ? facts("Fix authoring", [
-              ["PR author", pull.author],
-              ["Model", pull.fixModel ?? missing],
-              ["Reasoning effort", pull.fixEffort ?? missing],
-            ])
-          : facts("Findings", [
-              ["Confirmed", findings.filter(confirmedBug).length],
-              [
-                "False positives",
-                findings.filter((r) => r.result === "false_positive").length,
-              ],
-              [
-                "Unchecked",
-                findings.filter(
-                  (r) => !confirmedBug(r) && r.result === "unchecked",
-                ).length,
-              ],
-            ])}
       </div>
       {group.some((r) => r.pull) && <h2>Pull requests</h2>}
       {group.map(
-        ({ pull: x, id, decision }) =>
-          x && (
+        ({ pull, id, decision }) =>
+          pull && (
             <div className="benchmark-fact" key={id}>
               <div>
-                <a href={"?pr=" + id}>{x.title}</a>
+                <a href={placeUrl({ pr: id })}>{pull.title}</a>
                 <small>
-                  <a href={x.url}>
-                    {x.repository} #{x.number}
-                  </a>{" "}
-                  · {x.author} · {decisionLabels[decision]}
+                  <PullName repository={pull.repository} number={pull.number} />{" "}
+                  · <Author login={pull.author} /> · {decisionLabels[decision]}
                 </small>
               </div>
-              <PullStatus state={x.state ?? "unavailable"} />
+              <PullStatus state={pull.state ?? "unavailable"} />
             </div>
           ),
       )}

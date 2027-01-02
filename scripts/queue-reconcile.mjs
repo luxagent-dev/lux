@@ -184,12 +184,12 @@ function runnerSetupFailure(jobs, owner) {
   const setupNames = new Set([
     "Set up job",
     "Set up runner",
-    "Run actions/checkout@v4",
-    "Run actions/setup-node@v4",
-    "Run oven-sh/setup-bun@v2",
     "Install the release tools",
     "Read the selected release identity",
   ]);
+  // GitHub names these steps after the action and its version, which updates.
+  const setupAction =
+    /^Run (?:actions\/checkout|actions\/setup-node|oven-sh\/setup-bun)@[\w.-]+$/;
   const setup = steps.filter((step) => step.number < checkpoint.number);
   const failed = setup.find((step) =>
     ["failure", "cancelled"].includes(step.conclusion),
@@ -206,7 +206,9 @@ function runnerSetupFailure(jobs, owner) {
   if (
     !failed ||
     !setup.every(
-      (step) => step.status === "completed" && setupNames.has(step.name),
+      (step) =>
+        step.status === "completed" &&
+        (setupNames.has(step.name) || setupAction.test(step.name)),
     ) ||
     !work.every((name) => {
       const matches = steps.filter((step) => step.name === name);

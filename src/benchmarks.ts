@@ -1,4 +1,5 @@
 import { feedbackQuery, readFeedback } from "./benchmark-feedback.ts";
+import { readBenchmarkPull } from "./benchmark-pull.ts";
 import { reviewEvidence } from "./review-evidence.ts";
 import { repairEvidencePath } from "./repair-plan.ts";
 import {
@@ -22,6 +23,7 @@ import { identityKind } from "./identity.ts";
 import { log } from "./operational-logs.ts";
 import { operatorRole, requireOperator } from "./operator-access.ts";
 import { admitOperator } from "./operator-admins.ts";
+import { admitOperationalUsage } from "./operator-logs.ts";
 import { publicPull } from "./outcome-github.ts";
 import { PostgresStore } from "./postgres.ts";
 import {
@@ -36,7 +38,7 @@ export const benchmarkStore = (pool: Pool) =>
   new PostgresStore("__benchmarks__", pool);
 
 // The workspaces a person belongs to. Opening a run still checks their role.
-const MEMBER_OF = `(owner=$1 OR EXISTS(SELECT FROM lux_workspace_members m
+const MEMBER_OF = `(r.owner=$1 OR EXISTS(SELECT FROM lux_workspace_members m
   JOIN lux_workspaces w ON w.owner=m.owner AND w.deleted_at IS NULL
   WHERE m.owner=r.owner AND m.actor=$1 AND m.revoked_at IS NULL))`;
 
@@ -68,13 +70,15 @@ export async function readBenchmarks(
           WHEN p.github_id IS NOT NULL AND p.updated_at IS NOT NULL
           AND p.attempts=0 AND p.redirect_id IS NULL
           AND (p.notified_at IS NULL OR p.notified_at<=p.updated_at)
-          AND (b.run_id IS NULL OR m.repository=coalesce(p.current_repository,p.repository))
+          AND (b.run_id IS NULL OR r.repository=coalesce(p.current_repository,p.repository))
           THEN p.state END AS state,
         coalesce(b.finding_id,p.external_finding) AS finding,
-        p.github_id,p.external_finding,p.external_investigation
+        p.github_id,p.external_finding,p.external_investigation,
+        (r.owner IS NOT NULL AND ${MEMBER_OF}) AS can_open
        FROM lux_benchmark_results b LEFT JOIN lux_outcome_pulls p ON p.id=b.pull_id
-       LEFT JOIN lux_benchmark_runs m ON m.run_id=b.run_id
+       LEFT JOIN lux_benchmark_runs r ON r.run_id=b.run_id
        ORDER BY p.opened_at DESC NULLS LAST,p.number DESC,b.id`,
+      [store.owner],
     ),
   ]);
   // An imported finding can have several fixes. Prefer a saved verdict,
@@ -124,6 +128,7 @@ export async function readBenchmarks(
       decision,
       id: row.id,
       runId: row.runId,
+      findingId: row.can_open ? row.finding : null,
       result: row.result,
       pull: row.title
         ? {
@@ -592,6 +597,44 @@ async function saveMark(store: PostgresStore, id: string, raw: unknown) {
   });
 }
 
+// Separate from the page's own refresh, so browsing can't stop that.
+const admitPullView = (store: PostgresStore) =>
+  admitOperationalUsage(
+    store,
+    `benchmark-pulls:${store.owner}`,
+    1,
+    120,
+    5000,
+    "Too many requests. Try again in a minute.",
+  );
+
+// The live pull request behind a result. Its description is as untrusted as the
+// comments, so tokens and agents don't get it from Lux.
+async function pullAPI(
+  request: Request,
+  store: PostgresStore,
+  result: string,
+  access?: CustomerAccess,
+) {
+  ensure(request.method === "GET", "Method not allowed.", 405);
+  ensure(!access, "Open this pull request in Admin.", 403);
+  await requireOperator(store, "read");
+  await admitPullView(store);
+  ensure(identityKind() === "clerk", "Not found.", 404);
+  const { files } = z
+    .strictObject({ files: z.coerce.number().int().min(1).max(150).optional() })
+    .parse(Object.fromEntries(new URL(request.url).searchParams));
+  const { rows } = await store.query(
+    `SELECT coalesce(p.current_repository,p.repository) AS repository,p.number,p.github_id
+     FROM lux_benchmark_results b JOIN lux_outcome_pulls p ON p.id=b.pull_id WHERE b.id=$1`,
+    [result],
+  );
+  ensure(rows[0], "Pull request not found.", 404);
+  return Response.json(await readBenchmarkPull(store.pool, rows[0], files), {
+    headers: { "Cache-Control": "no-store" },
+  });
+}
+
 // Platform viewers, tokens and agents can't read this text.
 async function feedbackAPI(
   request: Request,
@@ -602,7 +645,7 @@ async function feedbackAPI(
   ensure(request.method === "GET", "Method not allowed.", 405);
   ensure(!access, "Read feedback in Admin.", 403);
   await requireOperator(store, "edit");
-  await admitOperator(store);
+  await admitPullView(store);
   ensure(identityKind() === "clerk", "Not found.", 404);
   const query = feedbackQuery.parse(
     Object.fromEntries(new URL(request.url).searchParams),
@@ -618,10 +661,17 @@ export async function benchmarksAPI(
   path: string,
   access?: CustomerAccess,
 ) {
-  const result = path.match(
-    /^\/api\/operator\/benchmarks\/results\/([1-9]\d{0,17})\/feedback$/,
-  )?.[1];
-  if (result) return feedbackAPI(request, store, result, access);
+  const [, result, part] =
+    /^\/api\/operator\/benchmarks\/results\/([1-9]\d{0,17})\/(feedback|pull)$/.exec(
+      path,
+    ) ?? [];
+  if (result)
+    return (part === "pull" ? pullAPI : feedbackAPI)(
+      request,
+      store,
+      result,
+      access,
+    );
   const id = path.match(
     /^\/api\/operator\/benchmarks(?:\/([a-f0-9-]{36}))?$/,
   )?.[1];

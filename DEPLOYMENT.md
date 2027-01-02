@@ -41,18 +41,39 @@ Configure credential variable names on each project or MCP connection. Use **Cre
 
 ## Shared publisher for public fixes
 
-**This release disables shared publishing, even with `LUX_QA_PUBLISHING=1`.** Leave all four `LUX_QA_` settings empty. Activation requires a separate reviewed code change to `sharedPublishingReleased` in `src/publisher-environment.ts`. Ordinary fixes still use the regular GitHub App connection and private repository restrictions.
+Shared publishing is off by default. Leave all four `LUX_QA_` settings empty unless the owner has approved activation. Ordinary fixes use the regular GitHub App connection and private repository restrictions.
 
-### Setup after activation approval
+### Set up the publisher
 
-Only the Vercel production server at `https://luxagent.dev` can use this option. Lux requires `VERCEL=1`, `VERCEL_ENV=production` and that exact `APP_ORIGIN`. If Vercel sets `VERCEL_TARGET_ENV`, it must also be `production`. Two people can use their own Clerk sessions to approve individual public fixes from `@lux-qa`.
+Only the Vercel production server at `https://luxagent.dev` can use this option. Lux requires `VERCEL=1`, `VERCEL_ENV=production` and that exact `APP_ORIGIN`. If Vercel sets `VERCEL_TARGET_ENV`, it must also be `production`. If any setting is missing or invalid, the option stays off. Two people can use their own Clerk sessions to approve individual public fixes from `@lux-qa`.
 
 Use a production secret store accessible only to the trusted control server. Check the destination and any sync targets first. Keep these settings out of local files, previews, CI, worker environments, project credentials and provider sandboxes.
 
 1. Verify the two users in the production Clerk directory. Set `LUX_QA_APPROVERS` to their two distinct owner keys, each prefixed with `clerk:` and separated by a comma without spaces. In a company workspace, each person also needs permission to run fixes, spend and export evidence.
 2. Check the public [publisher account](https://api.github.com/users/lux-qa) and set `LUX_QA_GITHUB_ID` to its numeric ID. The account should have no unrelated repository access.
 3. The account owner creates a dedicated, expiring [classic personal access token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) with only [`public_repo`](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps). Fine-grained personal access tokens do not support contributions to unrelated public repositories. Store it directly as the sensitive server secret `LUX_QA_GITHUB_TOKEN`. Lux checks the authenticated account ID, login and exact scope before writing to GitHub.
-4. Leave `LUX_QA_PUBLISHING` unset until activation is approved. Set it to `1` to enable the option. Unset it to disable the option and revoke the token on GitHub if access is no longer needed.
+4. Mark `LUX_QA_APPROVERS` and `LUX_QA_GITHUB_ID` as sensitive too. Leave `LUX_QA_PUBLISHING` unset and complete the checks below.
+
+### Check the setup without reading values
+
+Run this from a checkout linked to the production project. It lists names and targets. Don't run `vercel env pull` or the list command without the filter, because both can expose values.
+
+```sh
+vercel env ls --format json | jq '[.envs[] | select(.key | startswith("LUX_QA_")) | {key, type, target, gitBranch, updatedAt}]'
+```
+
+- Expect `LUX_QA_APPROVERS`, `LUX_QA_GITHUB_ID` and `LUX_QA_GITHUB_TOKEN`, each with type `sensitive` and only the `production` target. `LUX_QA_PUBLISHING` must be absent. Check custom environments and shared variables in the Vercel dashboard.
+- Compare the two user IDs in the production Clerk dashboard with the ones you entered. Vercel can't show a sensitive value again. If you are unsure, replace it.
+- On GitHub, the token's settings page shows its scope and expiry without the token. Expect only `public_repo`.
+- Run `curl -s https://api.github.com/users/lux-qa | jq '{id, login, type}'` without a token. Expect the ID you entered, `lux-qa` and `User`.
+
+### Turn it on or off
+
+After the owner gives final approval, set `LUX_QA_PUBLISHING` to `1` for production only and create a new production deployment. Vercel applies setting changes only to new deployments. On an eligible finding, each approver should see **Prepare fix**, and another workspace administrator should not. Don't select it as a test: it starts a paid run.
+
+To stop publishing immediately, revoke the token on GitHub. Then unset `LUX_QA_PUBLISHING` and deploy again. Earlier deployments keep their old settings, so don't roll back to one that had publishing on.
+
+### Review and recovery
 
 An eligible person selects **Prepare fix** on a finding from a public repository investigation. The usual time and cost limits apply. After the checks pass, **Review fix** shows the destination, commit credit, pull request description, files and evidence. **Publish as @lux-qa** approves that version once. The files, evidence and commit credit become public. Lux keeps the approving Clerk identity and resulting pull request together in the private database until run data expires or is deleted.
 
@@ -125,15 +146,17 @@ Operators can run `SELECT * FROM lux_outcome_backlog` to inspect queue depth, ol
 
 ### Feedback on benchmark pull requests
 
-Apply migration 121 first. Lux saves the conversation comments, reviews and inline comments of every pull request linked in **Admin → Benchmarks**, open, closed or merged. Nobody else can read them: platform owners and admins use `GET /api/operator/benchmarks/results/{id}/feedback` while signed in, and viewers, API tokens and MCP are refused. The text is untrusted. Lux never logs it, publishes it or gives it to an agent, and it never changes a verdict, a count or a pull request's state.
+Apply migration 121 first. Lux saves the conversation comments, reviews and inline comments of every pull request linked in **Admin → Benchmarks**, open, closed or merged. Only platform owners and admins can read them, under **PRs** while signed in. Viewers, API tokens and MCP are refused. The text is untrusted. Lux never logs it, publishes it or gives it to an agent, and it never changes a verdict, a count or a pull request's state.
 
-- **Origin.** A GitHub bot account is `automated`. Everything else is `unknown`, because a normal account doesn't prove that a person wrote the text. `human` is reserved for an admin's own decision. There is no screen for that yet.
+- **Origin.** A GitHub bot account is `automated`. Everything else is `unknown`, because a normal account doesn't prove that a person wrote the text. `human` is reserved for an admin's own decision. Nothing sets it yet. The page labels bots and leaves everyone else unlabeled.
 - **Schedule.** The minute cron reads a new link at once, and again when GitHub reports newer activity. Otherwise it reads open pull requests every 12 hours and closed or merged ones every seven days. Each pass reads every page without ETags. Failures retry after five minutes, up to one day.
 - **Limits.** With `LUX_OUTCOME_GITHUB_CONNECTION`, Lux reads through that operator's REST quota and stops at 500 remaining requests. Without it, feedback makes one request per dispatch and shares the 48 anonymous requests an hour with outcome checks. One pull request takes at least four. Through a connection it takes at least seven, because Lux confirms the repository is still public before it saves each page. A limit makes every pull request wait until it ends, also one with newer activity. Any other refusal, such as a 403 for one repository, only retries that pull request.
 - **Edits.** Only the latest text is kept. GitHub's REST API has no edit time for a review, so Lux records when it first saw the change.
 - **Deletions.** When two full passes no longer find an item, Lux removes its text and keeps its ID, author, times and state.
 - **Retention.** Text stays while its pull request is linked to a benchmark. Removing the link, the benchmark or the pull request's record deletes its feedback, at the latest on the next dispatch. Deleting a run's data deletes the feedback of pull requests Lux published for it. A pull request imported from the public catalog stays linked, and so does its feedback. Database backups follow their own retention period.
 - **Private or missing repositories.** Lux learns that GitHub stopped showing a pull request publicly when it next reads it. It hides the feedback then, and deletes it after 30 days. That read can be up to 12 hours away for an open pull request and seven days for a closed or merged one, or later behind a backlog, and admins can read the saved text until then. A connection can still read a repository that turns private, so Lux checks again before it saves each page, and hides the feedback instead of saving it. After hiding, it checks hourly for a day and then daily. If the pull request becomes public again, Lux reads it from the start.
+
+Opening a pull request also reads its description, branches and files from GitHub. Lux doesn't save those. It uses the same connection, or the anonymous limit without one. If GitHub turns the connection's token away, it reads without it. The page takes one request, and each page of files takes three, because Lux reads the pull request again to confirm no push landed in between.
 
 Links made before migration 121 wait for a backfill. Set `LUX_OUTCOME_DATABASE_URL` to the migrated database:
 
